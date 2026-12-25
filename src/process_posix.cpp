@@ -15,6 +15,21 @@
 
 extern char** environ;
 
+const char* const kNullDevice = "/dev/null";
+
+fs::path make_temp_folder(const fs::path& parent) {
+  std::string pattern = (parent / "rsconsumer-XXXXXX").string();
+  if (!mkdtemp(pattern.data())) throw std::runtime_error("cannot create a folder in " + parent.string());
+  return pattern;
+}
+
+void set_env(const char* name, const std::string& value) {
+  if (value.empty())
+    unsetenv(name);
+  else
+    setenv(name, value.c_str(), 1);
+}
+
 namespace {
 
 volatile std::sig_atomic_t g_signal = 0;
@@ -61,7 +76,9 @@ RunResult run(const std::vector<std::string>& args, const fs::path& cwd, int tim
   envp.push_back(nullptr);
 
   int fds[2];
-  if (pipe2(fds, O_CLOEXEC) != 0) throw std::runtime_error("pipe failed");
+  if (pipe(fds) != 0) throw std::runtime_error("pipe failed");
+  fcntl(fds[0], F_SETFD, FD_CLOEXEC);
+  fcntl(fds[1], F_SETFD, FD_CLOEXEC);
 
   pid_t pid = fork();
   if (pid < 0) throw std::runtime_error("fork failed");
@@ -72,7 +89,8 @@ RunResult run(const std::vector<std::string>& args, const fs::path& cwd, int tim
     dup2(fds[1], 1);
     dup2(fds[1], 2);
     if (chdir(cwd.c_str()) != 0) _exit(126);
-    execvpe(argv[0], argv.data(), envp.data());
+    environ = envp.data();
+    execvp(argv[0], argv.data());
     const char* why = std::strerror(errno);
     (void)!write(2, why, std::strlen(why));
     _exit(127);

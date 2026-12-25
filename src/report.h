@@ -2,6 +2,7 @@
 #pragma once
 
 #include <iosfwd>
+#include <set>
 
 #include "text.h"
 
@@ -20,6 +21,9 @@ struct Finding {
 };
 
 struct Report {
+  std::string build;    // "static" or "shared" when both are tried
+  std::string stopped;  // why there is no result
+  std::set<std::string> types;        // STATIC_LIBRARY and so on
   std::vector<std::string> usable;    // "Foo::foo (package Foo)"
   std::vector<std::string> unusable;
   size_t headers_scanned = 0;
@@ -30,4 +34,10 @@ struct Report {
   int exit_code() const;
 };
 
+// 1 if any report has findings, else 2 if any has no result.
+int exit_code(const std::vector<Report>& reports);
+
 void print_report(std::ostream& out, const Report& r);
+void print_json(std::ostream& out, const std::vector<Report>& reports);
+// Lines that GitHub shows as annotations on the run.
+void print_annotations(std::ostream& out, const std::vector<Report>& reports);

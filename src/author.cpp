@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "author.h"
 
+#include <chrono>
 #include <cstdlib>
 #include <iostream>
+#include <iterator>
 #include <thread>
-
-#include <unistd.h>
 
 #include "cmake_files.h"
 
 namespace {
+
+constexpr const char* kTempVariables[] = {"TMPDIR", "TMP", "TEMP"};
 
 void step(const Options& opt, std::string_view what) {
   if (!opt.quiet) std::cerr << "rsconsumer: " << what << "\n";
@@ -49,15 +51,16 @@ bool sets(const std::vector<std::string>& args, std::string_view name) {
 Workspace::Workspace(const Options& opt) : opt_(opt) {
   fs::path tmp = fs::canonical(fs::temp_directory_path());
   if (!opt.source.empty() && is_inside(tmp, fs::canonical(opt.source)))
-    throw CheckStopped("the temporary folder " + tmp.string() +
+    throw CheckStopped("the temporary folder " + tmp.generic_string() +
                        " is inside the source folder. Set TMPDIR to another place.");
-  std::string pattern = (tmp / "rsconsumer-XXXXXX").string();
-  if (!mkdtemp(pattern.data())) throw CheckStopped("cannot create a folder in " + tmp.string());
-  root_ = pattern;
+  root_ = make_temp_folder(tmp);
   // Compilers that are killed leave their temporary files behind. Keep those
   // in our folder too.
   fs::create_directory(root_ / "tmp");
-  setenv("TMPDIR", (root_ / "tmp").c_str(), 1);
+  for (size_t i = 0; i < std::size(kTempVariables); ++i) {
+    if (const char* old = std::getenv(kTempVariables[i])) old_temp_[i] = old;
+    set_env(kTempVariables[i], (root_ / "tmp").string());
+  }
   src0_ = root_ / "author/src";
   build0_ = root_ / "author/build";
   prefix0_ = opt.prefix.empty() ? root_ / "author/prefix" : fs::canonical(opt.prefix);
@@ -66,13 +69,14 @@ Workspace::Workspace(const Options& opt) : opt_(opt) {
 }
 
 Workspace::~Workspace() {
+  for (size_t i = 0; i < std::size(kTempVariables); ++i) set_env(kTempVariables[i], old_temp_[i]);
   if (opt_.keep) {
-    std::cerr << "rsconsumer: kept " << root_.string() << "\n";
+    std::cerr << "rsconsumer: kept " << root_.generic_string() << "\n";
     return;
   }
   std::error_code ec;
   fs::remove_all(root_, ec);
-  if (ec) std::cerr << "rsconsumer: could not remove " << root_.string() << "\n";
+  if (ec) std::cerr << "rsconsumer: could not remove " << root_.generic_string() << "\n";
 }
 
 void Workspace::build_and_install() {
@@ -83,16 +87,16 @@ void Workspace::build_and_install() {
   fs::copy(fs::canonical(opt_.source), src0_, fs::copy_options::recursive | fs::copy_options::copy_symlinks, ec);
   if (ec) throw CheckStopped("cannot copy the source: " + ec.message());
   if (!fs::exists(src0_ / "CMakeLists.txt"))
-    throw CheckStopped("there is no CMakeLists.txt in " + opt_.source.string());
+    throw CheckStopped("there is no CMakeLists.txt in " + opt_.source.generic_string());
 
-  std::vector<std::string> args{"cmake", "-S", src0_.string(), "-B", build0_.string()};
+  std::vector<std::string> args{"cmake", "-S", src0_.generic_string(), "-B", build0_.generic_string()};
   if (!opt_.generator.empty()) args.insert(args.end(), {"-G", opt_.generator});
   if (!sets(opt_.cmake_args, "CMAKE_BUILD_TYPE")) args.push_back("-DCMAKE_BUILD_TYPE=Release");
   if (!sets(opt_.cmake_args, "BUILD_TESTING")) args.push_back("-DBUILD_TESTING=OFF");
   args.insert(args.end(), opt_.cmake_args.begin(), opt_.cmake_args.end());
   // Last, so nothing above can point the install at a real folder, and so that
   // export(PACKAGE) does not write to ~/.cmake.
-  args.push_back("-DCMAKE_INSTALL_PREFIX=" + prefix0_.string());
+  args.push_back("-DCMAKE_INSTALL_PREFIX=" + prefix0_.generic_string());
   args.push_back("-DCMAKE_EXPORT_NO_PACKAGE_REGISTRY=ON");
   args.push_back("-DCMAKE_EXPORT_COMPILE_COMMANDS=ON");
 
@@ -104,7 +108,7 @@ void Workspace::build_and_install() {
 
   step(opt_, "building the library");
   int jobs = opt_.jobs > 0 ? opt_.jobs : static_cast<int>(std::max(1u, std::thread::hardware_concurrency()));
-  if (auto r = run({"cmake", "--build", build0_.string(), "--config", "Release", "--parallel", std::to_string(jobs)},
+  if (auto r = run({"cmake", "--build", build0_.generic_string(), "--config", "Release", "--parallel", std::to_string(jobs)},
                    root_, opt_.timeout);
       !r.ok())
     throw CheckStopped("the library does not build" + pretty(reason(r)));
@@ -116,7 +120,7 @@ void Workspace::build_and_install() {
 
   step(opt_, "installing the library");
   // --prefix again, in case the project sets CMAKE_INSTALL_PREFIX itself.
-  if (auto r = run({"cmake", "--install", build0_.string(), "--config", "Release", "--prefix", prefix0_.string()},
+  if (auto r = run({"cmake", "--install", build0_.generic_string(), "--config", "Release", "--prefix", prefix0_.generic_string()},
                    root_, opt_.timeout);
       !r.ok())
     throw CheckStopped("the library does not install" + pretty(reason(r)));
@@ -134,7 +138,14 @@ void Workspace::arrange(Layout layout) {
   auto put = [](const fs::path& from, const fs::path& to) {
     if (!fs::exists(from) || fs::exists(to)) return;
     fs::create_directories(to.parent_path());
-    fs::rename(from, to);
+    // A virus scanner can hold a new file open for a moment on Windows.
+    std::error_code ec;
+    for (int i = 0; i < 20; ++i) {
+      fs::rename(from, to, ec);
+      if (!ec) return;
+      std::this_thread::sleep_for(std::chrono::milliseconds(250));
+    }
+    throw CheckStopped("cannot move " + from.string() + ": " + ec.message());
   };
   if (layout == Layout::AuthorTree) {
     put(hidden_ / "src", src0_);
@@ -155,10 +166,10 @@ fs::path Workspace::source_now() const { return layout_ == Layout::AuthorTree ? 
 fs::path Workspace::build_now() const { return layout_ == Layout::AuthorTree ? build0_ : hidden_ / "build"; }
 
 std::string Workspace::pretty(std::string s) const {
-  s = replace_all(std::move(s), prefix0_.string(), "<prefix>");
-  s = replace_all(std::move(s), moved_.string(), "<prefix>");
+  s = replace_all(std::move(s), prefix0_.generic_string(), "<prefix>");
+  s = replace_all(std::move(s), moved_.generic_string(), "<prefix>");
   for (const auto& [from, to] : {std::pair{src0_, "<source>"}, {hidden_ / "src", "<source>"},
                                  {build0_, "<build>"}, {hidden_ / "build", "<build>"}, {root_, "<work>"}})
-    s = replace_all(std::move(s), from.string(), to);
+    s = replace_all(std::move(s), from.generic_string(), to);
   return s;
 }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <iostream>
+#include <sstream>
 
 #include "check.h"
 #include "cmake_files.h"
@@ -51,19 +52,42 @@ int main() {
 
   CHECK((targets_not_found("  The link interface of target \"A::a\" contains:\n\n    B::b\n\n  but the target was not\n  found.") == V{"B::b"}));
 
+  Report r;
+  r.usable = {"a::a"};
+  r.add({Level::Error, "k", "s\"\\", "50%\nline", {"bad \xff\xc3 byte \xc3\xa7", "\x01"}});
+  std::ostringstream js, an;
+  print_json(js, {r});
+  CHECK(contains(js.str(), R"("subject": "s\"\\")"));
+  CHECK(contains(js.str(), "bad \\ufffd\\ufffd byte \xc3\xa7\", \"\\u0001\""));
+  print_annotations(an, {r});
+  CHECK(an.str() == "::error title=k::s\"\\: 50%25%0Aline\n");
+  Report stopped;
+  stopped.stopped = "x";
+  CHECK(exit_code({r, stopped}) == 1);
+  CHECK(exit_code({stopped}) == 2);
+
+  CHECK((undefined_symbols("a.cpp:(.text+0x5): undefined reference to `foo(int)'\nld.lld: error: undefined symbol: bar\n") ==
+         V{"bar", "foo(int)"}));
+
   CHECK(private_header("foo/detail/x.h"));
   CHECK(private_header("foo/_impl/x.h"));
   CHECK(!private_header("foo/details.h"));
   CHECK(third_party("_deps/eigen-src/Eigen/Core"));
 
+#ifndef _WIN32
   CHECK(run({"sh", "-c", "echo out; echo err >&2; exit 3"}, "/", 10).code == 3);
   CHECK(run({"sh", "-c", "echo out; echo err >&2"}, "/", 10).output == "out\nerr\n");
-  CHECK(run({"no-such-program-here"}, "/", 10).code == 127);
   auto slow = run({"sh", "-c", "sleep 30 & sleep 30"}, "/", 1);
   CHECK(slow.timed_out && !slow.ok());
   // A child that keeps the pipe open must not block the parent.
   CHECK(run({"sh", "-c", "sleep 30 & echo done"}, "/", 10).output == "done\n");
   CHECK(run({"sh", "-c", "head -c 3000000 /dev/zero"}, "/", 20).output.size() == 3000000);
+#endif
+  CHECK(run({"no-such-program-here"}, fs::current_path(), 10).code == 127);
+  CHECK(trim(run({"cmake", "-E", "echo", "a b", "c\"d\\"}, fs::current_path(), 20).output) == "a b c\"d\\");
+  CHECK(run({"cmake", "-E", "false"}, fs::current_path(), 20).code == 1);
+  auto sleepy = run({"cmake", "-E", "sleep", "20"}, fs::current_path(), 1);
+  CHECK(sleepy.timed_out && !sleepy.ok());
 
   if (!failures) std::cout << "ok\n";
   return failures ? 1 : 0;

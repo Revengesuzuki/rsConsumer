@@ -3,7 +3,7 @@ name: tests
 on:
   push:
     branches: [main]
-    paths: [src/**, tests/**, CMakeLists.txt, .github/workflows/ci.yml]
+    paths: [src/**, tests/**, CMakeLists.txt, action.yml, .github/workflows/ci.yml]
   workflow_dispatch:
 
 permissions:
@@ -22,3 +22,21 @@ jobs:
       - run: cmake -S . -B build
       - run: cmake --build build --parallel
       - run: ctest --test-dir build --parallel 4 --output-on-failure
+      - name: The action on a healthy library
+        id: healthy
+        uses: ./
+        with:
+          path: tests/example
+          options: |
+            --shared-and-static
+      - name: The action on a library without its header
+        run: |
+          cp -r tests/example broken
+          sed -i '/DIRECTORY include/d' broken/CMakeLists.txt
+      - uses: ./
+        id: broken
+        with:
+          path: broken
+          fail: false
+      - name: Compare the exit codes
+        run: test "${{ steps.healthy.outputs.exit-code }} ${{ steps.broken.outputs.exit-code }}" = "0 1"

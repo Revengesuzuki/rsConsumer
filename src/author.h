@@ -19,6 +19,7 @@ struct Options {
   std::string generator;
   bool allow_fixed_prefix = false;
   bool headers = false;
+  bool shared_and_static = false;
   bool keep = false;
   bool quiet = false;
   int jobs = 0;
@@ -58,6 +59,7 @@ class Workspace {
 
  private:
   const Options& opt_;
+  std::string old_temp_[3];
   bool own_ = false;  // false when checking a prefix the user already has
   fs::path root_, src0_, build0_, prefix0_, moved_, hidden_;
   Layout layout_ = Layout::AuthorTree;

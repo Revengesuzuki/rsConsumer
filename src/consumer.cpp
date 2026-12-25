@@ -34,10 +34,16 @@ std::string ConsumerLab::find_line(const PackageConfig& pkg) const {
   return s + ")\n";
 }
 
+std::string ConsumerLab::build_type() const {
+  for (const auto& a : opt_.cmake_args)
+    if (a.starts_with("-DCMAKE_BUILD_TYPE") && contains(a, "=")) return a.substr(a.find('=') + 1);
+  return "Release";
+}
+
 std::vector<std::string> ConsumerLab::configure_args(const PackageConfig& pkg, const fs::path& dir, bool hint) const {
-  std::vector<std::string> args{"cmake", "-S", dir.string(), "-B", (dir / "build").string()};
+  std::vector<std::string> args{"cmake", "-S", dir.generic_string(), "-B", (dir / "build").generic_string()};
   if (!opt_.generator.empty()) args.insert(args.end(), {"-G", opt_.generator});
-  std::string search = ws_.prefix().string(), type = "Release";
+  std::string search = ws_.prefix().generic_string();
   for (const auto& a : opt_.cmake_args) {
     // The consumer is on the same machine, so it gets the same compiler and
     // the same places to look for dependencies. It gets no library options.
@@ -47,20 +53,18 @@ std::vector<std::string> ConsumerLab::configure_args(const PackageConfig& pkg, c
     std::string name = a.substr(2, a.find_first_of(":=") - 2), value = a.substr(eq + 1);
     if (name == "CMAKE_PREFIX_PATH")
       search += ";" + value;
-    else if (name == "CMAKE_BUILD_TYPE")
-      type = value;
     else if (name == "CMAKE_TOOLCHAIN_FILE" || name == "CMAKE_C_COMPILER" || name == "CMAKE_CXX_COMPILER" ||
              name == "CMAKE_MODULE_PATH" || name.ends_with("_ROOT") || name.ends_with("_DIR"))
       args.push_back(a);
   }
   args.push_back("-DCMAKE_PREFIX_PATH=" + search);
-  args.push_back("-DCMAKE_BUILD_TYPE=" + type);
+  args.push_back("-DCMAKE_BUILD_TYPE=" + build_type());
   args.push_back("-DCMAKE_EXPORT_COMPILE_COMMANDS=ON");
   args.push_back("-DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF");
   args.push_back("-DCMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY=OFF");
   if (hint) {
     fs::path rel = pkg.file.parent_path().lexically_relative(ws_.prefix());
-    args.push_back("-D" + pkg.name + "_DIR=" + (ws_.prefix() / rel).string());
+    args.push_back("-D" + pkg.name + "_DIR=" + (ws_.prefix() / rel).generic_string());
   }
   return args;
 }
@@ -119,26 +123,34 @@ Probe ConsumerLab::probe(const PackageConfig& pkg, const std::vector<std::string
 }
 
 std::vector<TargetBuild> ConsumerLab::build(const PackageConfig& pkg, const std::vector<std::string>& targets,
-                                            bool hint) {
+                                            bool hint, bool whole, const std::vector<std::string>& extra) {
   std::string cm = find_line(pkg);
   for (size_t i = 0; i < targets.size(); ++i) {
     std::string n = std::to_string(i);
     cm += "add_executable(rsconsumer_use" + n + " use" + n + ".cpp)\n";
-    cm += "target_link_libraries(rsconsumer_use" + n + " PRIVATE \"" + targets[i] + "\")\n";
+    if (whole)
+      cm += "if(MSVC)\n  target_link_options(rsconsumer_use" + n + " PRIVATE \"/WHOLEARCHIVE:$<TARGET_FILE:" +
+            targets[i] + ">\")\nelseif(APPLE)\n  target_link_options(rsconsumer_use" + n + " PRIVATE \"LINKER:-force_load,$<TARGET_FILE:" +
+            targets[i] + ">\")\nelse()\n  target_link_options(rsconsumer_use" + n +
+            " PRIVATE LINKER:--whole-archive \"$<TARGET_FILE:" + targets[i] +
+            ">\" LINKER:--no-whole-archive)\nendif()\n";
+    cm += "target_link_libraries(rsconsumer_use" + n + " PRIVATE \"" + targets[i] + "\"";
+    for (const auto& x : extra) cm += " \"" + x + "\"";
+    cm += ")\n";
   }
   fs::path dir = new_project(cm, targets.size());
   RunResult r = run(configure_args(pkg, dir, hint), dir, kConsumerTimeout);
   bool configured = r.ok();
-  if (configured) r = run({"cmake", "--build", (dir / "build").string()}, dir, kConsumerTimeout);
+  if (configured) r = run({"cmake", "--build", (dir / "build").generic_string(), "--config", build_type()}, dir, kConsumerTimeout);
 
   std::vector<TargetBuild> out(targets.size(), TargetBuild{r, {}});
   if (configured) {
     auto commands = read_compile_commands(dir / "build/compile_commands.json");
     for (size_t i = 0; i < out.size() && i < commands.size(); ++i) {
       // Match by source name, the order in the file is up to the generator.
-      std::string source = (dir / ("use" + std::to_string(i) + ".cpp")).string();
+      std::string source = (dir / ("use" + std::to_string(i) + ".cpp")).generic_string();
       for (const auto& c : commands)
-        if (!c.empty() && c.back() == source) out[i].compile_command = c;
+        if (!c.empty() && fs::path(c.back()).generic_string() == source) out[i].compile_command = c;
     }
   }
   return out;

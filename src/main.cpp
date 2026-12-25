@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <charconv>
 #include <iostream>
+#include <sstream>
 
 #include "check.h"
 
@@ -16,6 +17,9 @@ options:
   --prefix DIR          check an existing install, without moving it
   --package NAME        check only this package (can be repeated)
   --components A,B      components to ask for in find_package
+  --shared-and-static   check two builds, BUILD_SHARED_LIBS off and on
+  --json FILE           also write the result as JSON
+  --annotations         also print GitHub Actions annotations
   --headers             also compile every public header alone (noisy)
   --allow-fixed-prefix  a package that breaks when moved is a note, not a finding
   -G NAME               CMake generator, Makefiles or Ninja
@@ -44,7 +48,12 @@ int number(const std::string& flag, const std::string& s) {
   return n;
 }
 
-Options parse(const std::vector<std::string>& args) {
+struct Output {
+  std::string json;
+  bool annotations = false;
+};
+
+Options parse(const std::vector<std::string>& args, Output& output) {
   Options o;
   for (size_t i = 1; i < args.size(); ++i) {
     const std::string& a = args[i];
@@ -61,6 +70,12 @@ Options parse(const std::vector<std::string>& args) {
       o.packages.push_back(value());
     } else if (a == "--components") {
       o.components = shell_split(replace_all(value(), ",", " "));
+    } else if (a == "--shared-and-static") {
+      o.shared_and_static = true;
+    } else if (a == "--json") {
+      output.json = fs::absolute(value()).generic_string();
+    } else if (a == "--annotations") {
+      output.annotations = true;
     } else if (a == "--headers") {
       o.headers = true;
     } else if (a == "--allow-fixed-prefix") {
@@ -85,12 +100,17 @@ Options parse(const std::vector<std::string>& args) {
   }
   if (o.source.empty() == o.prefix.empty()) bad_usage("give a source folder or --prefix, not both");
   const fs::path& dir = o.source.empty() ? o.prefix : o.source;
-  if (!fs::is_directory(dir)) bad_usage(dir.string() + " is not a folder");
+  if (!fs::is_directory(dir)) bad_usage(dir.generic_string() + " is not a folder");
   if (!o.generator.empty() && !contains(o.generator, "Makefiles") && o.generator != "Ninja")
     bad_usage("only the Makefiles and Ninja generators are supported");
   for (const auto& a : o.cmake_args)
     for (std::string_view no : {"-S", "-B", "-G", "--preset", "--install-prefix", "-DCMAKE_INSTALL_PREFIX", "-DCMAKE_STAGING_PREFIX"})
       if (a.starts_with(no)) bad_usage(a + " cannot be passed on, rsconsumer chooses the folders and -G goes before --");
+  if (o.shared_and_static) {
+    if (!o.prefix.empty()) bad_usage("--shared-and-static needs the source");
+    for (const auto& a : o.cmake_args)
+      if (a.starts_with("-DBUILD_SHARED_LIBS")) bad_usage("--shared-and-static sets BUILD_SHARED_LIBS itself");
+  }
   for (const auto& p : o.packages)
     if (p.find_first_of("\"$;()\\ \n") != p.npos) bad_usage("not a package name: " + p);
   return o;
@@ -119,10 +139,24 @@ int main(int argc, char** argv) {
 
   install_signal_handlers();
   try {
-    Options opt = parse(args);
-    Report r = check(opt);
-    print_report(std::cout, r);
-    return r.exit_code();
+    Output output;
+    Options opt = parse(args, output);
+    auto reports = check(opt);
+    for (const auto& r : reports) {
+      if (!r.stopped.empty() && r.build.empty())
+        std::cerr << "rsconsumer: " << r.stopped << "\n";
+      else
+        print_report(std::cout, r);
+    }
+    std::cout.flush();
+    if (interrupted()) return 130;
+    if (output.annotations) print_annotations(std::cout, reports);
+    if (!output.json.empty()) {
+      std::ostringstream s;
+      print_json(s, reports);
+      write_file(output.json, s.str());
+    }
+    return exit_code(reports);
   } catch (const std::exception& e) {
     std::cerr << "rsconsumer: " << e.what() << "\n";
     return interrupted() ? 130 : 2;
