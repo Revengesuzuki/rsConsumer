@@ -3,8 +3,6 @@
 #include <iostream>
 #include <map>
 
-#include <unistd.h>
-
 #include "process.h"
 
 namespace {
@@ -35,7 +33,7 @@ Files toy() {
   return {{"CMakeLists.txt", kHead + kStatic + kInstall + kInstallConfig},
           {"toyConfig.cmake", kConfig},
           {"toy.cpp", "#include <toy/toy.h>\nint toy() { return 1; }\n"},
-          {"include/toy/toy.h", "#pragma once\n#include <vector>\n#include \"part.h\"\nint toy();\n"},
+          {"include/toy/toy.h", "#pragma once\n#include <vector>\n#include \"part.h\"\nint toy();\n#ifdef AGAIN\n#include \"part.h\"\n#endif\n"},
           {"include/toy/part.h", "#pragma once\nstruct Part {};\n"}};
 }
 
@@ -78,14 +76,14 @@ std::map<std::string, Case> cases() {
   c["healthy_unreached_umbrella"] = {
       toy_with({{"include/toy/body.inl", "this is not C++ alone\n"},
                 {"include/toy/only_inside.h", "#ifndef TOY_H\n#error include toy.h instead\n#endif\n"},
-                {"include/toy/windows_only.h", "#pragma once\n#ifdef _WIN32\n#include \"win/impl.h\"\n#endif\n"},
+                {"include/toy/windows_only.h", "#pragma once\n#ifdef SOME_OTHER_SYSTEM\n#include \"win/impl.h\"\n#endif\n"},
                 {"src/win/impl.h", "\n"}}),
       0, {"Nothing found"}, {"missing-header"}, {}, {}};
 
   c["missing_header"] = {
       toy_with({{"CMakeLists.txt", kHead + kStatic + "install(FILES include/toy/toy.h DESTINATION include/toy)\n"
                                    "install(EXPORT toyTargets NAMESPACE toy:: DESTINATION lib/cmake/toy)\n" + kInstallConfig}}),
-      1, {"[missing-header] #include <toy/toy.h>", "<prefix>/include/toy/toy.h:3 asks for \"part.h\"", "<source>/include/toy/part.h"},
+      1, {"[missing-header] #include <toy/toy.h>", "<prefix>/include/toy/toy.h:3 asks for \"part.h\"", "<source>/include/toy/part.h", "1 finding."},
       {}, {}, {}};
 
   c["generated_header_missing"] = {
@@ -143,6 +141,16 @@ std::map<std::string, Case> cases() {
   c["fixed_prefix"] = {fixed, 1, {"[fixed-prefix] target toy::toy", "built a consumer for toy::toy"}, {"NO consumer"}, {}, {}};
   c["fixed_prefix_allowed"] = {fixed, 0, {"Notes", "[fixed-prefix]"}, {"Findings"}, {"--allow-fixed-prefix"}, {}};
 
+  c["fixed_prefix_in_config"] = {
+      toy_with({{"CMakeLists.txt", kHead + "configure_file(toyConfig.cmake.in toyConfig.cmake @ONLY)\n" + kStatic + kInstall +
+                                       "install(DIRECTORY more/ DESTINATION lib/toy/include)\n"
+                                       "install(FILES ${CMAKE_BINARY_DIR}/toyConfig.cmake DESTINATION lib/cmake/toy)\n"
+                                       "target_include_directories(toy PRIVATE more)\n"},
+                {"more/toyconfig.h", "\n"},
+                {"include/toy/part.h", "#include <toyconfig.h>\n"},
+                {"toyConfig.cmake.in", kConfig + "include_directories(@CMAKE_INSTALL_PREFIX@/lib/toy/include)\n"}}),
+      1, {"[fixed-prefix] target toy::toy", "<old prefix>/lib/toy/include"}, {"missing-header"}, {}, {}};
+
   c["include_dir_missing"] = {
       toy_with({{"CMakeLists.txt", kHead + "add_library(toy INTERFACE)\n"
                                            "target_include_directories(toy INTERFACE $<INSTALL_INTERFACE:headers>)\n"
@@ -162,6 +170,12 @@ std::map<std::string, Case> cases() {
                                    "install(EXPORT toyTargets NAMESPACE toy:: DESTINATION lib/cmake)\n"
                                    "install(FILES toyConfig.cmake DESTINATION lib/cmake)\n"}}),
       1, {"[config-not-found]", "toy_DIR", "built a consumer for toy::toy"}, {}, {}, {}};
+
+  c["package_in_nested_prefix"] = {
+      toy_with({{"CMakeLists.txt", kHead + "add_library(toy INTERFACE)\ninstall(TARGETS toy EXPORT toyTargets)\n"
+                                           "install(EXPORT toyTargets NAMESPACE toy:: DESTINATION lib/kit/lib/cmake/toy)\n"
+                                           "install(FILES toyConfig.cmake DESTINATION lib/kit/lib/cmake/toy)\n"}}),
+      0, {"Notes", "[nested-prefix]", "<prefix>/lib/kit"}, {"Findings"}, {}, {}};
 
   c["wrong_config_name"] = {
       toy_with({{"CMakeLists.txt", kHead + kStatic + kInstall +
@@ -188,7 +202,7 @@ std::map<std::string, Case> cases() {
                                        "configure_package_config_file(toyConfig.cmake gen/toyConfig.cmake INSTALL_DESTINATION lib/cmake/toy)\n"
                                        "install(FILES ${CMAKE_BINARY_DIR}/gen/toyConfig.cmake DESTINATION lib/cmake/toy)\n"},
                 {"toyConfig.cmake", "@PACKAGE_INIT@\nset(TOY_VERSION 1)\ncheck_required_components(toy)\n"}}),
-      1, {"[targets-not-included]", "toyTargets.cmake defines toy::toy"}, {}, {}, {}};
+      1, {"[targets-not-included]", "does not define toy::toy"}, {}, {}, {}};
 
   c["no_config_file"] = {
       toy_with({{"CMakeLists.txt", kHead + kStatic + kInstall}}),
@@ -198,6 +212,61 @@ std::map<std::string, Case> cases() {
   c["adapter_same_name"] = {
       toy_with({{"include/toy/adapters/no_such_loop.h", "#include <no_such_loop.h>\n"}}),
       0, {"[external-header] no_such_loop.h"}, {"missing-header"}, {}, {}};
+
+  c["private_library_forgotten"] = {
+      toy_with({{"CMakeLists.txt", kHead + "add_library(helper STATIC helper.cpp)\n" + kStatic +
+                                       "target_link_libraries(toy PRIVATE $<BUILD_INTERFACE:helper>)\n" + kInstall + kInstallConfig},
+                {"helper.cpp", "int helper() { return 2; }\n"},
+                {"toy.cpp", "#include <toy/toy.h>\nint helper();\nint toy() { return helper(); }\n"}}),
+      1, {"[undefined-symbols] target toy::toy", "> helper()", "1 symbol neither"}, {}, {}, {}};
+
+  c["hook_for_the_user"] = {
+      toy_with({{"include/toy/toy.h", "#pragma once\nint toy();\nvoid write_this_yourself();\n"},
+                {"toy.cpp", "#include <toy/toy.h>\nint toy() { write_this_yourself(); return 1; }\n"}}),
+      0, {"Notes", "[undefined-symbols]", "expects the program to define"}, {"Findings"}, {}, {}};
+
+  // helper's header is public, so it could be taken for a hook.
+  c["sibling_library_forgotten"] = {
+      toy_with({{"CMakeLists.txt", kHead + "add_library(helper STATIC helper.cpp)\ninstall(TARGETS helper EXPORT toyTargets)\n" + kStatic +
+                                       "target_link_libraries(toy PRIVATE $<BUILD_INTERFACE:helper>)\n" + kInstall + kInstallConfig},
+                {"include/toy/helper.h", "int helper();\n"},
+                {"helper.cpp", "int helper() { return 2; }\n"},
+                {"toy.cpp", "#include <toy/toy.h>\nint helper();\nint toy() { return helper(); }\n"}}),
+      1, {"[undefined-symbols] target toy::toy", "> helper()"}, {"expects the program"}, {}, {}};
+
+  Files documented = toy_with({{"CMakeLists.txt", kHead + kStatic + "install(FILES include/toy/part.h DESTINATION include/toy)\n"
+                                                  "install(EXPORT toyTargets NAMESPACE toy:: DESTINATION lib/cmake/toy)\n" + kInstallConfig},
+                               {"README.md", "# toy\n```cpp\n#include <toy/toy.h>\n#include <other.h>\n```\n"}});
+  c["documented_header_missing"] = {documented, 0, {"Notes", "[documented-header] #include <toy/toy.h>", "<source>/README.md"}, {}, {}, {}};
+
+  c["macro_forgotten"] = {
+      toy_with({{"CMakeLists.txt", kHead + kStatic + "target_compile_definitions(toy PRIVATE TOY_SIZE=4)\n" + kInstall + kInstallConfig},
+                {"include/toy/toy.h", "#pragma once\ninline int size[TOY_SIZE];\nint toy();\n"}}),
+      1, {"[needs-author-flags] #include <toy/toy.h>", "compiles with -DTOY_SIZE=4"}, {}, {}, {}};
+
+  c["standard_forgotten"] = {
+      toy_with({{"CMakeLists.txt", kHead + "set(CMAKE_CXX_STANDARD 20)\n" + kStatic + kInstall + kInstallConfig},
+                {"include/toy/toy.h", "#pragma once\ntemplate <class T> concept Any = true;\nint toy();\n"}}),
+      0, {"Notes", "[needs-author-flags]", "compiles with -std=gnu++20"}, {"Findings"}, {}, {}};
+
+  Files left = toy();
+  for (std::string n : {"a", "b", "c"}) left["include/toy/" + n + ".h"] = "#pragma once\n";
+  left["include/toy/forgotten.h"] = "#pragma once\n";
+  left["CMakeLists.txt"] = kHead + kStatic + kInstall + kInstallConfig;
+  left["CMakeLists.txt"].replace(left["CMakeLists.txt"].find("install(DIRECTORY include/ DESTINATION include)"), 47,
+                                 "install(DIRECTORY include/ DESTINATION include PATTERN forgotten.h EXCLUDE)");
+  c["header_left_behind"] = {left, 0, {"[left-behind] <source>/include/toy", "forgotten.h was not"}, {"Findings"}, {}, {}};
+
+  // The static package forgets helper, the shared one does not need it.
+  c["static_build_only"] = {
+      toy_with({{"CMakeLists.txt", kHead + "add_library(helper STATIC helper.cpp)\nset_target_properties(helper PROPERTIES POSITION_INDEPENDENT_CODE ON)\n" +
+                                       replace_all(kStatic, "toy STATIC", "toy") +
+                                       "target_link_libraries(toy PRIVATE $<BUILD_INTERFACE:helper>)\n" + kInstall + kInstallConfig},
+                {"helper.cpp", "int helper() { return 2; }\n"},
+                {"toy.cpp", "#include <toy/toy.h>\nint helper();\nint toy() { return helper(); }\n"}}),
+      1, {"== static build ==", "[undefined-symbols]", "== shared build ==", "Nothing found in 1 target."}, {"same-build"},
+      {"--shared-and-static"}, {}};
+  c["build_type_ignored"] = {toy(), 0, {"[same-build]"}, {"Findings"}, {"--shared-and-static"}, {}};
 
   c["external_header"] = {
       toy_with({{"include/toy/gpu.h", "#include <no_such_gpu.h>\n"}}),
@@ -248,19 +317,22 @@ int main(int argc, char** argv) {
   if (it == all.end()) return fail("no such case: " + name, "");
   const Case& c = it->second;
 
-  std::string pattern = (fs::temp_directory_path() / (name == "prefix_with_space" ? "rsc case XXXXXX" : "rsc-case-XXXXXX")).string();
-  if (!mkdtemp(pattern.data())) return 2;
-  const fs::path dir = pattern, src = dir / "toy", tmp = dir / "tmp";
+  fs::path dir = make_temp_folder(fs::canonical(fs::temp_directory_path()));
+  if (name == "prefix_with_space") {
+    fs::rename(dir, dir.string() + " with space");
+    dir += " with space";
+  }
+  const fs::path src = dir / "toy", tmp = dir / "tmp";
   fs::create_directories(tmp);
-  setenv("TMPDIR", tmp.c_str(), 1);
+  for (const char* v : {"TMPDIR", "TMP", "TEMP"}) set_env(v, tmp.string());
   // A stray DESTDIR must not redirect the install.
-  setenv("DESTDIR", (dir / "destdir").c_str(), 1);
+  set_env("DESTDIR", (dir / "destdir").generic_string());
   for (const auto& [file, text] : c.files) write_file(src / file, text);
 
   std::vector<std::string> args{tool, "check", src.string()};
   if (name == "prefix_mode") {
     fs::path p = dir / "installed";
-    unsetenv("DESTDIR");
+    set_env("DESTDIR", "");
     RunResult r = run({"cmake", "-S", src.string(), "-B", (dir / "b").string(), "-DCMAKE_INSTALL_PREFIX=" + p.string()}, dir, 100);
     if (r.ok()) r = run({"cmake", "--build", (dir / "b").string(), "--target", "install"}, dir, 100);
     if (!r.ok()) return fail("the toy library does not install", r.output);
