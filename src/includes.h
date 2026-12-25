@@ -41,12 +41,16 @@ std::string plain_name(const std::string& symbol);
 // True if an installed header mentions the function or variable.
 bool named_in_headers(const Workspace& ws, const std::string& symbol);
 
+// A library that installs no header at all, although the source has public ones.
+bool check_no_headers(const Workspace& ws, Report& report);
+
 // Source folders where nearly every header was installed, but not all.
 void check_left_behind(const Workspace& ws, const CompileCommands& commands, Report& report);
 
 // Compiles every public installed header alone.
 void check_headers_alone(const Workspace& ws, const CompileCommands& commands, Report& report);
 
-// Folders such as detail/ and impl/, which users are not meant to include.
+// Folders such as detail/ and names such as foo_internal.h, which users are not
+// meant to include.
 bool private_header(const fs::path& relative);
 bool third_party(const fs::path& relative);

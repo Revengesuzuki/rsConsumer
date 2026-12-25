@@ -34,6 +34,12 @@ bool header_like(const fs::path& p) {
          e == ".inc" || e == ".def" || e.empty();
 }
 
+// foo_p.h and foo_internal.h are common names for private headers.
+bool private_name(const fs::path& p) {
+  const std::string s = lower(p.stem().generic_string());
+  return s.ends_with("_p") || contains(s, "private") || contains(s, "internal") || s.ends_with("_intern") || s.ends_with("_impl") || s.ends_with("-impl");
+}
+
 struct Compiler {
   const Workspace& ws;
 
@@ -193,7 +199,7 @@ fs::path shortest_name(const fs::path& header, const std::set<fs::path>& dirs) {
 }  // namespace
 
 bool private_header(const fs::path& p) {
-  return any_part(p, {"detail", "details", "_detail", "impl", "_impl", "internal", "internals", "_internal",
+  return private_name(p) || any_part(p, {"detail", "details", "_detail", "impl", "_impl", "internal", "internals", "_internal",
                       "private", "priv", "experimental", "deprecated"});
 }
 
@@ -373,7 +379,7 @@ void check_includes(const Workspace& ws, const CompileCommands& commands, Report
       }
       if (i >= open_count) {
         f.level = Level::Note;
-        f.message += " Only headers in private, experimental or deprecated folders reach it.";
+        f.message += " Only private, experimental or deprecated headers reach it.";
       }
       f.evidence.push_back(ws.pretty(m.line));
       report.add(std::move(f));
@@ -523,6 +529,37 @@ void check_author_flags(const Workspace& ws, const CompileCommands& commands, Re
   }
 }
 
+namespace {
+
+// True if most headers next to this one were installed and no CMake file names
+// it. An option that is off would name the header or its folder.
+bool looks_forgotten(const Workspace& ws, const fs::path& header, const std::set<fs::path>& dirs) {
+  const fs::path folder = (ws.source_now() / header).parent_path();
+  size_t found = 0, missing = 0;
+  std::error_code ec;
+  for (const auto& e : fs::directory_iterator(folder, ec)) {
+    if (!main_header(e.path())) continue;
+    const std::string path = e.path().lexically_relative(ws.source_now()).generic_string();
+    bool same = false;
+    for (const auto& d : dirs)
+      for (fs::path tail = path; !same && !tail.empty();) {
+        same = fs::exists(d / tail);
+        const std::string t = tail.generic_string();
+        const size_t slash = t.find('/');
+        tail = slash == t.npos ? "" : t.substr(slash + 1);
+      }
+    ++(same ? found : missing);
+  }
+  if (!found || missing > found) return false;
+  for (const auto& p : list_files(ws.source_now()))
+    if ((p.extension() == ".cmake" || p.filename() == "CMakeLists.txt") &&
+        contains(read_file(p), header.filename().generic_string()))
+      return false;
+  return true;
+}
+
+}  // namespace
+
 void check_documented_headers(const Workspace& ws, const CompileCommands& commands, Report& report) {
   if (!ws.own_prefix() || commands.empty()) return;
   const auto dirs = prefix_dirs(ws, commands);
@@ -562,10 +599,13 @@ void check_documented_headers(const Workspace& ws, const CompileCommands& comman
       for (const auto& d : dirs)
         for (const auto& p : list_files(d)) siblings += main_header(p) && fs::exists(from / p.lexically_relative(d));
       if (!siblings) continue;
-      // Only a note: the header may belong to an option that is off.
-      report.add({Level::Note, "documented-header", "#include <" + name + ">",
+      // The header may belong to an option that is off, and examples can use
+      // private headers. Then this is only a note.
+      const bool forgotten = lower(place).starts_with("readme") && looks_forgotten(ws, rel, dirs);
+      report.add({forgotten ? Level::Error : Level::Note, "documented-header", "#include <" + name + ">",
                   "is what <source>/" + place + " tells users to write. The file exists as <source>/" + path +
-                      " but was not installed, unlike others from the same folder.",
+                      " but was not installed, unlike others from the same folder." +
+                      (forgotten ? " No CMake file mentions it." : ""),
                   {}});
       break;
     }
@@ -600,40 +640,80 @@ bool named_in_headers(const Workspace& ws, const std::string& symbol) {
   return false;
 }
 
+bool check_no_headers(const Workspace& ws, Report& report) {
+  if (!ws.own_prefix()) return false;
+  for (const auto& p : list_files(ws.prefix()))
+    if (header_like(p) && (main_header(p) || is_inside(p, ws.prefix() / "include"))) return false;
+  std::vector<std::string> have;
+  for (const auto& p : list_files(ws.source_now())) {
+    fs::path rel = p.lexically_relative(ws.source_now());
+    if (main_header(p) && !third_party(rel) && !private_header(rel) && any_part(rel.parent_path(), {"include", "inc"}))
+      have.push_back("<source>/" + rel.generic_string());
+  }
+  if (have.empty()) return false;
+  const size_t count = have.size();
+  if (count > 5) have.resize(5);
+  report.add({Level::Error, "no-headers", "installed files",
+              "contain no header at all, but the source has " + std::to_string(count) + " in a public folder.", have});
+  return true;
+}
+
 void check_left_behind(const Workspace& ws, const CompileCommands& commands, Report& report) {
   if (!ws.own_prefix()) return;
   std::map<std::string, std::vector<std::string>> installed;  // file name, paths below an include folder
-  std::set<std::string> names;
   for (const auto& d : prefix_dirs(ws, commands))
-    for (const auto& p : list_files(d)) {
+    for (const auto& p : list_files(d))
       installed[p.filename().generic_string()].push_back(p.lexically_relative(d).generic_string());
-      names.insert(p.filename().generic_string());
-    }
 
   std::map<fs::path, std::vector<fs::path>> folders;
   for (const auto& p : list_files(ws.source_now())) {
     fs::path rel = p.lexically_relative(ws.source_now());
-    // foo_p.h is a common name for a private header.
-    if (main_header(p) && !p.stem().generic_string().ends_with("_p") && !third_party(rel) && !private_header(rel)) folders[rel.parent_path()].push_back(rel);
+    if (main_header(p) && !third_party(rel) && !private_header(rel)) folders[rel.parent_path()].push_back(rel);
   }
+
+  // Source files of the author's build that include a header of their own name.
+  std::map<std::string, std::vector<std::string>> compiled;  // stem, included names
+  for (const auto& c : read_compile_commands(ws.build_now() / "compile_commands.json", ws.build())) {
+    if (c.empty() || !is_inside(c.back(), ws.source())) continue;
+    const fs::path file = ws.source_now() / fs::path(c.back()).lexically_relative(ws.source());
+    auto [it, fresh] = compiled.try_emplace(file.stem().generic_string());
+    for (const auto& inc : include_lines(read_file(file)))
+      if (fs::path(inc.name).stem() == file.stem()) it->second.push_back(without_dots(inc.name));
+  }
+  auto has_source = [&](const fs::path& header) {
+    auto it = compiled.find(header.stem().generic_string());
+    return it != compiled.end() && std::any_of(it->second.begin(), it->second.end(), [&](const std::string& name) {
+             return same_or_below(header.generic_string(), name);
+           });
+  };
+
   for (const auto& [folder, files] : folders) {
-    std::vector<std::string> missing;
+    std::vector<std::string> missing, built;
     size_t found = 0;
     for (const auto& f : files) {
       auto it = installed.find(f.filename().generic_string());
       bool same = false;
       if (it != installed.end())
         for (const auto& path : it->second) same = same || same_or_below(f.generic_string(), path);
-      if (same)
+      if (same) {
         ++found;
-      else if (it == installed.end())
+      } else {
         missing.push_back(f.filename().generic_string());
+        if (has_source(f)) built.push_back(missing.back());
+      }
     }
+    if (missing.empty() || !found) continue;
+    const auto names = [](const std::vector<std::string>& v) { return join(v, ", ") + (v.size() == 1 ? " was not" : " were not"); };
+    const std::string subject = "<source>/" + folder.generic_string();
+    const std::string count = std::to_string(found) + (found == 1 ? " header" : " headers") + " of this folder " +
+                              (found == 1 ? "was" : "were") + " installed and ";
     // One or two missing among many installed ones look like an oversight.
-    if (missing.empty() || found < 4 || missing.size() * 4 > found) continue;
-    report.add({Level::Note, "left-behind", "<source>/" + folder.generic_string(),
-                std::to_string(found) + " headers of this folder were installed and " + join(missing, ", ") +
-                    (missing.size() == 1 ? " was not." : " were not."),
-                {}});
+    if (found >= 4 && missing.size() * 4 <= found)
+      report.add({Level::Note, "left-behind", subject, count + names(missing) + ".", {}});
+    // So does a header whose source file is in the library. If most of the
+    // folder is missing, it holds private headers too.
+    else if (!built.empty() && missing.size() <= found)
+      report.add({Level::Note, "left-behind", subject,
+                  count + names(built) + ", but the source file of the same name was compiled.", {}});
   }
 }

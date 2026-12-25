@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "text.h"
+#include "run.h"
 
 #include <algorithm>
 #include <cctype>
@@ -135,7 +135,17 @@ static std::vector<std::string> split_command(std::string_view s) {
   if (have) out.push_back(cur);
   return out;
 }
+
+// Makefiles for MinGW get short names, such as A_B~1, for folders with spaces.
+static std::string without_short_name(std::string arg) {
+  if (!contains(arg, "~")) return arg;
+  const size_t start = arg.starts_with("-I") ? 2 : 0;
+  std::error_code ec;
+  if (fs::is_directory(arg.substr(start), ec)) arg.replace(start, arg.npos, real_path(arg.substr(start)).generic_string());
+  return arg;
+}
 #else
+static std::string without_short_name(std::string arg) { return arg; }
 static std::vector<std::string> split_command(std::string_view s) { return shell_split(s); }
 #endif
 
@@ -165,11 +175,11 @@ std::vector<std::vector<std::string>> read_compile_commands(const fs::path& p, c
         const fs::path below = fs::path(directory).lexically_relative(build);
         const std::string text = read_file(p.parent_path() / below / a.substr(1));
         if (!text.empty()) {
-          for (auto& more : shell_split(text)) args.push_back(std::move(more));
+          for (auto& more : shell_split(text)) args.push_back(without_short_name(std::move(more)));
           continue;
         }
       }
-      args.push_back(std::move(a));
+      args.push_back(without_short_name(std::move(a)));
     }
     out.push_back(std::move(args));
   }

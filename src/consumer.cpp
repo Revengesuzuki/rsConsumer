@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "consumer.h"
 
+#include <cstdlib>
+
 namespace {
 
 constexpr std::string_view kMark = "@rsconsumer|";
@@ -120,6 +122,20 @@ Probe ConsumerLab::probe(const PackageConfig& pkg, const std::vector<std::string
     }
   }
   return p;
+}
+
+std::set<std::pair<std::string, int>> ConsumerLab::executed(const PackageConfig& pkg, bool hint) {
+  fs::path dir = new_project(find_line(pkg), 0);
+  auto args = configure_args(pkg, dir, hint);
+  args.insert(args.end(), {"--trace", "--trace-redirect=" + (dir / "trace.txt").generic_string()});
+  std::set<std::pair<std::string, int>> out;
+  run(args, dir, kConsumerTimeout);
+  for (const auto& line : split_lines(read_file(dir / "trace.txt"))) {  // file.cmake(12):  set(X 1 )
+    const size_t end = line.find("):  "), start = line.rfind('(', end);
+    if (end == line.npos || start == line.npos) continue;
+    out.emplace(fs::path(line.substr(0, start)).lexically_normal().generic_string(), std::atoi(line.c_str() + start + 1));
+  }
+  return out;
 }
 
 std::vector<TargetBuild> ConsumerLab::build(const PackageConfig& pkg, const std::vector<std::string>& targets,

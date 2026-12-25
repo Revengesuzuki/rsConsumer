@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <set>
+
 #include "author.h"
 #include "cmake_files.h"
 
@@ -30,6 +32,9 @@ class ConsumerLab {
 
   // find_package only. With hint, Foo_DIR points straight at the config file.
   Probe probe(const PackageConfig& pkg, const std::vector<std::string>& names, bool hint);
+
+  // The commands CMake ran while it loaded the package: file and line.
+  std::set<std::pair<std::string, int>> executed(const PackageConfig& pkg, bool hint);
 
   // One executable per target, all in one project. With whole, the executable
   // links every object of a static library, needed or not.

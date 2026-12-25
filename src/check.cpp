@@ -60,6 +60,23 @@ std::vector<std::string> packages_not_found(const std::string& output, const std
   return {names.begin(), names.end()};
 }
 
+// "The following imported targets are referenced, but are missing: A::a B::b"
+std::string referenced_targets(const std::string& text) {
+  constexpr std::string_view key = "imported targets are referenced, but are missing: ";
+  size_t at = text.find(key);
+  if (at == text.npos) return {};
+  at += key.size();
+  std::vector<std::string> names;
+  while (at < text.size()) {
+    size_t end = std::min(text.find(' ', at), text.size());
+    std::string word = text.substr(at, end - at);
+    if (word == "Call" || word == "--" || word == "CMake") break;
+    names.push_back(word);
+    at = end + 1;
+  }
+  return join(names, ", ");
+}
+
 const char* searched_places =
     "find_package looks in <prefix>/{lib,lib64,share}/cmake/<name>*/, <prefix>/{lib,lib64,share}/<name>*/ and a "
     "few more folders named after the package.";
@@ -70,7 +87,6 @@ class Checker {
 
   Report run() {
     ws_.arrange(Layout::Moved);
-    check_leaked_paths(ws_, report_);
     for (const auto& t : exported_targets(ws_.prefix())) names_.push_back(t.name);
     auto configs = select(package_configs(ws_.prefix()));
     for (const auto& c : configs) {
@@ -78,6 +94,7 @@ class Checker {
       package(c);
     }
     ws_.arrange(Layout::Moved);
+    leaks();
     leftovers();
     headers();
     return std::move(report_);
@@ -130,6 +147,26 @@ class Checker {
     return c;
   }
 
+  // Many config files have one part for the installed package and one for the
+  // build folder. A path in the part that is skipped does no harm.
+  void leaks() {
+    std::set<std::pair<std::string, int>> ran;
+    std::set<std::string> files;
+    bool traced = false;
+    check_leaked_paths(ws_, [&](const fs::path& p, int line) {
+      if (!traced)
+        for (const auto& [pkg, hint] : loaded_) ran.merge(lab_.executed(pkg, hint));
+      traced = true;
+      for (const auto& r : ran) files.insert(r.first);
+      const std::string file = p.lexically_normal().generic_string();
+      if (!files.count(file)) return true;  // loaded in some other way, or not at all
+      int start = 0;
+      for (const auto& c : parse_cmake(read_file(p)))
+        if (c.line <= line) start = c.line;
+      return ran.count({file, start}) > 0;
+    }, report_);
+  }
+
   void package(const PackageConfig& moved) {
     const fs::path rel = moved.file.lexically_relative(ws_.prefix());
     ws_.arrange(Layout::Moved);
@@ -159,6 +196,7 @@ class Checker {
       }
     }
 
+    if (works == Layout::Moved) loaded_.emplace_back(moved, hint);
     // Where the package loads now decides where its targets are built.
     ws_.arrange(works);
     PackageConfig pkg = here(moved, rel);
@@ -288,6 +326,13 @@ class Checker {
                    error_lines(ws_, failed.run, 4)});
       return false;
     }
+    if (std::string targets = referenced_targets(text); !targets.empty()) {
+      report_.add({Level::Error, "forgotten-dependency", subject,
+                   "fails, because its targets need " + targets + ", and the package config never finds that. A "
+                   "find_dependency() call is probably missing.",
+                   error_lines(ws_, failed.run)});
+      return false;
+    }
     report_.add({Level::Error, "package-broken", subject, "fails while loading " + relative(ws_, moved.file) + ".",
                  error_lines(ws_, failed.run)});
     return false;
@@ -316,6 +361,27 @@ class Checker {
       auto symbols = undefined_symbols(names.size() == 1 ? all.front().run.output
                                                          : lab_.build(pkg, {n}, hint, true).front().run.output);
       if (symbols.empty()) continue;
+      // Some libraries are cut in two on purpose: the outer one links to this
+      // one and defines what it lacks.
+      std::vector<std::string> outer;
+      for (const auto& t : targets)
+        if (t.name != n && std::find(t.links.begin(), t.links.end(), n) != t.links.end()) outer.push_back(t.name);
+      if (!outer.empty()) {
+        auto together = lab_.build(pkg, {n}, hint, true, outer).front().run;
+        auto left = undefined_symbols(together.output);
+        const bool clear = together.ok() || !left.empty();  // otherwise the link failed for another reason
+        std::vector<std::string> split;
+        std::erase_if(symbols, [&](const std::string& s) {
+          if (!clear || std::find(left.begin(), left.end(), s) != left.end()) return false;
+          split.push_back(s);
+          return true;
+        });
+        if (!split.empty()) {
+          if (split.size() > 5) split.resize(5);
+          report_.add({Level::Note, "undefined-symbols", "target " + n,
+                       "does not link alone, but works together with " + join(outer, ", ") + ", which links to it.", split});
+        }
+      }
       // A symbol the public headers declare is more likely a hook that the user
       // has to write.
       std::vector<std::string> hooks;
@@ -326,9 +392,11 @@ class Checker {
       });
       if (!hooks.empty()) {
         // Another library in the same prefix may define them after all.
-        auto left = undefined_symbols(lab_.build(pkg, {n}, hint, true, installed_libraries()).front().run.output);
+        auto together = lab_.build(pkg, {n}, hint, true, installed_libraries()).front().run;
+        auto left = undefined_symbols(together.output);
+        const bool clear = together.ok() || !left.empty();
         std::erase_if(hooks, [&](const std::string& s) {
-          if (std::find(left.begin(), left.end(), s) != left.end()) return false;
+          if (!clear || std::find(left.begin(), left.end(), s) != left.end()) return false;
           symbols.push_back(s);
           return true;
         });
@@ -463,6 +531,7 @@ class Checker {
         report_.add({Level::Unchecked, "headers", "installed headers", "no target was usable, so no header was tried. Run the check again after fixing that.", {}});
       return;
     }
+    if (!broken_ && check_no_headers(ws_, report_)) return;
     std::vector<fs::path> installed;
     if (fs::path inc = ws_.prefix() / "include"; fs::exists(inc)) installed = list_files(inc);
     bool reachable = variable_dirs_;
@@ -495,6 +564,7 @@ class Checker {
   Report report_;
   CompileCommands commands_;
   std::vector<std::string> names_;  // targets the installed files define
+  std::vector<std::pair<PackageConfig, bool>> loaded_;  // and if they needed a hint
   std::set<std::string> handled_, accepted_;
   bool variable_dirs_ = false;
   bool broken_ = false;
@@ -538,7 +608,7 @@ std::vector<std::string> undefined_symbols(const std::string& output) {
   return {names.begin(), names.end()};
 }
 
-void check_leaked_paths(const Workspace& ws, Report& report) {
+void check_leaked_paths(const Workspace& ws, const std::function<bool(const fs::path&, int)>& reached, Report& report) {
   if (!ws.own_prefix()) return;
   const std::pair<std::string, std::string> places[] = {{ws.source().generic_string(), "source"},
                                                         {ws.build().generic_string(), "build"}};
@@ -556,13 +626,17 @@ void check_leaked_paths(const Workspace& ws, Report& report) {
         if (!mentions_path(t, path)) continue;
         bool matters = false;
         if (cmake) matters = t[0] != '#';
+        const bool skipped = matters && !reached(p, number);
+        if (skipped) matters = false;
         if (pc) matters = t[0] != '#' && (t.starts_with("Libs") || t.starts_with("Cflags") || contains(t.substr(0, t.find(path)), "="));
         if (header) matters = t.starts_with("#") && contains(t, "include");
         std::string shown = ws.pretty(t);
         if (shown.size() > 200) shown = shown.substr(0, 200) + "...";
         report.add({matters ? Level::Error : Level::Note, "leaked-path",
                     relative(ws, p) + (matters ? ":" + std::to_string(number) : ""),
-                    "contains the path of the author's " + what + " folder.", {shown}});
+                    "contains the path of the author's " + what + " folder" +
+                        (skipped ? ", in a part that find_package skipped here." : "."),
+                    {shown}});
         if (!matters) break;
       }
     }
