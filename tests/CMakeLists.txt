@@ -21,7 +21,7 @@ foreach(name IN ITEMS ${linux_only}
     broken_config config_without_targets no_config_file library_by_bare_name one_bad_target
     private_library_forgotten hook_for_the_user sibling_library_forgotten
     split_library other_export_set_forgotten header_of_a_source_left_behind
-    no_header_installed
+    no_header_installed only_header_not_installed
     documented_header_missing documented_header_forgotten macro_forgotten standard_forgotten header_left_behind
     folder_left_behind sandbox_is_private generated_header_documented
     static_build_only build_type_ignored

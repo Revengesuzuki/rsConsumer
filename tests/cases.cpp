@@ -270,6 +270,15 @@ std::map<std::string, Case> cases() {
                                        "install(EXPORT toyTargets NAMESPACE toy:: DESTINATION lib/cmake/toy)\n" + kInstallConfig}}),
       1, {"[no-headers] installed files", "> <source>/include/toy/toy.h"}, {}, {}, {}};
 
+  // The only header, and it is not in a folder with a public name.
+  c["only_header_not_installed"] = {
+      toy_with({{"CMakeLists.txt", kHead + "add_library(toy INTERFACE)\ninstall(TARGETS toy EXPORT toyTargets)\n"
+                                       "install(EXPORT toyTargets NAMESPACE toy:: DESTINATION lib/cmake/toy)\n" + kInstallConfig},
+                {"toy.h", "#pragma once\n"},
+                {"include/toy/toy.h", ""},
+                {"include/toy/part.h", ""}}),
+      1, {"[no-headers] installed files", "the source has 1.", "> <source>/toy.h"}, {}, {}, {}};
+
   // The source file was compiled, so the header is probably public.
   c["header_of_a_source_left_behind"] = {
       toy_with({{"CMakeLists.txt", kHead + kStatic + "target_sources(toy PRIVATE extra.cpp)\n"
