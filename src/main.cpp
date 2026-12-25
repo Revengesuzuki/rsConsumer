@@ -22,7 +22,7 @@ options:
   --annotations         also print GitHub Actions annotations
   --headers             also compile every public header alone (noisy)
   --allow-fixed-prefix  a package that breaks when moved is a note, not a finding
-  -G NAME               CMake generator, Makefiles or Ninja
+  -G NAME               CMake generator: Makefiles, Ninja or Visual Studio
   --jobs N              parallel build jobs for the library
   --timeout SECONDS     time limit for each step of the library build (1800)
   --keep                keep the temporary folder
@@ -101,8 +101,9 @@ Options parse(const std::vector<std::string>& args, Output& output) {
   if (o.source.empty() == o.prefix.empty()) bad_usage("give a source folder or --prefix, not both");
   const fs::path& dir = o.source.empty() ? o.prefix : o.source;
   if (!fs::is_directory(dir)) bad_usage(dir.generic_string() + " is not a folder");
-  if (!o.generator.empty() && !contains(o.generator, "Makefiles") && o.generator != "Ninja")
-    bad_usage("only the Makefiles and Ninja generators are supported");
+  if (!o.generator.empty() && !contains(o.generator, "Makefiles") && o.generator != "Ninja" &&
+      !o.generator.starts_with("Visual Studio "))
+    bad_usage("only the Makefiles, Ninja and Visual Studio generators are supported");
   for (const auto& a : o.cmake_args)
     for (std::string_view no : {"-S", "-B", "-G", "--preset", "--install-prefix", "-DCMAKE_INSTALL_PREFIX", "-DCMAKE_STAGING_PREFIX"})
       if (a.starts_with(no)) bad_usage(a + " cannot be passed on, rsconsumer chooses the folders and -G goes before --");

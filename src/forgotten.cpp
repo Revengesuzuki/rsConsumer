@@ -133,7 +133,7 @@ void check_documented_headers(const Workspace& ws, const CompileCommands& comman
     Kind kind = Example;
     if (folder.empty() && lower(rel.generic_string()).starts_with("readme"))
       kind = Readme;
-    else if (any_part(folder, {"doc", "docs", "documentation", "man", "manual"}) &&
+    else if (any_part(folder.empty() ? folder : *folder.begin(), {"doc", "docs", "documentation", "man", "manual"}) &&
              (ext == ".md" || ext == ".rst" || ext == ".txt" || ext == ".adoc" || ext == ".html" || ext == ".3"))
       kind = Manual;
     else if (!any_part(folder, {"example", "examples", "sample", "samples", "tutorial"}) ||
@@ -156,15 +156,14 @@ void check_documented_headers(const Workspace& ws, const CompileCommands& comman
     for (const auto& [rel, installed] : all.headers) {
       const std::string path = rel.generic_string();
       if (installed || !same_or_below(path, name)) continue;
-      // It has to come from a folder whose other headers were installed under
-      // the same names. Otherwise it was never meant for users.
+      // Examples can use private headers. So the header has to come from a
+      // folder whose other headers were installed under the same names.
       const fs::path from = ws.source_now() / path.substr(0, path.size() - name.size());
       size_t siblings = 0;
       for (const auto& d : dirs)
         for (const auto& p : list_files(d)) siblings += main_header(p) && fs::exists(from / p.lexically_relative(d));
-      if (!siblings) continue;
-      // The header may belong to an option that is off, and examples can use
-      // private headers. Then this is only a note.
+      if (!siblings && kind == Example) continue;
+      // The header may belong to an option that is off. Then this is only a note.
       const Count near = all.folders.at(rel.parent_path());
       const bool exception = (near.found && near.missing <= near.found) || all.mostly_installed(rel);
       const bool forgotten = kind == Readme && exception && !all.named(rel);
@@ -172,7 +171,7 @@ void check_documented_headers(const Workspace& ws, const CompileCommands& comman
         report.add(finding(Level::Error, name, place, "<source>/" + path,
                            ", unlike others from the same folder. No CMake file mentions it."));
       else
-        notes.push_back(finding(Level::Note, name, place, "<source>/" + path, ", unlike others from the same folder."));
+        notes.push_back(finding(Level::Note, name, place, "<source>/" + path, siblings ? ", unlike others from the same folder." : "."));
       done = true;
       break;
     }
@@ -203,17 +202,20 @@ bool check_no_headers(const Workspace& ws, Report& report) {
   if (!ws.own_prefix()) return false;
   for (const auto& p : list_files(ws.prefix()))
     if (header_like(p) && (main_header(p) || is_inside(p, ws.prefix() / "include"))) return false;
-  std::vector<std::string> have;
+  std::vector<std::string> have, in_public;
   for (const auto& p : list_files(ws.source_now())) {
     fs::path rel = p.lexically_relative(ws.source_now());
-    if (main_header(p) && !third_party(rel) && !private_header(rel) && any_part(rel.parent_path(), {"include", "inc"}))
-      have.push_back("<source>/" + rel.generic_string());
+    if (!main_header(p) || third_party(rel) || private_header(rel)) continue;
+    have.push_back("<source>/" + rel.generic_string());
+    if (public_folder(rel.parent_path())) in_public.push_back(have.back());
   }
+  if (!in_public.empty()) have = in_public;
   if (have.empty()) return false;
   const size_t count = have.size();
   if (count > 5) have.resize(5);
   report.add({Level::Error, "no-headers", "installed files",
-              "contain no header at all, but the source has " + std::to_string(count) + " in a public folder.", have});
+              "contain no header at all, but the source has " + std::to_string(count) +
+                  (in_public.empty() ? "." : " in a public folder."), have});
   return true;
 }
 
