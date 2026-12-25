@@ -30,6 +30,9 @@ jobs:
           cmake -S . -B build
           cmake --build build --parallel
           ctest --test-dir build --parallel 4 --output-on-failure
+      - name: MinGW Makefiles
+        env: { CC: gcc, CXX: g++ }
+        run: build/rsconsumer.exe check tests/example --shared-and-static -G "MinGW Makefiles"
       - name: Visual Studio
         run: |
           cmake -S . -B vs -DBUILD_TESTING=OFF
