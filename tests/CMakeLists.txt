@@ -1,0 +1,21 @@
+add_executable(unit unit.cpp)
+target_link_libraries(unit PRIVATE rsconsumer_core)
+add_test(NAME unit COMMAND unit)
+
+# Every case writes a small library, runs the real program on it and looks at
+# the exit code and the kinds of findings.
+add_executable(cases cases.cpp)
+target_link_libraries(cases PRIVATE rsconsumer_core)
+foreach(name IN ITEMS
+    healthy healthy_static_dependency healthy_header_only healthy_components
+    healthy_overwrites_dir healthy_install_code healthy_unreached_umbrella
+    missing_header generated_header_missing wrong_include_path private_header_missing
+    forgotten_dependency find_module_not_installed dependency_not_here
+    build_path_leak source_header_leak fixed_prefix fixed_prefix_allowed
+    include_dir_missing no_include_dir_first_run wrong_config_folder wrong_config_name
+    broken_config config_without_targets no_config_file library_by_bare_name one_bad_target
+    external_header adapter_same_name absolute_destination install_option_off no_package broken_build
+    headers_alone prefix_mode prefix_with_space source_untouched)
+  add_test(NAME case.${name} COMMAND cases $<TARGET_FILE:rsconsumer> ${name})
+  set_tests_properties(case.${name} PROPERTIES TIMEOUT 300)
+endforeach()
