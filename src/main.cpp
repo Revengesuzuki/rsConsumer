@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include <charconv>
+#include <iostream>
+
+#include "check.h"
+
+namespace {
+
+constexpr std::string_view kUsage = R"(usage: rsconsumer check SOURCE_DIR [options] [-- CMAKE_ARGS...]
+       rsconsumer check --prefix INSTALLED_DIR [options] [-- CMAKE_ARGS...]
+
+Installs a CMake library in a temporary folder, moves it, and builds small
+projects that use it the way a stranger would.
+
+options:
+  --prefix DIR          check an existing install, without moving it
+  --package NAME        check only this package (can be repeated)
+  --components A,B      components to ask for in find_package
+  --headers             also compile every public header alone (noisy)
+  --allow-fixed-prefix  a package that breaks when moved is a note, not a finding
+  -G NAME               CMake generator, Makefiles or Ninja
+  --jobs N              parallel build jobs for the library
+  --timeout SECONDS     time limit for each step of the library build (1800)
+  --keep                keep the temporary folder
+  --quiet               no progress messages
+  --version
+  --help
+
+CMAKE_ARGS go to the library. Compiler, toolchain and *_ROOT, *_DIR and
+CMAKE_PREFIX_PATH settings also go to the consumers.
+
+exit code: 0 nothing found, 1 findings, 2 no result
+)";
+
+[[noreturn]] void bad_usage(const std::string& why) {
+  std::cerr << "rsconsumer: " << why << "\nTry rsconsumer --help\n";
+  std::exit(2);
+}
+
+int number(const std::string& flag, const std::string& s) {
+  int n = 0;
+  auto [end, ec] = std::from_chars(s.data(), s.data() + s.size(), n);
+  if (ec != std::errc() || end != s.data() + s.size() || n < 1) bad_usage(flag + " needs a positive number");
+  return n;
+}
+
+Options parse(const std::vector<std::string>& args) {
+  Options o;
+  for (size_t i = 1; i < args.size(); ++i) {
+    const std::string& a = args[i];
+    auto value = [&]() -> const std::string& {
+      if (i + 1 >= args.size()) bad_usage(a + " needs a value");
+      return args[++i];
+    };
+    if (a == "--") {
+      o.cmake_args.assign(args.begin() + static_cast<std::ptrdiff_t>(i) + 1, args.end());
+      break;
+    } else if (a == "--prefix") {
+      o.prefix = value();
+    } else if (a == "--package") {
+      o.packages.push_back(value());
+    } else if (a == "--components") {
+      o.components = shell_split(replace_all(value(), ",", " "));
+    } else if (a == "--headers") {
+      o.headers = true;
+    } else if (a == "--allow-fixed-prefix") {
+      o.allow_fixed_prefix = true;
+    } else if (a == "-G") {
+      o.generator = value();
+    } else if (a == "--jobs") {
+      o.jobs = number(a, value());
+    } else if (a == "--timeout") {
+      o.timeout = number(a, value());
+    } else if (a == "--keep") {
+      o.keep = true;
+    } else if (a == "--quiet") {
+      o.quiet = true;
+    } else if (a.starts_with("-")) {
+      bad_usage("unknown option " + a);
+    } else if (o.source.empty()) {
+      o.source = a;
+    } else {
+      bad_usage("more than one source folder");
+    }
+  }
+  if (o.source.empty() == o.prefix.empty()) bad_usage("give a source folder or --prefix, not both");
+  const fs::path& dir = o.source.empty() ? o.prefix : o.source;
+  if (!fs::is_directory(dir)) bad_usage(dir.string() + " is not a folder");
+  if (!o.generator.empty() && !contains(o.generator, "Makefiles") && o.generator != "Ninja")
+    bad_usage("only the Makefiles and Ninja generators are supported");
+  for (const auto& a : o.cmake_args)
+    for (std::string_view no : {"-S", "-B", "-G", "--preset", "--install-prefix", "-DCMAKE_INSTALL_PREFIX", "-DCMAKE_STAGING_PREFIX"})
+      if (a.starts_with(no)) bad_usage(a + " cannot be passed on, rsconsumer chooses the folders and -G goes before --");
+  for (const auto& p : o.packages)
+    if (p.find_first_of("\"$;()\\ \n") != p.npos) bad_usage("not a package name: " + p);
+  return o;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  std::vector<std::string> args(argv + 1, argv + argc);
+  if (args.empty() || args[0] == "--help" || args[0] == "-h") {
+    std::cout << kUsage;
+    return args.empty() ? 2 : 0;
+  }
+  if (args[0] == "--version") {
+    std::cout << "rsconsumer " RSCONSUMER_VERSION "\n";
+    return 0;
+  }
+  if (args[0] != "check") bad_usage("unknown command " + args[0]);
+  for (const auto& a : args) {
+    if (a == "--") break;
+    if (a == "--help") {
+      std::cout << kUsage;
+      return 0;
+    }
+  }
+
+  install_signal_handlers();
+  try {
+    Options opt = parse(args);
+    Report r = check(opt);
+    print_report(std::cout, r);
+    return r.exit_code();
+  } catch (const std::exception& e) {
+    std::cerr << "rsconsumer: " << e.what() << "\n";
+    return interrupted() ? 130 : 2;
+  }
+}

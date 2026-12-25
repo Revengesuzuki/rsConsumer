@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "author.h"
+#include "cmake_files.h"
+
+struct ProbedTarget {
+  std::string name;
+  std::string type;                       // STATIC_LIBRARY and so on
+  std::vector<std::string> include_dirs;  // as written in the package
+  std::vector<std::string> links;
+};
+
+struct Probe {
+  RunResult run;
+  bool found = false;       // the package was loaded from our prefix
+  std::vector<ProbedTarget> targets;
+  std::vector<std::string> include_variables;  // Foo_INCLUDE_DIRS, old style packages
+};
+
+struct TargetBuild {
+  RunResult run;
+  std::vector<std::string> compile_command;  // empty if configure failed
+};
+
+// Writes and builds small projects that use the installed package.
+class ConsumerLab {
+ public:
+  ConsumerLab(const Options& opt, const Workspace& ws) : opt_(opt), ws_(ws) {}
+
+  // find_package only. With hint, Foo_DIR points straight at the config file.
+  Probe probe(const PackageConfig& pkg, const std::vector<std::string>& names, bool hint);
+
+  // One executable per target, all in one project.
+  std::vector<TargetBuild> build(const PackageConfig& pkg, const std::vector<std::string>& targets, bool hint);
+
+ private:
+  fs::path new_project(const std::string& cmake, size_t sources);
+  std::vector<std::string> configure_args(const PackageConfig& pkg, const fs::path& dir, bool hint) const;
+  std::string find_line(const PackageConfig& pkg) const;
+
+  const Options& opt_;
+  const Workspace& ws_;
+  int count_ = 0;
+};

@@ -1,0 +1,191 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "cmake_files.h"
+
+#include <algorithm>
+#include <cctype>
+#include <map>
+#include <set>
+
+namespace {
+
+class Reader {
+ public:
+  explicit Reader(std::string_view text) : s_(text) {}
+
+  std::vector<CMakeCommand> commands() {
+    std::vector<CMakeCommand> out;
+    while (skip_space(), i_ < s_.size()) {
+      if (!word_char(s_[i_])) {
+        next();
+        continue;
+      }
+      CMakeCommand c;
+      c.line = line_;
+      while (i_ < s_.size() && word_char(s_[i_])) c.name += next();
+      c.name = lower(c.name);
+      while (i_ < s_.size() && (s_[i_] == ' ' || s_[i_] == '\t')) next();
+      if (i_ >= s_.size() || s_[i_] != '(') continue;
+      next();
+      arguments(c.args);
+      out.push_back(std::move(c));
+    }
+    return out;
+  }
+
+ private:
+  static bool word_char(char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; }
+
+  char next() {
+    if (s_[i_] == '\n') ++line_;
+    return s_[i_++];
+  }
+
+  // Length of a "[==[" opener at the current position, or 0.
+  size_t bracket_open() const {
+    if (i_ >= s_.size() || s_[i_] != '[') return 0;
+    size_t j = i_ + 1;
+    while (j < s_.size() && s_[j] == '=') ++j;
+    return j < s_.size() && s_[j] == '[' ? j - i_ + 1 : 0;
+  }
+
+  std::string bracket(size_t open) {
+    std::string close = "]" + std::string(open - 2, '=') + "]";
+    size_t start = i_ + open, end = s_.find(close, start);
+    if (end == s_.npos) end = s_.size();
+    std::string body(s_.substr(start, end - start));
+    size_t stop = std::min(s_.size(), end + close.size());
+    while (i_ < stop) next();
+    return body;
+  }
+
+  void skip_space() {
+    while (i_ < s_.size()) {
+      if (std::isspace(static_cast<unsigned char>(s_[i_]))) {
+        next();
+      } else if (s_[i_] == '#') {
+        next();
+        if (size_t n = bracket_open())
+          bracket(n);
+        else
+          while (i_ < s_.size() && s_[i_] != '\n') next();
+      } else {
+        break;
+      }
+    }
+  }
+
+  void arguments(std::vector<std::string>& args) {
+    int depth = 1;
+    while (skip_space(), i_ < s_.size()) {
+      char c = s_[i_];
+      if (c == '(') {
+        ++depth;
+        next();
+      } else if (c == ')') {
+        next();
+        if (--depth == 0) return;
+      } else if (c == '"') {
+        next();
+        std::string a;
+        while (i_ < s_.size() && s_[i_] != '"') {
+          if (s_[i_] == '\\' && i_ + 1 < s_.size()) next();
+          a += next();
+        }
+        if (i_ < s_.size()) next();
+        args.push_back(std::move(a));
+      } else if (size_t n = bracket_open()) {
+        args.push_back(bracket(n));
+      } else {
+        std::string a;
+        while (i_ < s_.size() && !std::isspace(static_cast<unsigned char>(s_[i_])) &&
+               !contains("()#\"", s_.substr(i_, 1))) {
+          if (s_[i_] == '\\' && i_ + 1 < s_.size()) next();
+          a += next();
+        }
+        args.push_back(std::move(a));
+      }
+    }
+  }
+
+  std::string_view s_;
+  size_t i_ = 0;
+  int line_ = 1;
+};
+
+bool find_module(const fs::path& p) { return p.filename().string().starts_with("Find"); }
+
+}  // namespace
+
+std::vector<CMakeCommand> parse_cmake(std::string_view text) { return Reader(text).commands(); }
+
+std::vector<ExportedTarget> exported_targets(const fs::path& prefix) {
+  std::vector<ExportedTarget> out;
+  std::set<std::string> seen;
+  for (const auto& p : list_files(prefix)) {
+    // A bundled FindFoo.cmake describes someone else's library.
+    if (p.extension() != ".cmake" || find_module(p)) continue;
+    for (const auto& c : parse_cmake(read_file(p))) {
+      if (c.name != "add_library" || c.args.size() < 2) continue;
+      if (std::find(c.args.begin(), c.args.end(), "IMPORTED") == c.args.end()) continue;
+      if (contains(c.args[0], "${") || !seen.insert(c.args[0]).second) continue;
+      out.push_back({c.args[0], p, c.line});
+    }
+  }
+  return out;
+}
+
+std::vector<PackageConfig> package_configs(const fs::path& prefix) {
+  std::vector<PackageConfig> out;
+  for (const auto& p : list_files(prefix)) {
+    std::string f = p.filename().string();
+    for (std::string_view tail : {"-config.cmake", "Config.cmake"})
+      if (f.size() > tail.size() && f.ends_with(tail)) {
+        out.push_back({f.substr(0, f.size() - tail.size()), p});
+        break;
+      }
+  }
+  return out;
+}
+
+std::vector<std::string> outside_destinations(const fs::path& build, const fs::path& prefix) {
+  std::vector<std::string> bad;
+  std::vector<fs::path> todo{build / "cmake_install.cmake"};
+  std::set<fs::path> seen;
+  while (!todo.empty()) {
+    fs::path p = todo.back();
+    todo.pop_back();
+    if (!seen.insert(p).second || !fs::exists(p)) continue;
+    // Custom install code may build the destination step by step.
+    std::map<std::string, std::string> vars{{"CMAKE_INSTALL_PREFIX", prefix.string()}};
+    auto expand = [&](std::string s) {
+      for (const auto& [name, value] : vars) s = replace_all(std::move(s), "${" + name + "}", value);
+      return s;
+    };
+    for (const auto& c : parse_cmake(read_file(p))) {
+      if (c.name == "set" && c.args.size() == 2 && c.args[0] != "CMAKE_INSTALL_PREFIX")
+        vars[c.args[0]] = expand(c.args[1]);
+      if (c.name == "include" && !c.args.empty() && c.args[0].ends_with("cmake_install.cmake"))
+        todo.emplace_back(c.args[0]);
+      if (c.name != "file" || c.args.size() < 3 || c.args[0] != "INSTALL") continue;
+      auto d = std::find(c.args.begin(), c.args.end(), "DESTINATION");
+      if (d == c.args.end() || ++d == c.args.end()) continue;
+      std::string dest = expand(*d);
+      if (contains(dest, "$") || !is_inside(dest, prefix)) bad.push_back(*d);
+    }
+  }
+  std::sort(bad.begin(), bad.end());
+  bad.erase(std::unique(bad.begin(), bad.end()), bad.end());
+  return bad;
+}
+
+std::vector<std::string> disabled_install_options(const fs::path& build) {
+  std::vector<std::string> out;
+  for (const auto& line : split_lines(read_file(build / "CMakeCache.txt"))) {
+    size_t colon = line.find(":BOOL="), eq = line.find('=');
+    if (colon == line.npos || line.starts_with("CMAKE_")) continue;
+    std::string name = line.substr(0, colon), value = lower(line.substr(eq + 1));
+    if (contains(lower(name), "install") && (value == "off" || value == "0" || value == "false" || value == "no"))
+      out.push_back(name);
+  }
+  return out;
+}

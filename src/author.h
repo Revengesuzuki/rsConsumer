@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <stdexcept>
+
+#include "process.h"
+
+// Something stopped the check before it could give a result. Exit code 2.
+struct CheckStopped : std::runtime_error {
+  using std::runtime_error::runtime_error;
+};
+
+struct Options {
+  fs::path source;                      // empty when prefix is given
+  fs::path prefix;                      // an existing install, never written to
+  std::vector<std::string> cmake_args;  // for the library's configure step
+  std::vector<std::string> packages;    // only these, empty means all
+  std::vector<std::string> components;
+  std::string generator;
+  bool allow_fixed_prefix = false;
+  bool headers = false;
+  bool keep = false;
+  bool quiet = false;
+  int jobs = 0;
+  int timeout = 1800;  // seconds, for one step
+};
+
+// The temporary copy of the author's machine: source, build tree and prefix.
+// The source folder the user gave is only read.
+class Workspace {
+ public:
+  Workspace(const Options& opt);
+  ~Workspace();
+  Workspace(const Workspace&) = delete;
+  Workspace& operator=(const Workspace&) = delete;
+
+  // Copies, configures once, builds and installs.
+  void build_and_install();
+
+  enum class Layout {
+    Moved,       // prefix moved, source and build out of reach
+    OldPrefix,   // prefix where it was configured, source and build out of reach
+    AuthorTree,  // everything back where it was
+  };
+  void arrange(Layout layout);
+
+  fs::path root() const { return root_; }
+  fs::path prefix() const;                                   // where it is now
+  fs::path original_prefix() const { return prefix0_; }
+  fs::path source() const { return src0_; }                  // the path the author used
+  fs::path build() const { return build0_; }
+  fs::path source_now() const;
+  fs::path build_now() const;
+  bool own_prefix() const { return own_; }
+
+  // Shortens paths inside the workspace for output.
+  std::string pretty(std::string s) const;
+
+ private:
+  const Options& opt_;
+  bool own_ = false;  // false when checking a prefix the user already has
+  fs::path root_, src0_, build0_, prefix0_, moved_, hidden_;
+  Layout layout_ = Layout::AuthorTree;
+};

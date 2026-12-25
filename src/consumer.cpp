@@ -1,0 +1,145 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "consumer.h"
+
+namespace {
+
+constexpr std::string_view kMark = "@rsconsumer|";
+constexpr int kConsumerTimeout = 300;
+
+std::vector<std::string> split(std::string_view s, char sep) {
+  std::vector<std::string> out;
+  for (size_t start = 0; start <= s.size();) {
+    size_t end = s.find(sep, start);
+    if (end == s.npos) end = s.size();
+    if (end > start) out.emplace_back(s.substr(start, end - start));
+    start = end + 1;
+  }
+  return out;
+}
+
+}  // namespace
+
+fs::path ConsumerLab::new_project(const std::string& cmake, size_t sources) {
+  fs::path dir = ws_.root() / "consumers" / std::to_string(++count_);
+  write_file(dir / "CMakeLists.txt",
+             "cmake_minimum_required(VERSION 3.20)\nproject(consumer LANGUAGES C CXX)\n" + cmake);
+  for (size_t i = 0; i < sources; ++i)
+    write_file(dir / ("use" + std::to_string(i) + ".cpp"), "int main() { return 0; }\n");
+  return dir;
+}
+
+std::string ConsumerLab::find_line(const PackageConfig& pkg) const {
+  std::string s = "find_package(" + pkg.name + " CONFIG REQUIRED";
+  if (!opt_.components.empty()) s += " COMPONENTS " + join(opt_.components, " ");
+  return s + ")\n";
+}
+
+std::vector<std::string> ConsumerLab::configure_args(const PackageConfig& pkg, const fs::path& dir, bool hint) const {
+  std::vector<std::string> args{"cmake", "-S", dir.string(), "-B", (dir / "build").string()};
+  if (!opt_.generator.empty()) args.insert(args.end(), {"-G", opt_.generator});
+  std::string search = ws_.prefix().string(), type = "Release";
+  for (const auto& a : opt_.cmake_args) {
+    // The consumer is on the same machine, so it gets the same compiler and
+    // the same places to look for dependencies. It gets no library options.
+    if (!a.starts_with("-D")) continue;
+    size_t eq = a.find('=');
+    if (eq == a.npos) continue;
+    std::string name = a.substr(2, a.find_first_of(":=") - 2), value = a.substr(eq + 1);
+    if (name == "CMAKE_PREFIX_PATH")
+      search += ";" + value;
+    else if (name == "CMAKE_BUILD_TYPE")
+      type = value;
+    else if (name == "CMAKE_TOOLCHAIN_FILE" || name == "CMAKE_C_COMPILER" || name == "CMAKE_CXX_COMPILER" ||
+             name == "CMAKE_MODULE_PATH" || name.ends_with("_ROOT") || name.ends_with("_DIR"))
+      args.push_back(a);
+  }
+  args.push_back("-DCMAKE_PREFIX_PATH=" + search);
+  args.push_back("-DCMAKE_BUILD_TYPE=" + type);
+  args.push_back("-DCMAKE_EXPORT_COMPILE_COMMANDS=ON");
+  args.push_back("-DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF");
+  args.push_back("-DCMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY=OFF");
+  if (hint) {
+    fs::path rel = pkg.file.parent_path().lexically_relative(ws_.prefix());
+    args.push_back("-D" + pkg.name + "_DIR=" + (ws_.prefix() / rel).string());
+  }
+  return args;
+}
+
+Probe ConsumerLab::probe(const PackageConfig& pkg, const std::vector<std::string>& names, bool hint) {
+  std::string cm = find_line(pkg);
+  std::string mark(kMark);
+  // Not _DIR, some config files overwrite that one.
+  cm += "message(STATUS \"" + mark + "config|${" + pkg.name + "_CONFIG}\")\n";
+  cm += "message(STATUS \"" + mark + "vars|${" + pkg.name + "_INCLUDE_DIRS};${" + pkg.name + "_INCLUDE_DIR}\")\n";
+  cm += "get_property(all DIRECTORY PROPERTY IMPORTED_TARGETS)\nset(known\n";
+  for (const auto& n : names) cm += "  \"" + n + "\"\n";
+  cm += ")\nforeach(t IN LISTS known all)\n"
+        "  if(NOT TARGET \"${t}\" OR DEFINED \"seen_${t}\")\n    continue()\n  endif()\n"
+        "  set(\"seen_${t}\" 1)\n"
+        "  if(t IN_LIST known)\n    set(own 1)\n  else()\n    set(own 0)\n  endif()\n"
+        "  get_target_property(type \"${t}\" TYPE)\n"
+        "  get_target_property(inc \"${t}\" INTERFACE_INCLUDE_DIRECTORIES)\n"
+        "  get_target_property(lib \"${t}\" INTERFACE_LINK_LIBRARIES)\n"
+        "  message(STATUS \"" + mark + "target|${own}|${t}|${type}|${inc}|${lib}|\")\n"
+        "endforeach()\n";
+  fs::path dir = new_project(cm, 0);
+
+  Probe p;
+  p.run = run(configure_args(pkg, dir, hint), dir, kConsumerTimeout);
+  if (!p.run.ok()) return p;
+  for (const auto& line : split_lines(p.run.output)) {
+    size_t at = line.find(kMark);
+    if (at == line.npos) continue;
+    std::string_view rest = std::string_view(line).substr(at + kMark.size());
+    if (rest.starts_with("config|")) {
+      p.found = is_inside(fs::path(rest.substr(7)), ws_.prefix());
+    } else if (rest.starts_with("vars|")) {
+      p.include_variables = split(rest.substr(5), ';');
+    } else if (rest.starts_with("target|")) {
+      // Fields can be empty, so cut by hand.
+      std::vector<std::string> f;
+      for (size_t start = 7; f.size() < 5;) {
+        size_t end = rest.find('|', start);
+        if (end == rest.npos) break;
+        f.emplace_back(rest.substr(start, end - start));
+        start = end + 1;
+      }
+      if (f.size() < 5) continue;
+      ProbedTarget t{f[1], f[2], {}, {}};
+      if (!f[3].ends_with("-NOTFOUND")) t.include_dirs = split(f[3], ';');
+      if (!f[4].ends_with("-NOTFOUND")) t.links = split(f[4], ';');
+      bool ours = f[0] == "1";
+      // Targets made by a function have no readable name in the files. They
+      // still belong to this package if they point into the prefix.
+      for (const auto& d : t.include_dirs) ours = ours || is_inside(d, ws_.prefix());
+      if (ours) p.targets.push_back(std::move(t));
+    }
+  }
+  return p;
+}
+
+std::vector<TargetBuild> ConsumerLab::build(const PackageConfig& pkg, const std::vector<std::string>& targets,
+                                            bool hint) {
+  std::string cm = find_line(pkg);
+  for (size_t i = 0; i < targets.size(); ++i) {
+    std::string n = std::to_string(i);
+    cm += "add_executable(rsconsumer_use" + n + " use" + n + ".cpp)\n";
+    cm += "target_link_libraries(rsconsumer_use" + n + " PRIVATE \"" + targets[i] + "\")\n";
+  }
+  fs::path dir = new_project(cm, targets.size());
+  RunResult r = run(configure_args(pkg, dir, hint), dir, kConsumerTimeout);
+  bool configured = r.ok();
+  if (configured) r = run({"cmake", "--build", (dir / "build").string()}, dir, kConsumerTimeout);
+
+  std::vector<TargetBuild> out(targets.size(), TargetBuild{r, {}});
+  if (configured) {
+    auto commands = read_compile_commands(dir / "build/compile_commands.json");
+    for (size_t i = 0; i < out.size() && i < commands.size(); ++i) {
+      // Match by source name, the order in the file is up to the generator.
+      std::string source = (dir / ("use" + std::to_string(i) + ".cpp")).string();
+      for (const auto& c : commands)
+        if (!c.empty() && c.back() == source) out[i].compile_command = c;
+    }
+  }
+  return out;
+}

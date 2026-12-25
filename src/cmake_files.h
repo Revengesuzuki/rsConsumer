@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "text.h"
+
+struct CMakeCommand {
+  std::string name;  // lower case
+  std::vector<std::string> args;
+  int line = 0;
+};
+
+// Reads commands without evaluating them. Variables stay as ${NAME}.
+std::vector<CMakeCommand> parse_cmake(std::string_view text);
+
+struct ExportedTarget {
+  std::string name;
+  fs::path file;
+  int line = 0;
+};
+
+// Targets that the .cmake files below prefix define with add_library(... IMPORTED).
+std::vector<ExportedTarget> exported_targets(const fs::path& prefix);
+
+struct PackageConfig {
+  std::string name;
+  fs::path file;
+};
+
+// FooConfig.cmake and foo-config.cmake files below prefix.
+std::vector<PackageConfig> package_configs(const fs::path& prefix);
+
+// Destinations in the generated cmake_install.cmake scripts that are outside
+// prefix, or that cannot be read without running the script.
+std::vector<std::string> outside_destinations(const fs::path& build, const fs::path& prefix);
+
+// Cache options with INSTALL in the name that are switched off.
+std::vector<std::string> disabled_install_options(const fs::path& build);

@@ -1,0 +1,164 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "author.h"
+
+#include <cstdlib>
+#include <iostream>
+#include <thread>
+
+#include <unistd.h>
+
+#include "cmake_files.h"
+
+namespace {
+
+void step(const Options& opt, std::string_view what) {
+  if (!opt.quiet) std::cerr << "rsconsumer: " << what << "\n";
+}
+
+std::string tail(const std::string& output, size_t lines) {
+  auto all = split_lines(output);
+  size_t from = all.size() > lines ? all.size() - lines : 0;
+  std::string out;
+  for (size_t i = from; i < all.size(); ++i) out += "\n  " + all[i];
+  return out;
+}
+
+// The part of the log that explains a failure.
+std::string reason(const RunResult& r) {
+  if (interrupted()) return ", because it was interrupted";
+  if (r.timed_out) return ": time limit reached";
+  auto lines = split_lines(r.output);
+  for (size_t i = 0; i < lines.size(); ++i)
+    if (lines[i].starts_with("CMake Error") || contains(lines[i], " error: ")) {
+      std::string out;
+      for (size_t j = i; j < lines.size() && j < i + 12; ++j) out += "\n  " + lines[j];
+      return out;
+    }
+  return tail(r.output, 12);
+}
+
+bool sets(const std::vector<std::string>& args, std::string_view name) {
+  for (const auto& a : args)
+    if (a.starts_with("-D" + std::string(name) + "=") || a.starts_with("-D" + std::string(name) + ":"))
+      return true;
+  return false;
+}
+
+}  // namespace
+
+Workspace::Workspace(const Options& opt) : opt_(opt) {
+  fs::path tmp = fs::canonical(fs::temp_directory_path());
+  if (!opt.source.empty() && is_inside(tmp, fs::canonical(opt.source)))
+    throw CheckStopped("the temporary folder " + tmp.string() +
+                       " is inside the source folder. Set TMPDIR to another place.");
+  std::string pattern = (tmp / "rsconsumer-XXXXXX").string();
+  if (!mkdtemp(pattern.data())) throw CheckStopped("cannot create a folder in " + tmp.string());
+  root_ = pattern;
+  // Compilers that are killed leave their temporary files behind. Keep those
+  // in our folder too.
+  fs::create_directory(root_ / "tmp");
+  setenv("TMPDIR", (root_ / "tmp").c_str(), 1);
+  src0_ = root_ / "author/src";
+  build0_ = root_ / "author/build";
+  prefix0_ = opt.prefix.empty() ? root_ / "author/prefix" : fs::canonical(opt.prefix);
+  moved_ = root_ / "moved";
+  hidden_ = root_ / "hidden";
+}
+
+Workspace::~Workspace() {
+  if (opt_.keep) {
+    std::cerr << "rsconsumer: kept " << root_.string() << "\n";
+    return;
+  }
+  std::error_code ec;
+  fs::remove_all(root_, ec);
+  if (ec) std::cerr << "rsconsumer: could not remove " << root_.string() << "\n";
+}
+
+void Workspace::build_and_install() {
+  own_ = true;
+  step(opt_, "copying the source");
+  fs::create_directories(src0_.parent_path());
+  std::error_code ec;
+  fs::copy(fs::canonical(opt_.source), src0_, fs::copy_options::recursive | fs::copy_options::copy_symlinks, ec);
+  if (ec) throw CheckStopped("cannot copy the source: " + ec.message());
+  if (!fs::exists(src0_ / "CMakeLists.txt"))
+    throw CheckStopped("there is no CMakeLists.txt in " + opt_.source.string());
+
+  std::vector<std::string> args{"cmake", "-S", src0_.string(), "-B", build0_.string()};
+  if (!opt_.generator.empty()) args.insert(args.end(), {"-G", opt_.generator});
+  if (!sets(opt_.cmake_args, "CMAKE_BUILD_TYPE")) args.push_back("-DCMAKE_BUILD_TYPE=Release");
+  if (!sets(opt_.cmake_args, "BUILD_TESTING")) args.push_back("-DBUILD_TESTING=OFF");
+  args.insert(args.end(), opt_.cmake_args.begin(), opt_.cmake_args.end());
+  // Last, so nothing above can point the install at a real folder, and so that
+  // export(PACKAGE) does not write to ~/.cmake.
+  args.push_back("-DCMAKE_INSTALL_PREFIX=" + prefix0_.string());
+  args.push_back("-DCMAKE_EXPORT_NO_PACKAGE_REGISTRY=ON");
+  args.push_back("-DCMAKE_EXPORT_COMPILE_COMMANDS=ON");
+
+  // Once only. Some install bugs disappear when CMake runs a second time,
+  // because the first run left the missing value in the cache.
+  step(opt_, "configuring the library");
+  if (auto r = run(args, root_, opt_.timeout); !r.ok())
+    throw CheckStopped("the library does not configure" + pretty(reason(r)));
+
+  step(opt_, "building the library");
+  int jobs = opt_.jobs > 0 ? opt_.jobs : static_cast<int>(std::max(1u, std::thread::hardware_concurrency()));
+  if (auto r = run({"cmake", "--build", build0_.string(), "--config", "Release", "--parallel", std::to_string(jobs)},
+                   root_, opt_.timeout);
+      !r.ok())
+    throw CheckStopped("the library does not build" + pretty(reason(r)));
+
+  if (auto bad = outside_destinations(build0_, prefix0_); !bad.empty())
+    throw CheckStopped("nothing was installed, because an install rule writes outside the install prefix, or to a place "
+                       "that is only known while it runs:\n  " +
+                       pretty(join(bad, "\n  ")));
+
+  step(opt_, "installing the library");
+  // --prefix again, in case the project sets CMAKE_INSTALL_PREFIX itself.
+  if (auto r = run({"cmake", "--install", build0_.string(), "--config", "Release", "--prefix", prefix0_.string()},
+                   root_, opt_.timeout);
+      !r.ok())
+    throw CheckStopped("the library does not install" + pretty(reason(r)));
+
+  if (list_files(prefix0_).empty()) {
+    std::string why = "the install step wrote no files";
+    if (auto off = disabled_install_options(build0_); !off.empty())
+      why += ". These options are off: " + join(off, ", ") + ". Pass one after --, for example -- -D" + off[0] + "=ON";
+    throw CheckStopped(why);
+  }
+}
+
+void Workspace::arrange(Layout layout) {
+  if (!own_ || layout == layout_) return;
+  auto put = [](const fs::path& from, const fs::path& to) {
+    if (!fs::exists(from) || fs::exists(to)) return;
+    fs::create_directories(to.parent_path());
+    fs::rename(from, to);
+  };
+  if (layout == Layout::AuthorTree) {
+    put(hidden_ / "src", src0_);
+    put(hidden_ / "build", build0_);
+  } else {
+    put(src0_, hidden_ / "src");
+    put(build0_, hidden_ / "build");
+  }
+  if (layout == Layout::Moved)
+    put(prefix0_, moved_);
+  else
+    put(moved_, prefix0_);
+  layout_ = layout;
+}
+
+fs::path Workspace::prefix() const { return own_ && layout_ == Layout::Moved ? moved_ : prefix0_; }
+fs::path Workspace::source_now() const { return layout_ == Layout::AuthorTree ? src0_ : hidden_ / "src"; }
+fs::path Workspace::build_now() const { return layout_ == Layout::AuthorTree ? build0_ : hidden_ / "build"; }
+
+std::string Workspace::pretty(std::string s) const {
+  s = replace_all(std::move(s), prefix0_.string(), "<prefix>");
+  s = replace_all(std::move(s), moved_.string(), "<prefix>");
+  for (const auto& [from, to] : {std::pair{src0_, "<source>"}, {hidden_ / "src", "<source>"},
+                                 {build0_, "<build>"}, {hidden_ / "build", "<build>"}, {root_, "<work>"}})
+    s = replace_all(std::move(s), from.string(), to);
+  return s;
+}
