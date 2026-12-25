@@ -572,10 +572,23 @@ void check_documented_headers(const Workspace& ws, const CompileCommands& comman
   }
 }
 
+std::string plain_name(const std::string& symbol) {
+  if (contains(symbol, " for ")) return symbol;  // "vtable for Foo" is not something users write
+  std::string name;
+  int depth = 0;
+  for (char c : symbol) {
+    if (c == '(' && depth == 0) break;
+    if (c == '<') ++depth;
+    if (depth == 0) name += c;
+    if (c == '>' && depth > 0) --depth;
+  }
+  // MSVC and templates put the return type in front.
+  if (size_t at = name.find_last_of(": *&"); at != name.npos) name.erase(0, at + 1);
+  return name;
+}
+
 bool named_in_headers(const Workspace& ws, const std::string& symbol) {
-  // foo::bar(int) is looked up as bar.
-  std::string name = symbol.substr(0, symbol.find('('));
-  if (size_t colon = name.rfind("::"); colon != name.npos) name.erase(0, colon + 2);
+  const std::string name = plain_name(symbol);
   if (name.empty()) return false;
   auto word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
   for (const auto& p : list_files(ws.prefix())) {

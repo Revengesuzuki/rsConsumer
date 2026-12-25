@@ -31,7 +31,8 @@ std::string reason(const RunResult& r) {
   if (r.timed_out) return ": time limit reached";
   auto lines = split_lines(r.output);
   for (size_t i = 0; i < lines.size(); ++i)
-    if (lines[i].starts_with("CMake Error") || contains(lines[i], " error: ")) {
+    if (lines[i].starts_with("CMake Error") || contains(lines[i], " error: ") ||
+        contains(lines[i], " error C") || contains(lines[i], " error LNK")) {
       std::string out;
       for (size_t j = i; j < lines.size() && j < i + 12; ++j) out += "\n  " + lines[j];
       return out;
@@ -76,6 +77,14 @@ Workspace::~Workspace() {
   }
   std::error_code ec;
   fs::remove_all(root_, ec);
+  if (ec) {
+    // Windows does not delete read-only files, and git makes its objects read-only.
+    for (const auto& p : list_files(root_)) {
+      std::error_code ignored;
+      fs::permissions(p, fs::perms::owner_write, fs::perm_options::add, ignored);
+    }
+    fs::remove_all(root_, ec);
+  }
   if (ec) std::cerr << "rsconsumer: could not remove " << root_.generic_string() << "\n";
 }
 

@@ -35,6 +35,9 @@ void check_author_flags(const Workspace& ws, const CompileCommands& commands, Re
 // Headers that the README or the examples include, and consumers do not get.
 void check_documented_headers(const Workspace& ws, const CompileCommands& commands, Report& report);
 
+// The bare name in a linker message: foo for "int a::foo<int>(char)".
+std::string plain_name(const std::string& symbol);
+
 // True if an installed header mentions the function or variable.
 bool named_in_headers(const Workspace& ws, const std::string& symbol);
 

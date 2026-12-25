@@ -24,7 +24,8 @@ std::vector<std::string> error_lines(const Workspace& ws, const RunResult& r, si
   bool in = false;
   for (const auto& l : split_lines(r.output)) {
     if (!in && (l.starts_with("CMake Error") || contains(l, "error:") || contains(l, "undefined reference") ||
-                contains(l, "cannot find")))
+                contains(l, "cannot find") || l.starts_with("ld: ") || l.starts_with("Undefined symbols") ||
+                contains(l, " error C") || contains(l, " error LNK")))
       in = true;
     if (!in || trim(l).empty()) continue;
     if (l.starts_with("Call Stack") || contains(l, "Possible reasons") || l.starts_with("-- ")) break;
@@ -382,7 +383,9 @@ class Checker {
     } else if (contains(text, "includes non-existent path")) {
       report_.add({Level::Error, "wrong-include-dir", subject, "names an include folder that was not installed.",
                    error_lines(ws_, first.run)});
-    } else if (contains(text, "cannot find -l") || contains(text, "unable to find library -l")) {
+    } else if (contains(text, "cannot find -l") || contains(text, "unable to find library -l") ||
+               contains(text, "ld: library not found for -l") || contains(text, "ld: library '") ||
+               contains(text, "error LNK1181")) {
       report_.add({Level::Error, "library-not-found", subject,
                    "links to a library by bare name, and the linker cannot find it.", error_lines(ws_, first.run)});
     } else {
@@ -522,7 +525,14 @@ std::vector<std::string> undefined_symbols(const std::string& output) {
       names.insert(trim(std::string_view(l).substr(at + 18)));
     } else if (at = l.find("unresolved external symbol "); at != l.npos) {  // MSVC
       std::string name = l.substr(at + 27);
-      names.insert(name.substr(0, name.find(" referenced in")));
+      name = name.substr(0, name.find(" referenced in"));
+      if (name[0] == '"') name = name.substr(1, name.find('"', 1) - 1);  // the mangled name comes after it
+      names.insert(name);
+    } else if (at = l.find("\", referenced from:"); at != l.npos) {  // Apple's linker
+      const size_t start = l.find('"') + 1;
+      std::string name = l.substr(start, at - start);
+      if (name[0] == '_' && !contains(name, "(")) name.erase(0, 1);
+      names.insert(name);
     }
   }
   return {names.begin(), names.end()};
