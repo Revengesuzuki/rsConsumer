@@ -1,0 +1,91 @@
+# rsConsumer plan
+
+25 December 2026. Nothing is built yet. This is the plan and the trial behind it.
+
+Your library builds and installs. Can anyone else use it?
+
+## What the trial showed
+
+I took a seeded random sample of 90 C++ projects from a public list of 307 that install an exported CMake package. A throwaway script installed each one on Linux with GCC 13, moved the prefix, hid the source and build trees, then built a small consumer for every exported target and compiled every installed header alone.
+
+| Result | Projects |
+|---|---|
+| Installed and tested | 72 |
+| Did not configure or build in my environment, so not tested | 17 |
+| Did not finish | 1 |
+
+Of the 72 tested, 12 had at least one strong finding. I read each one by hand:
+
+| Finding | Projects | Checked how |
+|---|---|---|
+| A plain consumer cannot use the package | 4 | Rebuilt from a fresh clone; the author's own build and install exited 0 each time |
+| The package stops working once the prefix is moved | 2 | Worked at the original path |
+| An installed CMake file points into the build directory | 1 | Read the file |
+| An installed header includes a file that is not where it says | 4 | Read the header; all in internal, experimental or deprecated folders |
+| False alarm | 1 | The header belongs to an optional third-party library |
+
+The four unusable packages had two forgotten dependencies, one empty include path and one config file in a folder `find_package` does not search. That last project documents a workaround in its README.
+
+Compiling every header alone is too noisy to fail a build. 31 of 71 projects had such headers, 896 in total, and the ones I looked at were mostly internal pieces. It will be off by default.
+
+Limits: one sample, one compiler, one system, default options. The names of the projects stay out of this repository until their owners have been told.
+
+## What already exists
+
+| Tool | Covers | Leaves open |
+|---|---|---|
+| KDE `ECMInstalledLibraryCheck` (August 2026, maintained) | Generates a consumer, links a target, compiles listed headers alone | You add it to the project and list the headers. A same-machine build does not notice a leaked path |
+| CMake `VERIFY_INTERFACE_HEADER_SETS` | Headers in header sets, each alone | Needs header sets, runs before install |
+| nixpkgs `hasCmakeConfigModules` | Runs `find_package` | Links no target; needs Nix |
+| Conan `test_package` | Builds a consumer written by hand | Needs a recipe; by default tests the config Conan generates |
+| vcpkg post-build checks | Paths into vcpkg's own folders | Compiles no consumer |
+
+The KDE module does the core job well for a project that adopts it, and the README will say so. rsConsumer is for checking a library without editing it. It finds targets and headers itself, moves the prefix, and names the cause. GitHub's own repository search was not available during this research, so a small tool may have been missed.
+
+## First version
+
+```
+rsconsumer check path/to/source [-- cmake options]
+rsconsumer check --prefix path/to/installed
+```
+
+1. Copy the source to a temporary folder and configure once in a clean build directory. In one project a second configure hid the bug.
+2. Refuse to install if an install rule points outside the temporary prefix. CMake's `CMAKE_ERROR_ON_ABSOLUTE_INSTALL_DESTINATION` stops before the file is written; I tried it. It also stops on absolute paths inside the prefix, so rsConsumer has to tell the two apart. Custom install scripts can still write anywhere, so the README must say that.
+3. Install, then move the prefix and hide the source and build copies.
+4. Find each package config and the targets it exports. Build one consumer per target.
+5. If a consumer fails, try again at the original path. This separates "broken" from "breaks when moved".
+6. Search installed CMake, pkg-config and header files for paths from the author's machine.
+7. Resolve the `#include` lines of installed headers. Report a file that exists in the author's tree but cannot be reached from the installed package.
+
+Every finding prints the installed file, the line, and the compiler or CMake message.
+
+| Finding | Exit code |
+|---|---|
+| Package not found, target unusable, forgotten dependency, unreachable header, leaked source or build path | 1 |
+| Breaks when moved | 1, unless `--allow-fixed-prefix` |
+| Broken include in `detail`, `impl`, `internal`, `experimental` or `deprecated` folders | Note only |
+| Third-party header not on this machine, header for another system, target or component not reached | "Not checked", never "passed" |
+| Nothing could be tested, or the library itself did not build | 2 |
+
+An absolute `prefix=` line in a `.pc` file is normal and is not reported.
+
+## Build and layout
+
+C++20 and CMake, no third-party libraries. Separate files for running processes, reading exported CMake files, generating consumers, scanning paths and headers, and printing results. A composite GitHub Action builds the tool and runs `check`. License GPL-3.0-or-later, with a NOTICE file that keeps the Revengesuzuki name.
+
+Linux comes first. macOS and Windows are listed as supported only after a real run there; those CI jobs run by hand or before a release, to save Actions minutes.
+
+## Dates
+
+| Until | Work |
+|---|---|
+| 10 January | Steps 1 to 7 on Linux, tests with small broken libraries, one for each finding, plus healthy ones |
+| 20 January | Action, JSON output, shared and static builds, macOS and Windows runs, a second random sample of at least 50 other projects |
+| 21 to 23 January | Audit and bug fixes, last release on the 23rd |
+
+The first version is good enough when it finds the 7 usability and path problems from the trial again, reports no false alarm at exit code 1 on the 60 clean projects, and does the same on the second sample after a hand check.
+
+## Reasons to stop
+
+- The second sample gives more than one false alarm per 50 projects at exit code 1.
+- A maintained tool turns up that does steps 3 to 7 without editing the project.
