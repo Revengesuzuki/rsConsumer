@@ -1,6 +1,6 @@
 # rsConsumer plan
 
-25 December 2026. Nothing is built yet. This is the plan and the trial behind it.
+25 December 2026. The plan, the trial behind it, and what changed once the first version was written.
 
 Your library builds and installs. Can anyone else use it?
 
@@ -40,7 +40,7 @@ Limits: one sample, one compiler, one system, default options. The names of the 
 | Conan `test_package` | Builds a consumer written by hand | Needs a recipe; by default tests the config Conan generates |
 | vcpkg post-build checks | Paths into vcpkg's own folders | Compiles no consumer |
 
-The KDE module does the core job well for a project that adopts it, and the README will say so. rsConsumer is for checking a library without editing it. It finds targets and headers itself, moves the prefix, and names the cause. GitHub's own repository search was not available during this research, so a small tool may have been missed.
+The KDE module does the core job well for a project that adopts it, and the README will say so. rsConsumer is for checking a library without editing it. It finds targets and headers itself, moves the prefix, and names the cause. GitHub's repository search, checked afterwards with 16 different queries, showed nothing that does the same job. The closest result is a small script for one problem, export files that load the package config twice.
 
 ## First version
 
@@ -69,6 +69,16 @@ Every finding prints the installed file, the line, and the compiler or CMake mes
 
 An absolute `prefix=` line in a `.pc` file is normal and is not reported.
 
+## Decisions made while writing it
+
+- An include with angle brackets and no folder, such as `<uv.h>`, counts as the project's own file only if the author's build would have found it. Otherwise an adapter header named after the library it adapts is a false alarm.
+- In a prefix that other packages share, a file with the same name elsewhere is a note, not a finding.
+- Two findings were added after the second sample: targets exported without any config file, and a config file that never includes its targets.
+- A broken header in `detail`, `experimental` and similar folders is a note even if the file was forgotten.
+- The author's compile commands are read, so the library is configured with `CMAKE_EXPORT_COMPILE_COMMANDS=ON`.
+
+Measured with the first version: 7 of 72 projects in the first sample and 9 of 67 in the second had findings, and all 16 were real after a hand check. The second sample showed one false alarm, since fixed.
+
 ## Build and layout
 
 C++20 and CMake, no third-party libraries. Separate files for running processes, reading exported CMake files, generating consumers, scanning paths and headers, and printing results. A composite GitHub Action builds the tool and runs `check`. License GPL-3.0-or-later, with a NOTICE file that keeps the Revengesuzuki name.
@@ -80,7 +90,7 @@ Linux comes first. macOS and Windows are listed as supported only after a real r
 | Until | Work |
 |---|---|
 | 10 January | Steps 1 to 7 on Linux, tests with small broken libraries, one for each finding, plus healthy ones |
-| 20 January | Action, JSON output, shared and static builds, macOS and Windows runs, a second random sample of at least 50 other projects |
+| 20 January | Action, JSON output, shared and static builds, macOS and Windows runs, a third random sample, because the second is now used up |
 | 21 to 23 January | Audit and bug fixes, last release on the 23rd |
 
 The first version is good enough when it finds the 7 usability and path problems from the trial again, reports no false alarm at exit code 1 on the 60 clean projects, and does the same on the second sample after a hand check.
