@@ -328,6 +328,8 @@ int main(int argc, char** argv) {
   // A stray DESTDIR must not redirect the install.
   set_env("DESTDIR", (dir / "destdir").generic_string());
   for (const auto& [file, text] : c.files) write_file(src / file, text);
+  const auto writable = fs::status(src / "toy.cpp").permissions();
+  if (name == "healthy") fs::permissions(src / "toy.cpp", fs::perms::owner_read | fs::perms::group_read | fs::perms::others_read);
 
   std::vector<std::string> args{tool, "check", src.string()};
   if (name == "prefix_mode") {
@@ -361,6 +363,7 @@ int main(int argc, char** argv) {
   }
   if (!fs::is_empty(tmp)) return fail("temporary files were left behind", "");
   if (fs::exists(dir / "destdir")) return fail("DESTDIR was used", "");
+  fs::permissions(src / "toy.cpp", writable);
   fs::remove_all(dir);
   return 0;
 }

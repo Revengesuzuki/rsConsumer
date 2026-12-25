@@ -78,6 +78,15 @@ int main() {
 
   CHECK((undefined_symbols("a.cpp:(.text+0x5): undefined reference to `foo(int)'\nld.lld: error: undefined symbol: bar\n") ==
          V{"bar", "foo(int)"}));
+  CHECK((undefined_symbols("Undefined symbols for architecture arm64:\n  \"foo(int)\", referenced from:\n      toy() in libtoy.a[2](toy.o)\n"
+                           "  \"_bar\", referenced from:\n") == V{"bar", "foo(int)"}));
+  CHECK((undefined_symbols("toy.lib(toy.obj) : error LNK2019: unresolved external symbol \"int __cdecl foo(int)\" (?foo@@YAHH@Z) "
+                           "referenced in function \"int __cdecl toy(void)\"\nx.obj : error LNK2001: unresolved external symbol bar\n") ==
+         V{"bar", "int __cdecl foo(int)"}));
+  CHECK(plain_name("a::b<int, x::y>::foo(int, z::w)") == "foo");
+  CHECK(plain_name("int __cdecl foo<int>(int)") == "foo");
+  CHECK(plain_name("bar") == "bar");
+  CHECK(plain_name("vtable for a::Foo") == "vtable for a::Foo");
 
   CHECK(private_header("foo/detail/x.h"));
   CHECK(private_header("foo/_impl/x.h"));
