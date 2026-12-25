@@ -79,23 +79,28 @@ An absolute `prefix=` line in a `.pc` file is normal and is not reported.
 
 Measured with the first version: 7 of 72 projects in the first sample and 9 of 67 in the second had findings, and all 16 were real after a hand check. The second sample showed one false alarm, since fixed.
 
-## State on 25 December 2026, version 0.2.0 not released yet
+## State on 26 December 2026, version 0.2.0
 
-Done: fault injection (results in the README), GitHub Action, JSON, `--shared-and-static`, third sample, code for Windows and macOS.
+Done: fault injection (results in the README), GitHub Action, JSON, `--shared-and-static`, five samples, tests on Windows and macOS.
 
 Decisions from this round:
 
-- A missing header that the README asks for is a note. In the third sample such headers belonged to an option that was off, and that was a false alarm.
+- A missing header that the README or an example asks for is a note if a CMake file names it. In the third sample such headers belonged to an option that was off, and that was a false alarm. If no CMake file names it, the README asks for it and most of its folder was installed, it is a finding. Examples are weaker evidence, because they often use private headers.
 - A config file inside a prefix of its own, such as `lib/kit/lib/cmake/foo`, is a note. This was the other false alarm.
 - Undefined symbols in a static library are a finding, unless the library's own headers declare them and no installed library defines them. Then they are hooks for the user.
 - A macro that only the author's build has is a finding. A newer C++ standard is a note, because consumers often choose one themselves.
-- The third sample had two false alarms in 59 projects before the fixes. That is above the limit of one in 50 set below, so a fourth sample from another list has to come first before the tool is called ready.
+- The third sample had two false alarms in 59 projects before the fixes, above the limit of one in 50 set below. The fourth and fifth, from another list, had one in 114.
+- The header `process.h` was renamed to `run.h`, because Windows has a system header with that name and MinGW's pthread.h includes it.
+- On Windows the temporary folder can have a short name such as `RUNNER~1`, and CMake writes long names. All paths are made long first. Makefiles for MinGW do the reverse for folders with spaces, and keep the include folders in a response file.
+- A path of the build folder in a config file is a finding only if CMake runs that line. `--trace` tells. Many config files keep a second part for use from the build folder.
+- A static library that lacks symbols which another library of the package defines, while that one links to it, is split on purpose. That is a note.
+- The workflow for Windows and macOS takes 1 minute on macOS and 9 on Windows. It runs before a release and not otherwise.
 
 Next, in this order:
 
-1. Run the workflow "Windows and macOS" once, by hand, and fix what it shows. On Windows the unit tests passed under emulation and most of the test libraries were tried there with Clang. Visual Studio has not been tried at all.
-2. Release 0.2.0 in the private repository.
-3. A fourth sample of at least 50 projects from a different list.
+1. The forgotten header that nothing includes: 12 of 77 are still not mentioned at all. Ideas: compare folders below the same include root, and count a header whose folder was left out completely.
+2. Header checks with the options of Visual Studio's compiler.
+3. The action on Windows and macOS runners.
 4. From 21 January only checks and bug fixes, last release on 23 January.
 
 ## Build and layout
@@ -109,7 +114,7 @@ Linux comes first. macOS and Windows are listed as supported only after a real r
 | Until | Work |
 |---|---|
 | 10 January | Steps 1 to 7 on Linux, tests with small broken libraries, one for each finding, plus healthy ones |
-| 20 January | Action, JSON output, shared and static builds, macOS and Windows runs, a third random sample, because the second is now used up |
+| 20 January | Action, JSON output, shared and static builds, macOS and Windows runs, more random samples |
 | 21 to 23 January | Audit and bug fixes, last release on the 23rd |
 
 The first version is good enough when it finds the 7 usability and path problems from the trial again, reports no false alarm at exit code 1 on the 60 clean projects, and does the same on the second sample after a hand check.

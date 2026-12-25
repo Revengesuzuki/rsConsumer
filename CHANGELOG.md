@@ -5,7 +5,11 @@
 - `--shared-and-static` checks both kinds of build in one run.
 - `--json` writes the result as JSON, and `--annotations` prints GitHub annotations.
 - A GitHub Action that builds and runs the tool.
-- New findings: `undefined-symbols` and `needs-author-flags`. New notes: `documented-header` and `left-behind`.
+- macOS and Windows, with Apple Clang, MinGW and Visual Studio. With Visual Studio the headers are not checked.
+- New findings: `undefined-symbols`, `needs-author-flags`, `no-headers` and `documented-header`. New note: `left-behind`.
+- A path of the build folder in a part of the config file that `find_package` skips is only a note.
+- A package whose targets need a target nobody looks for is reported as `forgotten-dependency`, with its name.
+- Headers named like `foo_internal.h` or `foo_p.h` count as private.
 - A config file that adds folders of the old prefix is reported as `fixed-prefix`.
 - A config file that forgets its targets is now found when another package in the same prefix works.
 
