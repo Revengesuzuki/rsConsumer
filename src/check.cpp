@@ -6,6 +6,7 @@
 #include <map>
 #include <set>
 
+#include "commands.h"
 #include "consumer.h"
 #include "includes.h"
 
@@ -202,7 +203,7 @@ class Checker {
     PackageConfig pkg = here(moved, rel);
     std::set<std::string> loaded;
     for (const auto& t : p.targets) loaded.insert(t.name);
-    if (p.include_variables.empty() && forgets_targets(pkg, loaded) && loaded.empty()) return;
+    if (forgets_targets(pkg, loaded) && loaded.empty()) return;
     std::vector<std::string> usable;
     std::vector<ProbedTarget> targets;
     for (auto& t : p.targets) {
@@ -249,6 +250,21 @@ class Checker {
     return {};
   }
 
+  // True if the config file, or a file next to it that it includes, has an
+  // include() that can lead to the targets file.
+  static bool can_include(const PackageConfig& pkg, const std::string& targets_file) {
+    std::vector<fs::path> todo{pkg.file};
+    for (size_t i = 0; i < todo.size() && i < 20; ++i)
+      for (const auto& c : parse_cmake(read_file(todo[i]))) {
+        if (c.name != "include" || c.args.empty()) continue;
+        const std::string name = c.args[0].substr(c.args[0].find_last_of('/') + 1);
+        if (name == targets_file || contains(name, "$")) return true;
+        const fs::path next = pkg.file.parent_path() / name;
+        if (fs::is_regular_file(next) && std::find(todo.begin(), todo.end(), next) == todo.end()) todo.push_back(next);
+      }
+    return false;
+  }
+
   // The config file loads, but never includes the targets file next to it.
   bool forgets_targets(const PackageConfig& pkg, const std::set<std::string>& loaded) {
     std::string text = read_file(pkg.file);
@@ -263,8 +279,15 @@ class Checker {
     const auto exported = exported_targets(pkg.file.parent_path());
     if (std::any_of(exported.begin(), exported.end(), [&](const auto& t) { return loaded.count(t.name) > 0; }))
       return false;
+    const auto configs = package_configs(ws_.prefix());
+    std::map<fs::path, bool> included;  // targets file, and if some config file includes it
     for (const auto& t : exported) {
-      if (handled_.count(t.name) || contains(text, t.file.filename().generic_string())) continue;
+      if (handled_.count(t.name)) continue;
+      auto [it, fresh] = included.try_emplace(t.file.filename());
+      if (fresh)
+        it->second = std::any_of(configs.begin(), configs.end(),
+                                 [&](const auto& c) { return can_include(c, it->first.generic_string()); });
+      if (it->second) continue;
       report_.unusable.push_back(t.name + " (package " + pkg.name + ")");
       broken_ = true;
       handled_.insert(t.name);
@@ -453,7 +476,7 @@ class Checker {
                    error_lines(ws_, first.run)});
     } else if (contains(text, "cannot find -l") || contains(text, "unable to find library -l") ||
                contains(text, "ld: library not found for -l") || contains(text, "ld: library '") ||
-               contains(text, "error LNK1181")) {
+               contains(text, "error LNK1181") || contains(text, "error LNK1104")) {
       report_.add({Level::Error, "library-not-found", subject,
                    "links to a library by bare name, and the linker cannot find it.", error_lines(ws_, first.run)});
     } else {
@@ -474,11 +497,9 @@ class Checker {
       report_.add({Level::Note, "machine-path", "target " + t.name,
                    "names a full path outside the package. It works only where the dependency is at the same place.",
                    machine});
-    if (!gcc_style(b.compile_command)) {
+    if (b.compile_command.empty()) {
       report_.add({Level::Unchecked, "headers", "installed headers",
-                   b.compile_command.empty() ? "this CMake generator does not say how it compiles. Use Ninja or Makefiles."
-                                             : "the header checks need GCC or Clang. This compiler takes other options.",
-                   {}});
+                   "this CMake generator does not say how it compiles. Use Ninja or Makefiles.", {}});
       return;
     }
     auto command = compile_flags(b.compile_command);

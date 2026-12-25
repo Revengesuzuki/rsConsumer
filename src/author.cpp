@@ -59,7 +59,7 @@ Workspace::Workspace(const Options& opt) : opt_(opt) {
   // in our folder too.
   fs::create_directory(root_ / "tmp");
   for (size_t i = 0; i < std::size(kTempVariables); ++i) {
-    if (const char* old = std::getenv(kTempVariables[i])) old_temp_[i] = old;
+    old_temp_[i] = get_env(kTempVariables[i]);
     set_env(kTempVariables[i], (root_ / "tmp").string());
   }
   src0_ = root_ / "author/src";
@@ -175,10 +175,11 @@ fs::path Workspace::source_now() const { return layout_ == Layout::AuthorTree ? 
 fs::path Workspace::build_now() const { return layout_ == Layout::AuthorTree ? build0_ : hidden_ / "build"; }
 
 std::string Workspace::pretty(std::string s) const {
-  s = replace_all(std::move(s), prefix0_.generic_string(), "<prefix>");
-  s = replace_all(std::move(s), moved_.generic_string(), "<prefix>");
-  for (const auto& [from, to] : {std::pair{src0_, "<source>"}, {hidden_ / "src", "<source>"},
-                                 {build0_, "<build>"}, {hidden_ / "build", "<build>"}, {root_, "<work>"}})
+  for (const auto& [from, to] : {std::pair{prefix0_, "<prefix>"}, {moved_, "<prefix>"}, {src0_, "<source>"},
+                                 {hidden_ / "src", "<source>"}, {build0_, "<build>"}, {hidden_ / "build", "<build>"},
+                                 {root_, "<work>"}}) {
     s = replace_all(std::move(s), from.generic_string(), to);
+    s = replace_all(std::move(s), fs::path(from).make_preferred().string(), to);  // MSVC writes backslashes
+  }
   return s;
 }

@@ -4,6 +4,7 @@
 
 #include "check.h"
 #include "cmake_files.h"
+#include "commands.h"
 #include "includes.h"
 #include "run.h"
 
@@ -49,6 +50,54 @@ int main() {
   V command{"g++", "-DX", "-I/a", "-isystem", "/b", "-o", "x.o", "-c", "x.cpp"};
   CHECK((compile_flags(command) == V{"g++", "-DX", "-I/a", "-isystem", "/b"}));
   CHECK((include_dirs(command) == std::vector<fs::path>{"/a", "/b"}));
+
+  V cl{"C:/VS/cl.exe", "/nologo", "/TP", "/DX", "-IC:\\a", "-external:IC:\\b c", "/Foa.obj", "/FdT.dir\\", "/FS", "-c", "x.cpp"};
+  CHECK((compile_flags(cl) == V{"C:/VS/cl.exe", "/nologo", "/DX", "-IC:/a", "-external:IC:/b c"}));
+  CHECK((include_dirs(compile_flags(cl)) == std::vector<fs::path>{"C:/a", "C:/b c"}));
+  CHECK(msvc_style({"clang-cl"}) && !msvc_style({"/usr/bin/clang++"}) && !msvc_style({}));
+
+  // The part of a Visual Studio project that CMake writes for one configuration.
+  const std::string project = R"(
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <ClCompile>
+      <LanguageStandard>stdcpp17</LanguageStandard>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <ClCompile>
+      <AdditionalIncludeDirectories>C:\p q\include;C:\r;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalOptions>%(AdditionalOptions) /external:I "C:/s t" /utf-8</AdditionalOptions>
+      <ExceptionHandling>Sync</ExceptionHandling>
+      <LanguageStandard>stdcpp20</LanguageStandard>
+      <RuntimeLibrary>MultiThreadedDLL</RuntimeLibrary>
+      <PreprocessorDefinitions>%(PreprocessorDefinitions);NDEBUG;NAME="a &amp; b"</PreprocessorDefinitions>
+    </ClCompile>
+    <ResourceCompile>
+      <PreprocessorDefinitions>NOT_THIS</PreprocessorDefinitions>
+    </ResourceCompile>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="C:\w\one.cpp" />
+    <ClCompile Include="C:\w\two.cpp">
+  </ItemGroup>)";
+  auto vs = read_vcxproj(project, "cl", "Release");
+  CHECK(vs.size() == 2);
+  CHECK(vs.size() == 2 && vs[1].back() == "C:\\w\\two.cpp");
+  CHECK(vs.size() == 2 && (compile_flags(vs[0]) == V{"cl", "-DNDEBUG", "-DNAME=\"a & b\"", "/IC:/p q/include", "/IC:/r", "/std:c++20",
+                                                     "/EHsc", "/MD", "/external:I", "C:/s t", "/utf-8"}));
+  CHECK(vs.size() == 2 && (include_dirs(compile_flags(vs[0])) == std::vector<fs::path>{"C:/p q/include", "C:/r", "C:/s t"}));
+  CHECK(read_vcxproj(project, "cl", "MinSizeRel").empty());
+
+  for (const auto& [line, from] : {std::pair<std::string, std::string>{"/a/b.h:3:10: fatal error: x/y.h: No such file or directory", "/a/b.h"},
+                                   {"/a/b.h:3:10: fatal error: 'x/y.h' file not found", "/a/b.h"},
+                                   {"C:/a (1)/b.h:3:10: fatal error: 'x/y.h' file not found", "C:/a (1)/b.h"},
+                                   {"C:/a (1)/b.h(3,10): fatal error C1083: Cannot open include file: 'x/y.h': No such file or directory", "C:/a (1)/b.h"},
+                                   {"C:/a/b.h(3): fatal error C1083: Cannot open include file: 'x/y.h': No such file or directory", "C:/a/b.h"},
+                                   {"C:/a/b.h(3,10): fatal error: 'x/y.h' file not found", "C:/a/b.h"}}) {
+    auto m = missing_file("b.cpp\n" + line + "\n");
+    CHECK(m.name == "x/y.h" && m.from.generic_string() == from && m.number == 3);
+  }
+  CHECK(missing_file("C:/a/b.h(3,10): error C2065: 'x': undeclared identifier\n").name.empty());
 
   // Makefiles for MinGW put the include folders in a file. The build folder has
   // been moved since.

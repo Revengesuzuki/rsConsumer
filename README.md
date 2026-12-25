@@ -64,7 +64,7 @@ To check a static and a shared build in one go, add `--shared-and-static`. It bu
 
 ```yaml
 - uses: actions/checkout@v5
-- uses: Revengesuzuki/rsConsumer@v0.2.0
+- uses: Revengesuzuki/rsConsumer@v0.3.0
   with:
     cmake-args: |
       -DTOY_INSTALL=ON
@@ -97,7 +97,11 @@ These make the exit code 1:
 
 Use `--allow-fixed-prefix` if your package is not meant to be moved.
 
-Notes never change the exit code. They cover broken headers in folders such as `detail` or `experimental`, full paths to libraries on your machine, headers that your README or examples include but that belong to an option or are only used in examples, headers that were left out while most of their folder was installed or while their source file was compiled, and headers that need a newer C++ standard than the package asks for. Under "Not checked" you find what could not be tried here, for example a header that needs a library you do not have.
+Notes never change the exit code. They cover broken headers in folders such as `detail` or `experimental`, full paths to libraries on your machine, and headers that need a newer C++ standard than the package asks for.
+
+Headers that may have been forgotten are notes too, because some are left out on purpose. You see one when your README, manual or examples include a header that was not installed, when nearly everything around it was, or when its source file was compiled into the library. The note says if no CMake file mentions the header.
+
+Under "Not checked" you find what could not be tried here, for example a header that needs a library you do not have.
 
 Exit code 0 means nothing was found in the targets that were tried. Exit code 2 means there is no result: the library did not build, it installed nothing, or no target could be tried.
 
@@ -105,17 +109,17 @@ Exit code 0 means nothing was found in the targets that were tried. Exit code 2 
 
 ## Tried on real projects
 
-Five random samples of C++ projects were checked on Linux with GCC 13. The first three come from one public list, the last two from the ports of vcpkg, without the projects of the first list. Compiler optimization was off to save time, and tests and examples were off in the first sample.
+Seven random samples of C++ projects were checked on Linux with GCC 13. The first three come from one public list, the next two from the ports of vcpkg, without the projects of the first list. The last two were drawn from both together, so some of their projects were in earlier samples too. Compiler optimization was off to save time, and tests and examples were off in the first, sixth and seventh sample. In the last two, options with INSTALL in their name were turned on.
 
-| | First | Second | Third | Fourth | Fifth |
-|---|---|---|---|---|---|
-| Projects | 90 | 100 | 100 | 120 | 80 |
-| Gave a result | 72 | 67 | 59 | 67 | 47 |
-| With findings (exit code 1) | 8 | 9 | 5 | 11 | 12 |
+| | First | Second | Third | Fourth | Fifth | Sixth | Seventh |
+|---|---|---|---|---|---|---|---|
+| Projects | 90 | 100 | 100 | 120 | 80 | 388 | 164 |
+| Gave a result | 72 | 67 | 59 | 67 | 47 | 215 | 77 |
+| With findings (exit code 1) | 8 | 9 | 5 | 11 | 12 | 29 | 8 |
 
-The others did not configure, build or install here, ran out of time, or needed a dependency that was missing. All 45 projects with findings were looked at by hand and the problem was real in each one. Thirty-two were also built with a separate hand-written consumer.
+The others did not configure, build or install here, ran out of time, or needed a dependency that was missing. The findings of all 82 projects were looked at by hand and the problem was real in each one. In 64 of them a separate consumer, which rsConsumer did not write, failed as well.
 
-The second sample first showed one false alarm, the third two, the fourth none and the fifth one, a broken header that was private. In two more projects of the last samples a wrong finding stood next to real ones. The rules were changed each time and the table is from after that, so expect an occasional false alarm on a project with an unusual layout.
+The first five samples showed four false alarms, and in two more projects a wrong finding stood next to real ones. The rules were changed each time and the table is from after that. The last two samples showed none. Still, expect an occasional false alarm on a project with an unusual layout.
 
 ### Systems
 
@@ -123,39 +127,37 @@ The second sample first showed one false alarm, the third two, the fourth none a
 |---|---|
 | Linux, GCC 13 and Clang 18, CMake 3.20, 3.28 and 4.2 | The tests, and the samples above with GCC 13 and CMake 3.28 or 3.31 |
 | macOS 15, Apple Clang 17 | The tests |
-| Windows Server 2025, MinGW GCC 15, Ninja and MinGW Makefiles | The tests with Ninja, one healthy library with Makefiles |
-| Windows Server 2025, Visual Studio 2026 | One healthy library, static and shared |
+| Windows Server 2025, Visual Studio 2026 (MSVC 19.52) | The tests with Ninja, 11 of them also with Visual Studio's own project files |
+| Windows Server 2025, MinGW GCC 15 | The tests with Ninja, one healthy library with Makefiles |
 
-The GitHub Action has only been run on `ubuntu-24.04`.
+The GitHub Action was run on `ubuntu-24.04`, `macos-15` and `windows-2025`, on a healthy library and on one without its header.
 
 ### What it misses
 
-Known faults were put into the installed files of 48 healthy projects of the first three samples, one at a time, by a separate script.
+Known faults were put into the installed files of the 69 healthy projects of the seventh sample, one at a time, by a separate script. No rule was written for these projects, except one: the config file that does not load the targets was first found in 46 of 55, and the rule was improved after that.
 
 | Fault | Reported as a finding |
 |---|---|
-| Include folder points to a missing folder | 48 of 48 |
-| Package tied to its original path | 48 of 48 |
-| Config file moved to a folder CMake does not search | 48 of 48 |
-| Config file not installed | 41 of 41 |
-| A header that another header includes not installed | 31 of 31 |
-| Include folder in the author's source tree | 27 of 27 |
-| Library file not installed | 17 of 17 |
-| Include folder dropped from the targets | 47 of 48 |
-| Config file does not load the targets | 38 of 39 |
-| `find_dependency` calls removed | 9 of 10 |
+| Config file moved to a folder CMake does not search | 69 of 69 |
+| Config file not installed | 54 of 54 |
+| Include folder in the author's source tree | 44 of 44 |
+| The only header not installed | 18 of 18 |
+| Include folder points to a missing folder | 68 of 69 |
+| Package tied to its original path | 68 of 69 |
+| Config file does not load the targets | 54 of 55 |
+| A header that another header includes not installed | 45 of 46 |
+| Library file not installed | 37 of 39 |
+| Include folder dropped from the targets | 64 of 68 |
+| `find_dependency` calls removed | 12 of 16 |
 | Private library dropped from a static target | 2 of 3 |
+| A header that no other header includes not installed | 9 of 49, and a note in 35 more |
+| A whole folder of such headers not installed | 0 of 9, and a note in 8 more |
 
-The hardest fault is a forgotten header that no other header includes. It was tried again with the current rules on 77 healthy projects of the fourth and fifth samples:
+In the last two rows and in the row about the only header, the script also removed the name of the header from the CMake files, as if the author had never listed it. Version 0.2.0 said nothing at all about 8 of the 18, 13 of the 49 and 5 of the 9. Now it is none, 5 and 1.
 
-| Fault | Reported as a finding |
-|---|---|
-| The only header not installed | 27 of 28 |
-| One of several headers not installed | 2 of 49, and a note in 36 more |
+Some of the misses are harmless, for example a removed `find_dependency` that no target needed, or a targets file that the config file does not use.
 
-The last row is the weak spot. A missing header like that is a finding only when your README tells users to include it and no CMake file mentions it. It is a note when your examples use it, when most of its folder was installed, or when its source file was compiled into the library. Some of the misses are harmless, for example a removed `find_dependency` that no target needed.
-
-Dropping a compile feature or a macro from the package was tried 29 times and never reported. In most of these projects the compiler's default was enough and nothing broke, but this was not checked one by one.
+Dropping a compile feature or a macro from the package was tried 43 times and never reported as a finding. In most of these projects the compiler's default was enough and nothing broke, but this was not checked one by one.
 
 ## Other tools
 
@@ -165,7 +167,7 @@ CMake's own [VERIFY_INTERFACE_HEADER_SETS](https://cmake.org/cmake/help/latest/p
 
 ## Limits
 
-- Headers are only checked with GCC or Clang and the Makefiles or Ninja generator. Steps 5 and 7 are left out with Visual Studio and reported as not checked.
+- Headers are checked with GCC, Clang and Visual Studio's compiler, and with the Makefiles, Ninja and Visual Studio generators. With another generator, such as Xcode, steps 5 and 7 are left out and reported as not checked. NMake and clang-cl have not been tried.
 - Nothing is run. A library that builds and links but behaves differently for consumers looks fine here.
 - The dependencies of your library have to be installed. A dependency that is missing on this machine is reported as not checked.
 - The install step is refused if one of CMake's install rules writes outside the temporary folder. Custom install scripts are not inspected.

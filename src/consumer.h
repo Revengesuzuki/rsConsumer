@@ -47,7 +47,11 @@ class ConsumerLab {
   std::string build_type() const;
   std::string find_line(const PackageConfig& pkg) const;
 
+  const std::vector<std::string>& msbuild_include_dirs();
+
   const Options& opt_;
   const Workspace& ws_;
   int count_ = 0;
+  bool asked_msbuild_ = false;
+  std::vector<std::string> msbuild_dirs_;
 };

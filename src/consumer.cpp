@@ -3,6 +3,8 @@
 
 #include <cstdlib>
 
+#include "commands.h"
+
 namespace {
 
 constexpr std::string_view kMark = "@rsconsumer|";
@@ -138,6 +140,19 @@ std::set<std::pair<std::string, int>> ConsumerLab::executed(const PackageConfig&
   return out;
 }
 
+const std::vector<std::string>& ConsumerLab::msbuild_include_dirs() {
+  if (asked_msbuild_) return msbuild_dirs_;
+  asked_msbuild_ = true;
+  fs::path dir = new_project("add_custom_target(show COMMAND \"${CMAKE_COMMAND}\" -P \"${CMAKE_SOURCE_DIR}/show.cmake\" VERBATIM)\n", 1);
+  write_file(dir / "show.cmake", "file(WRITE \"${CMAKE_CURRENT_LIST_DIR}/include.txt\" \"$ENV{INCLUDE}\")\n");
+  std::vector<std::string> args{"cmake", "-S", dir.generic_string(), "-B", (dir / "build").generic_string()};
+  if (!opt_.generator.empty()) args.insert(args.end(), {"-G", opt_.generator});
+  if (run(args, dir, kConsumerTimeout).ok())
+    run({"cmake", "--build", (dir / "build").generic_string(), "--config", build_type(), "--target", "show"}, dir, kConsumerTimeout);
+  msbuild_dirs_ = split(read_file(dir / "include.txt"), ';');
+  return msbuild_dirs_;
+}
+
 std::vector<TargetBuild> ConsumerLab::build(const PackageConfig& pkg, const std::vector<std::string>& targets,
                                             bool hint, bool whole, const std::vector<std::string>& extra) {
   std::string cm = find_line(pkg);
@@ -161,7 +176,11 @@ std::vector<TargetBuild> ConsumerLab::build(const PackageConfig& pkg, const std:
 
   std::vector<TargetBuild> out(targets.size(), TargetBuild{r, {}});
   if (configured) {
-    auto commands = read_compile_commands(dir / "build/compile_commands.json", dir / "build");
+    auto commands = build_commands(dir / "build", dir / "build", build_type());
+    // MSBuild knows where the standard headers are and tells only the compiler.
+    if (!fs::exists(dir / "build/compile_commands.json"))
+      for (auto& c : commands)
+        for (const auto& d : msbuild_include_dirs()) c.insert(c.end() - 1, "/I" + d);
     for (size_t i = 0; i < out.size() && i < commands.size(); ++i) {
       // Match by source name, the order in the file is up to the generator.
       std::string source = (dir / ("use" + std::to_string(i) + ".cpp")).generic_string();
