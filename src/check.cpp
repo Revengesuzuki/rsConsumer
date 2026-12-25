@@ -6,6 +6,7 @@
 #include <map>
 #include <set>
 
+#include "commands.h"
 #include "consumer.h"
 #include "includes.h"
 
@@ -453,7 +454,7 @@ class Checker {
                    error_lines(ws_, first.run)});
     } else if (contains(text, "cannot find -l") || contains(text, "unable to find library -l") ||
                contains(text, "ld: library not found for -l") || contains(text, "ld: library '") ||
-               contains(text, "error LNK1181")) {
+               contains(text, "error LNK1181") || contains(text, "error LNK1104")) {
       report_.add({Level::Error, "library-not-found", subject,
                    "links to a library by bare name, and the linker cannot find it.", error_lines(ws_, first.run)});
     } else {
@@ -474,11 +475,9 @@ class Checker {
       report_.add({Level::Note, "machine-path", "target " + t.name,
                    "names a full path outside the package. It works only where the dependency is at the same place.",
                    machine});
-    if (!gcc_style(b.compile_command)) {
+    if (b.compile_command.empty()) {
       report_.add({Level::Unchecked, "headers", "installed headers",
-                   b.compile_command.empty() ? "this CMake generator does not say how it compiles. Use Ninja or Makefiles."
-                                             : "the header checks need GCC or Clang. This compiler takes other options.",
-                   {}});
+                   "this CMake generator does not say how it compiles. Use Ninja or Makefiles.", {}});
       return;
     }
     auto command = compile_flags(b.compile_command);

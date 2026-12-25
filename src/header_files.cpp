@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "header_files.h"
+
+#include <algorithm>
+
+#include "commands.h"
+
+bool any_part(const fs::path& p, std::initializer_list<std::string_view> names) {
+  for (const auto& part : p) {
+    std::string s = lower(part.generic_string());
+    if (std::find(names.begin(), names.end(), s) != names.end()) return true;
+  }
+  return false;
+}
+
+bool main_header(const fs::path& p) {
+  std::string e = lower(p.extension().generic_string());
+  return e == ".h" || e == ".hh" || e == ".hpp" || e == ".hxx" || e == ".h++";
+}
+
+bool header_like(const fs::path& p) {
+  std::string e = lower(p.extension().generic_string());
+  return main_header(p) || e == ".inl" || e == ".ipp" || e == ".tpp" || e == ".tcc" || e == ".txx" ||
+         e == ".inc" || e == ".def" || e.empty();
+}
+
+namespace {
+
+// foo_p.h and foo_internal.h are common names for private headers.
+bool private_name(const fs::path& p) {
+  const std::string s = lower(p.stem().generic_string());
+  return s.ends_with("_p") || contains(s, "private") || contains(s, "internal") || s.ends_with("_intern") || s.ends_with("_impl") || s.ends_with("-impl");
+}
+
+}  // namespace
+
+bool private_header(const fs::path& p) {
+  return private_name(p) || any_part(p, {"detail", "details", "_detail", "impl", "_impl", "internal", "internals", "_internal",
+                      "private", "priv", "experimental", "deprecated"});
+}
+
+bool third_party(const fs::path& p) {
+  return any_part(p, {"_deps", "third_party", "thirdparty", "third-party", "3rdparty", "3rd_party", "3rd-party",
+                      "external", "externals", "extern", "deps", "vendor", "vendored", "submodules", "test",
+                      "tests", "testing", "example", "examples", "benchmark", "benchmarks"});
+}
+
+std::vector<IncludeLine> include_lines(std::string_view text) {
+  std::vector<IncludeLine> out;
+  bool comment = false;
+  int number = 0;
+  for (const auto& line : split_lines(text)) {
+    ++number;
+    // Remove block comments. Strings do not matter, an #include line has none.
+    std::string s;
+    for (size_t i = 0; i < line.size(); ++i) {
+      if (comment) {
+        if (line.compare(i, 2, "*/") == 0) comment = false, ++i;
+      } else if (line.compare(i, 2, "/*") == 0) {
+        comment = true;
+        ++i;
+      } else if (line.compare(i, 2, "//") == 0 && !contains(s, "<") && !contains(s, "\"")) {
+        break;
+      } else {
+        s += line[i];
+      }
+    }
+    s = trim(s);
+    if (s.empty() || s[0] != '#') continue;
+    s = trim(std::string_view(s).substr(1));
+    if (!s.starts_with("include")) continue;
+    s = trim(std::string_view(s).substr(7));
+    if (s.empty() || (s[0] != '"' && s[0] != '<')) continue;
+    size_t end = s.find(s[0] == '"' ? '"' : '>', 1);
+    if (end != s.npos && end > 1) out.push_back({s.substr(1, end - 1), s[0] == '"', number});
+  }
+  return out;
+}
+
+bool same_or_below(const std::string& path, const std::string& name) {
+  return path == name || (path.size() > name.size() && path.ends_with(name) && path[path.size() - name.size() - 1] == '/');
+}
+
+std::string without_dots(std::string name) {
+  name = fs::path(name).lexically_normal().generic_string();
+  while (name.starts_with("../")) name.erase(0, 3);
+  return name;
+}
+
+std::set<fs::path> prefix_dirs(const Workspace& ws, const CompileCommands& commands) {
+  std::set<fs::path> out;
+  for (const auto& c : commands)
+    for (const auto& d : include_dirs(c))
+      if (is_inside(d, ws.prefix())) out.insert(d.lexically_normal());
+  return out;
+}
+
+std::set<fs::path> author_include_dirs(const Workspace& ws) {
+  std::set<fs::path> out;
+  if (!ws.own_prefix()) return out;
+  for (const auto& c : build_commands(ws.build_now(), ws.build()))
+    for (const auto& d : include_dirs(c)) {
+      if (is_inside(d, ws.build())) out.insert(ws.build_now() / d.lexically_relative(ws.build()));
+      if (is_inside(d, ws.source())) out.insert(ws.source_now() / d.lexically_relative(ws.source()));
+    }
+  return out;
+}
