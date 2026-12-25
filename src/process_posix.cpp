@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "process.h"
+#include "run.h"
 
 #include <cerrno>
 #include <chrono>
@@ -22,6 +22,8 @@ fs::path make_temp_folder(const fs::path& parent) {
   if (!mkdtemp(pattern.data())) throw std::runtime_error("cannot create a folder in " + parent.string());
   return pattern;
 }
+
+fs::path real_path(const fs::path& p) { return fs::canonical(p); }
 
 void set_env(const char* name, const std::string& value) {
   if (value.empty())

@@ -11,7 +11,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 12
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: cmake -S . -B build
       - run: cmake --build build --parallel
       - run: ctest --test-dir build --parallel 4 --output-on-failure
@@ -23,13 +23,16 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Tests with MinGW
         env: { CC: gcc, CXX: g++, CMAKE_GENERATOR: Ninja }
         run: |
           cmake -S . -B build
           cmake --build build --parallel
           ctest --test-dir build --parallel 4 --output-on-failure
+      - name: MinGW Makefiles
+        env: { CC: gcc, CXX: g++ }
+        run: build/rsconsumer.exe check tests/example --shared-and-static -G "MinGW Makefiles"
       - name: Visual Studio
         run: |
           cmake -S . -B vs -DBUILD_TESTING=OFF

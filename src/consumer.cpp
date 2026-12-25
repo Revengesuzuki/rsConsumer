@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "consumer.h"
 
+#include <cstdlib>
+
 namespace {
 
 constexpr std::string_view kMark = "@rsconsumer|";
@@ -122,6 +124,20 @@ Probe ConsumerLab::probe(const PackageConfig& pkg, const std::vector<std::string
   return p;
 }
 
+std::set<std::pair<std::string, int>> ConsumerLab::executed(const PackageConfig& pkg, bool hint) {
+  fs::path dir = new_project(find_line(pkg), 0);
+  auto args = configure_args(pkg, dir, hint);
+  args.insert(args.end(), {"--trace", "--trace-redirect=" + (dir / "trace.txt").generic_string()});
+  std::set<std::pair<std::string, int>> out;
+  run(args, dir, kConsumerTimeout);
+  for (const auto& line : split_lines(read_file(dir / "trace.txt"))) {  // file.cmake(12):  set(X 1 )
+    const size_t end = line.find("):  "), start = line.rfind('(', end);
+    if (end == line.npos || start == line.npos) continue;
+    out.emplace(fs::path(line.substr(0, start)).lexically_normal().generic_string(), std::atoi(line.c_str() + start + 1));
+  }
+  return out;
+}
+
 std::vector<TargetBuild> ConsumerLab::build(const PackageConfig& pkg, const std::vector<std::string>& targets,
                                             bool hint, bool whole, const std::vector<std::string>& extra) {
   std::string cm = find_line(pkg);
@@ -145,7 +161,7 @@ std::vector<TargetBuild> ConsumerLab::build(const PackageConfig& pkg, const std:
 
   std::vector<TargetBuild> out(targets.size(), TargetBuild{r, {}});
   if (configured) {
-    auto commands = read_compile_commands(dir / "build/compile_commands.json");
+    auto commands = read_compile_commands(dir / "build/compile_commands.json", dir / "build");
     for (size_t i = 0; i < out.size() && i < commands.size(); ++i) {
       // Match by source name, the order in the file is up to the generator.
       std::string source = (dir / ("use" + std::to_string(i) + ".cpp")).generic_string();

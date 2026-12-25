@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "text.h"
+#include "run.h"
 
 #include <algorithm>
 #include <cctype>
@@ -135,22 +135,53 @@ static std::vector<std::string> split_command(std::string_view s) {
   if (have) out.push_back(cur);
   return out;
 }
+
+// Makefiles for MinGW get short names, such as A_B~1, for folders with spaces.
+static std::string without_short_name(std::string arg) {
+  if (!contains(arg, "~")) return arg;
+  const size_t start = arg.starts_with("-I") ? 2 : 0;
+  std::error_code ec;
+  if (fs::is_directory(arg.substr(start), ec)) arg.replace(start, arg.npos, real_path(arg.substr(start)).generic_string());
+  return arg;
+}
 #else
+static std::string without_short_name(std::string arg) { return arg; }
 static std::vector<std::string> split_command(std::string_view s) { return shell_split(s); }
 #endif
 
-std::vector<std::vector<std::string>> read_compile_commands(const fs::path& p) {
+// The value of "key": "value" in a line of JSON.
+static bool json_value(const std::string& line, std::string_view key, std::string& value) {
+  const std::string head = "\"" + std::string(key) + "\": \"";
+  size_t at = line.find(head);
+  if (at == line.npos) return false;
+  value.clear();
+  for (size_t i = at + head.size(); i < line.size() && line[i] != '"'; ++i) {
+    if (line[i] == '\\' && i + 1 < line.size()) ++i;
+    value += line[i];
+  }
+  return true;
+}
+
+std::vector<std::vector<std::string>> read_compile_commands(const fs::path& p, const fs::path& build) {
   std::vector<std::vector<std::string>> out;
-  constexpr std::string_view key = "\"command\": \"";
+  std::string directory, command;
   for (const auto& line : split_lines(read_file(p))) {
-    size_t at = line.find(key);
-    if (at == line.npos) continue;
-    std::string value;
-    for (size_t i = at + key.size(); i < line.size() && line[i] != '"'; ++i) {
-      if (line[i] == '\\' && i + 1 < line.size()) ++i;
-      value += line[i];
+    if (json_value(line, "directory", directory)) continue;
+    if (!json_value(line, "command", command)) continue;
+    std::vector<std::string> args;
+    for (auto& a : split_command(command)) {
+      // Makefiles for MinGW keep the include folders in a file.
+      if (a.size() > 1 && a[0] == '@') {
+        const fs::path below = fs::path(directory).lexically_relative(build);
+        const std::string text = read_file(p.parent_path() / below / a.substr(1));
+        if (!text.empty()) {
+          for (auto& more : shell_split(text)) args.push_back(without_short_name(std::move(more)));
+          continue;
+        }
+      }
+      args.push_back(without_short_name(std::move(a)));
     }
-    out.push_back(split_command(value));
+    out.push_back(std::move(args));
   }
   return out;
 }

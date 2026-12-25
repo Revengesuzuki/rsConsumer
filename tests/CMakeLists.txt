@@ -16,11 +16,13 @@ foreach(name IN ITEMS ${linux_only}
     healthy_overwrites_dir healthy_install_code healthy_unreached_umbrella
     missing_header generated_header_missing wrong_include_path private_header_missing
     forgotten_dependency find_module_not_installed dependency_not_here
-    build_path_leak source_header_leak fixed_prefix fixed_prefix_allowed fixed_prefix_in_config
+    build_path_leak leak_in_skipped_branch source_header_leak fixed_prefix fixed_prefix_allowed fixed_prefix_in_config
     include_dir_missing no_include_dir_first_run wrong_config_folder package_in_nested_prefix
     broken_config config_without_targets no_config_file library_by_bare_name one_bad_target
     private_library_forgotten hook_for_the_user sibling_library_forgotten
-    documented_header_missing macro_forgotten standard_forgotten header_left_behind
+    split_library other_export_set_forgotten header_of_a_source_left_behind
+    no_header_installed
+    documented_header_missing documented_header_forgotten macro_forgotten standard_forgotten header_left_behind
     static_build_only build_type_ignored
     external_header adapter_same_name absolute_destination install_option_off no_package broken_build
     headers_alone prefix_mode prefix_with_space source_untouched)

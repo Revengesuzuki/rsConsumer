@@ -5,7 +5,7 @@
 #include "check.h"
 #include "cmake_files.h"
 #include "includes.h"
-#include "process.h"
+#include "run.h"
 
 static int failures = 0;
 
@@ -50,6 +50,16 @@ int main() {
   CHECK((compile_flags(command) == V{"g++", "-DX", "-I/a", "-isystem", "/b"}));
   CHECK((include_dirs(command) == std::vector<fs::path>{"/a", "/b"}));
 
+  // Makefiles for MinGW put the include folders in a file. The build folder has
+  // been moved since.
+  const fs::path moved = make_temp_folder(fs::temp_directory_path());
+  write_file(moved / "sub/dirs.rsp", "-I/a -isystem \"/b c\"");
+  write_file(moved / "compile_commands.json",
+             "[{\n  \"directory\": \"/old/build/sub\",\n  \"command\": \"g++ -DX @dirs.rsp @none.rsp -c x.cpp\",\n}]\n");
+  CHECK((read_compile_commands(moved / "compile_commands.json", "/old/build") ==
+         std::vector<V>{{"g++", "-DX", "-I/a", "-isystem", "/b c", "@none.rsp", "-c", "x.cpp"}}));
+  fs::remove_all(moved);
+
   CHECK((targets_not_found("  The link interface of target \"A::a\" contains:\n\n    B::b\n\n  but the target was not\n  found.") == V{"B::b"}));
 
   Report r;
@@ -68,6 +78,15 @@ int main() {
 
   CHECK((undefined_symbols("a.cpp:(.text+0x5): undefined reference to `foo(int)'\nld.lld: error: undefined symbol: bar\n") ==
          V{"bar", "foo(int)"}));
+  CHECK((undefined_symbols("Undefined symbols for architecture arm64:\n  \"foo(int)\", referenced from:\n      toy() in libtoy.a[2](toy.o)\n"
+                           "  \"_bar\", referenced from:\n") == V{"bar", "foo(int)"}));
+  CHECK((undefined_symbols("toy.lib(toy.obj) : error LNK2019: unresolved external symbol \"int __cdecl foo(int)\" (?foo@@YAHH@Z) "
+                           "referenced in function \"int __cdecl toy(void)\"\nx.obj : error LNK2001: unresolved external symbol bar\n") ==
+         V{"bar", "int __cdecl foo(int)"}));
+  CHECK(plain_name("a::b<int, x::y>::foo(int, z::w)") == "foo");
+  CHECK(plain_name("int __cdecl foo<int>(int)") == "foo");
+  CHECK(plain_name("bar") == "bar");
+  CHECK(plain_name("vtable for a::Foo") == "vtable for a::Foo");
 
   CHECK(private_header("foo/detail/x.h"));
   CHECK(private_header("foo/_impl/x.h"));

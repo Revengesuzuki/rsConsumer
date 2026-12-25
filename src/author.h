@@ -3,7 +3,7 @@
 
 #include <stdexcept>
 
-#include "process.h"
+#include "run.h"
 
 // Something stopped the check before it could give a result. Exit code 2.
 struct CheckStopped : std::runtime_error {

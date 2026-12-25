@@ -22,5 +22,8 @@ extern const char* const kNullDevice;
 
 // Creates a new folder with a random name below parent.
 fs::path make_temp_folder(const fs::path& parent);
+// The path as CMake and the compiler will print it: absolute, without links.
+// On Windows also without short names such as RUNNER~1.
+fs::path real_path(const fs::path& p);
 // An empty value removes the variable.
 void set_env(const char* name, const std::string& value);

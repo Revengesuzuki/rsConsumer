@@ -9,10 +9,6 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
-if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
-  message(WARNING "rsConsumer has only been run on Linux so far")
-endif()
-
 if(WIN32)
   set(process_kind windows)
 else()
@@ -39,6 +35,9 @@ find_package(Threads REQUIRED)
 target_link_libraries(rsconsumer_core PUBLIC Threads::Threads)
 target_compile_definitions(rsconsumer_core PUBLIC RSCONSUMER_VERSION="${PROJECT_VERSION}")
 target_compile_options(rsconsumer_core PRIVATE ${warnings})
+if(MSVC)
+  target_compile_definitions(rsconsumer_core PRIVATE _CRT_SECURE_NO_WARNINGS)  # getenv
+endif()
 
 add_executable(rsconsumer src/main.cpp)
 target_link_libraries(rsconsumer PRIVATE rsconsumer_core)
