@@ -23,6 +23,7 @@ foreach(name IN ITEMS ${linux_only}
     split_library other_export_set_forgotten header_of_a_source_left_behind
     no_header_installed
     documented_header_missing documented_header_forgotten macro_forgotten standard_forgotten header_left_behind
+    folder_left_behind sandbox_is_private generated_header_documented
     static_build_only build_type_ignored
     external_header adapter_same_name absolute_destination install_option_off no_package broken_build
     headers_alone prefix_mode prefix_with_space source_untouched)

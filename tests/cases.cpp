@@ -3,6 +3,7 @@
 #include <iostream>
 #include <map>
 
+#include "commands.h"
 #include "run.h"
 
 namespace {
@@ -39,12 +40,17 @@ Files toy() {
 
 Files toy_with(const Files& changes) {
   Files f = toy();
-  for (const auto& [name, text] : changes) f[name] = text;
+  for (const auto& [name, text] : changes)
+    if (text.empty())
+      f.erase(name);
+    else
+      f[name] = text;
   return f;
 }
 
 std::map<std::string, Case> cases() {
   std::map<std::string, Case> c;
+  const bool msvc = msvc_style({get_env("CXX")});
 
   c["healthy"] = {toy(), 0, {"built a consumer for toy::toy", "Nothing found in 1 target."}, {"Not checked", "Notes"}, {}, {}};
 
@@ -226,7 +232,7 @@ std::map<std::string, Case> cases() {
                                        "target_link_libraries(toy PRIVATE $<BUILD_INTERFACE:helper>)\n" + kInstall + kInstallConfig},
                 {"helper.cpp", "int helper() { return 2; }\n"},
                 {"toy.cpp", "#include <toy/toy.h>\nint helper();\nint toy() { return helper(); }\n"}}),
-      1, {"[undefined-symbols] target toy::toy", "> helper()", "1 symbol neither"}, {}, {}, {}};
+      1, {"[undefined-symbols] target toy::toy", " helper(", "1 symbol neither"}, {}, {}, {}};
 
   c["hook_for_the_user"] = {
       toy_with({{"include/toy/toy.h", "#pragma once\nint toy();\nvoid write_this_yourself();\n"},
@@ -240,7 +246,7 @@ std::map<std::string, Case> cases() {
                 {"include/toy/helper.h", "int helper();\n"},
                 {"helper.cpp", "int helper() { return 2; }\n"},
                 {"toy.cpp", "#include <toy/toy.h>\nint helper();\nint toy() { return helper(); }\n"}}),
-      1, {"[undefined-symbols] target toy::toy", "> helper()"}, {"expects the program"}, {}, {}};
+      1, {"[undefined-symbols] target toy::toy", " helper("}, {"expects the program"}, {}, {}};
 
   // The outer library defines what the inner one lacks, on purpose.
   c["split_library"] = {
@@ -291,13 +297,45 @@ std::map<std::string, Case> cases() {
 
   c["macro_forgotten"] = {
       toy_with({{"CMakeLists.txt", kHead + kStatic + "target_compile_definitions(toy PRIVATE TOY_SIZE=4)\n" + kInstall + kInstallConfig},
-                {"include/toy/toy.h", "#pragma once\ninline int size[TOY_SIZE];\nint toy();\n"}}),
+                {"include/toy/toy.h", "#pragma once\nstatic int size[TOY_SIZE];\nint toy();\n"}}),
       1, {"[needs-author-flags] #include <toy/toy.h>", "compiles with -DTOY_SIZE=4"}, {}, {}, {}};
 
   c["standard_forgotten"] = {
       toy_with({{"CMakeLists.txt", kHead + "set(CMAKE_CXX_STANDARD 23)\n" + kStatic + kInstall + kInstallConfig},
-                {"include/toy/toy.h", "#pragma once\n#if __cplusplus <= 202002L\n#error needs C++23\n#endif\nint toy();\n"}}),
-      0, {"Notes", "[needs-author-flags]", "compiles with -std=gnu++2"}, {"Findings"}, {}, {}};
+                {"include/toy/toy.h", "#pragma once\n#ifdef _MSVC_LANG\n#define VERSION _MSVC_LANG\n#else\n#define VERSION __cplusplus\n#endif\n#if VERSION <= 202002L\n#error needs C++23\n#endif\nint toy();\n"}}),
+      0, {"Notes", "[needs-author-flags]", msvc ? "compiles with /std:c++" : "compiles with -std=gnu++2"}, {"Findings"}, {}, {}};
+
+  // The headers next to more/ were installed, and nothing else in more/ was.
+  const std::string only_toy = "install(DIRECTORY include/ DESTINATION include PATTERN more EXCLUDE)\n"
+                               "install(EXPORT toyTargets NAMESPACE toy:: DESTINATION lib/cmake/toy)\n";
+  c["folder_left_behind"] = {
+      toy_with({{"CMakeLists.txt", kHead + kStatic + only_toy + kInstallConfig},
+                {"include/toy/a.h", "#pragma once\n"},
+                {"include/toy/b.h", "#pragma once\n"},
+                {"include/toy/more/extra.h", "#pragma once\n"}}),
+      0, {"[left-behind] <source>/include", "4 headers in this folder were installed and toy/more/extra.h was not. No CMake file mentions it."},
+      {"Findings"}, {}, {}};
+
+  // sandbox/ is next to include/ and no header of it was installed.
+  c["sandbox_is_private"] = {
+      toy_with({{"CMakeLists.txt", kHead + replace_all(kStatic, "/include>", ">") + "target_include_directories(toy PRIVATE ${CMAKE_SOURCE_DIR})\n"
+                                       "install(FILES toy/toy.h toy/part.h toy/a.h toy/b.h DESTINATION include/toy)\n"
+                                       "install(EXPORT toyTargets NAMESPACE toy:: DESTINATION lib/cmake/toy)\n" + kInstallConfig},
+                {"toy/toy.h", "#pragma once\n#include \"part.h\"\nint toy();\n"},
+                {"toy/part.h", "#pragma once\n"},
+                {"toy/a.h", "#pragma once\n"},
+                {"toy/b.h", "#pragma once\n"},
+                {"include/toy/toy.h", ""},
+                {"include/toy/part.h", ""},
+                {"sandbox/try.h", "#pragma once\n"}}),
+      0, {"Nothing found"}, {"left-behind"}, {}, {}};
+
+  // The library writes this header itself, and the manual asks for it.
+  c["generated_header_documented"] = {
+      toy_with({{"CMakeLists.txt", kHead + "file(WRITE ${CMAKE_BINARY_DIR}/gen/toy.hpp \"#pragma once\\n\")\n" + kStatic +
+                                       "target_include_directories(toy PRIVATE ${CMAKE_BINARY_DIR}/gen)\n" + kInstall + kInstallConfig},
+                {"doc/use.md", "Write `#include <toy.hpp>` first.\n"}}),
+      0, {"Notes", "[documented-header] #include <toy.hpp>", "<source>/doc/use.md", "<build>/gen/toy.hpp"}, {"Findings"}, {}, {}};
 
   Files left = toy();
   for (std::string n : {"a", "b", "c"}) left["include/toy/" + n + ".h"] = "#pragma once\n";
@@ -309,7 +347,7 @@ std::map<std::string, Case> cases() {
 
   // The static package forgets helper, the shared one does not need it.
   c["static_build_only"] = {
-      toy_with({{"CMakeLists.txt", kHead + "add_library(helper STATIC helper.cpp)\nset_target_properties(helper PROPERTIES POSITION_INDEPENDENT_CODE ON)\n" +
+      toy_with({{"CMakeLists.txt", kHead + "set(CMAKE_WINDOWS_EXPORT_ALL_SYMBOLS ON)\nadd_library(helper STATIC helper.cpp)\nset_target_properties(helper PROPERTIES POSITION_INDEPENDENT_CODE ON)\n" +
                                        replace_all(kStatic, "toy STATIC", "toy") +
                                        "target_link_libraries(toy PRIVATE $<BUILD_INTERFACE:helper>)\n" + kInstall + kInstallConfig},
                 {"helper.cpp", "int helper() { return 2; }\n"},
@@ -338,8 +376,8 @@ std::map<std::string, Case> cases() {
   c["broken_build"] = {toy_with({{"toy.cpp", "int toy( { }\n"}}), 2, {"the library does not build"}, {}, {}, {}};
 
   c["headers_alone"] = {
-      toy_with({{"include/toy/list.h", "#pragma once\ninline std::vector<int> v;\n"},
-                {"include/toy/detail/list.h", "#pragma once\ninline std::vector<int> v;\n"}}),
+      toy_with({{"include/toy/list.h", "#pragma once\nstd::vector<int> list();\n"},
+                {"include/toy/detail/list.h", "#pragma once\nstd::vector<int> list();\n"}}),
       1, {"[header-not-standalone] #include <toy/list.h>", "1 finding."}, {"detail"}, {"--headers"}, {}};
 
   c["prefix_with_space"] = {toy(), 0, {"Nothing found"}, {}, {}, {}};
