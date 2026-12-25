@@ -285,7 +285,7 @@ void check_includes(const Workspace& ws, const CompileCommands& commands, Report
   // Folders the author's own build searched. They show what <name.h> meant.
   std::set<fs::path> author_dirs;
   if (ws.own_prefix())
-    for (const auto& c : read_compile_commands(ws.build_now() / "compile_commands.json"))
+    for (const auto& c : read_compile_commands(ws.build_now() / "compile_commands.json", ws.build()))
       for (const auto& d : include_dirs(c)) {
         if (is_inside(d, ws.build())) author_dirs.insert(ws.build_now() / d.lexically_relative(ws.build()));
         if (is_inside(d, ws.source())) author_dirs.insert(ws.source_now() / d.lexically_relative(ws.source()));
@@ -430,7 +430,7 @@ namespace {
 // The -std and -D flags of the author's own C++ files, most common set first.
 std::vector<std::vector<std::string>> author_flags(const Workspace& ws) {
   std::map<std::vector<std::string>, int> sets;
-  for (const auto& c : read_compile_commands(ws.build_now() / "compile_commands.json")) {
+  for (const auto& c : read_compile_commands(ws.build_now() / "compile_commands.json", ws.build())) {
     if (c.empty() || lower(fs::path(c.back()).extension().generic_string()) == ".c") continue;
     std::set<std::string> flags;
     for (size_t i = 0; i < c.size(); ++i) {

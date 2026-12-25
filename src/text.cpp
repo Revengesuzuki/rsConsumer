@@ -139,18 +139,39 @@ static std::vector<std::string> split_command(std::string_view s) {
 static std::vector<std::string> split_command(std::string_view s) { return shell_split(s); }
 #endif
 
-std::vector<std::vector<std::string>> read_compile_commands(const fs::path& p) {
+// The value of "key": "value" in a line of JSON.
+static bool json_value(const std::string& line, std::string_view key, std::string& value) {
+  const std::string head = "\"" + std::string(key) + "\": \"";
+  size_t at = line.find(head);
+  if (at == line.npos) return false;
+  value.clear();
+  for (size_t i = at + head.size(); i < line.size() && line[i] != '"'; ++i) {
+    if (line[i] == '\\' && i + 1 < line.size()) ++i;
+    value += line[i];
+  }
+  return true;
+}
+
+std::vector<std::vector<std::string>> read_compile_commands(const fs::path& p, const fs::path& build) {
   std::vector<std::vector<std::string>> out;
-  constexpr std::string_view key = "\"command\": \"";
+  std::string directory, command;
   for (const auto& line : split_lines(read_file(p))) {
-    size_t at = line.find(key);
-    if (at == line.npos) continue;
-    std::string value;
-    for (size_t i = at + key.size(); i < line.size() && line[i] != '"'; ++i) {
-      if (line[i] == '\\' && i + 1 < line.size()) ++i;
-      value += line[i];
+    if (json_value(line, "directory", directory)) continue;
+    if (!json_value(line, "command", command)) continue;
+    std::vector<std::string> args;
+    for (auto& a : split_command(command)) {
+      // Makefiles for MinGW keep the include folders in a file.
+      if (a.size() > 1 && a[0] == '@') {
+        const fs::path below = fs::path(directory).lexically_relative(build);
+        const std::string text = read_file(p.parent_path() / below / a.substr(1));
+        if (!text.empty()) {
+          for (auto& more : shell_split(text)) args.push_back(std::move(more));
+          continue;
+        }
+      }
+      args.push_back(std::move(a));
     }
-    out.push_back(split_command(value));
+    out.push_back(std::move(args));
   }
   return out;
 }

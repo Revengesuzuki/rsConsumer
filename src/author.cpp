@@ -49,8 +49,8 @@ bool sets(const std::vector<std::string>& args, std::string_view name) {
 }  // namespace
 
 Workspace::Workspace(const Options& opt) : opt_(opt) {
-  fs::path tmp = fs::canonical(fs::temp_directory_path());
-  if (!opt.source.empty() && is_inside(tmp, fs::canonical(opt.source)))
+  fs::path tmp = real_path(fs::temp_directory_path());
+  if (!opt.source.empty() && is_inside(tmp, real_path(opt.source)))
     throw CheckStopped("the temporary folder " + tmp.generic_string() +
                        " is inside the source folder. Set TMPDIR to another place.");
   root_ = make_temp_folder(tmp);
@@ -63,7 +63,7 @@ Workspace::Workspace(const Options& opt) : opt_(opt) {
   }
   src0_ = root_ / "author/src";
   build0_ = root_ / "author/build";
-  prefix0_ = opt.prefix.empty() ? root_ / "author/prefix" : fs::canonical(opt.prefix);
+  prefix0_ = opt.prefix.empty() ? root_ / "author/prefix" : real_path(opt.prefix);
   moved_ = root_ / "moved";
   hidden_ = root_ / "hidden";
 }
@@ -84,7 +84,7 @@ void Workspace::build_and_install() {
   step(opt_, "copying the source");
   fs::create_directories(src0_.parent_path());
   std::error_code ec;
-  fs::copy(fs::canonical(opt_.source), src0_, fs::copy_options::recursive | fs::copy_options::copy_symlinks, ec);
+  fs::copy(real_path(opt_.source), src0_, fs::copy_options::recursive | fs::copy_options::copy_symlinks, ec);
   if (ec) throw CheckStopped("cannot copy the source: " + ec.message());
   if (!fs::exists(src0_ / "CMakeLists.txt"))
     throw CheckStopped("there is no CMakeLists.txt in " + opt_.source.generic_string());

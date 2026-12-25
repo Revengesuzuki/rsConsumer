@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "process.h"
+#include "run.h"
 
 #include <atomic>
 #include <chrono>
@@ -8,7 +8,9 @@
 #include <thread>
 
 #define WIN32_LEAN_AND_MEAN
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
 #include <windows.h>
 
 const char* const kNullDevice = "NUL";
@@ -64,6 +66,24 @@ fs::path make_temp_folder(const fs::path& parent) {
     if (fs::create_directory(p, ec)) return p;
   }
   throw std::runtime_error("cannot create a folder in " + parent.string());
+}
+
+fs::path real_path(const fs::path& p) {
+  const fs::path plain = fs::canonical(p);
+  Handle file;
+  file.h = CreateFileW(plain.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                       FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+  if (file.h == INVALID_HANDLE_VALUE) {
+    file.h = nullptr;
+    return plain;
+  }
+  std::wstring name(32768, L'\0');
+  const DWORD n = GetFinalPathNameByHandleW(file.h, name.data(), static_cast<DWORD>(name.size()), 0);
+  if (n == 0 || n >= name.size()) return plain;
+  name.resize(n);
+  if (name.starts_with(L"\\\\?\\UNC\\")) return L"\\\\" + name.substr(8);
+  if (name.starts_with(L"\\\\?\\")) name.erase(0, 4);
+  return name;
 }
 
 void set_env(const char* name, const std::string& value) {

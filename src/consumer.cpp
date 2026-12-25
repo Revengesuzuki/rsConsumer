@@ -145,7 +145,7 @@ std::vector<TargetBuild> ConsumerLab::build(const PackageConfig& pkg, const std:
 
   std::vector<TargetBuild> out(targets.size(), TargetBuild{r, {}});
   if (configured) {
-    auto commands = read_compile_commands(dir / "build/compile_commands.json");
+    auto commands = read_compile_commands(dir / "build/compile_commands.json", dir / "build");
     for (size_t i = 0; i < out.size() && i < commands.size(); ++i) {
       // Match by source name, the order in the file is up to the generator.
       std::string source = (dir / ("use" + std::to_string(i) + ".cpp")).generic_string();
