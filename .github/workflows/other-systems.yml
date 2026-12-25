@@ -11,7 +11,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 12
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: cmake -S . -B build
       - run: cmake --build build --parallel
       - run: ctest --test-dir build --parallel 4 --output-on-failure
@@ -23,7 +23,7 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Tests with MinGW
         env: { CC: gcc, CXX: g++, CMAKE_GENERATOR: Ninja }
         run: |
