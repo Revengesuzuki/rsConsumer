@@ -96,12 +96,25 @@ Decisions from this round:
 - A static library that lacks symbols which another library of the package defines, while that one links to it, is split on purpose. That is a note.
 - The workflow for Windows and macOS takes 1 minute on macOS and 9 on Windows. It runs before a release and not otherwise.
 
+## State on 26 December 2026, version 0.3.0
+
+Done: header checks with MSVC, better notes for forgotten headers, the action on Windows and macOS, two more samples, and the table of faults measured again with the current code.
+
+Decisions from this round:
+
+- MSVC gets its own options for the same two questions: `/P` to follow includes, `/Zs /FI` to compile one header. For Visual Studio's generators, which write no compile_commands.json, the options are read from the `.vcxproj` files. MSBuild tells the folders of the standard headers only to the programs it starts, so a small target prints `INCLUDE`.
+- A forgotten header that nothing includes stays a note. In the sixth sample, one header that no CMake file mentions looks like an oversight, and another one had been left out on purpose. Only a comment in a file for another build system says so. It is a finding only if the README asks for it.
+- What counts as nearly everything around a header: all but one, or four of five, of the headers below the folder that the installed paths start from. Outside of folders such as `include` it takes at least four installed headers, and something next to the header has to be installed. Without that rule, `sandbox/` and `contrib/` gave notes.
+- A header in the source counts as installed if the path ends the same way or if the text is the same, because some projects install into another folder.
+- An example can include private headers, so it counts only if the headers next to it were installed. The README and the manual count without that. Only a manual at the top of the source counts, bundled libraries have one too.
+- A header of the library that is also in a system folder is not enough. An older copy of the library may be installed there.
+- Tests on Windows run three times: MSVC with Ninja, MSVC with project files (11 tests, because each takes a minute), MinGW with Ninja. That is 18 minutes. The workflow can be started for one system.
+
 Next, in this order:
 
-1. The forgotten header that nothing includes: 12 of 77 are still not mentioned at all. Ideas: compare folders below the same include root, and count a header whose folder was left out completely.
-2. Header checks with the options of Visual Studio's compiler.
-3. The action on Windows and macOS runners.
-4. From 21 January only checks and bug fixes, last release on 23 January.
+1. A library whose package sets only `Foo_INCLUDE_DIR` and whose targets give no include folder is accepted. Decide if that should be a note.
+2. An audit of the whole code and of every sentence in the README.
+3. From 21 January only checks and bug fixes, last release on 23 January.
 
 ## Build and layout
 

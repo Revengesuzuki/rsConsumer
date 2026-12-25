@@ -1,5 +1,14 @@
 # Changes
 
+## 0.3.0
+
+- The headers are now checked with Visual Studio's compiler too, with Ninja and with Visual Studio's own project files.
+- Forgotten headers that no other header includes are mentioned more often: also when a whole folder was left out, when the manual asks for them, and when CMake writes them. The note says if no CMake file mentions the header.
+- `no-headers` also covers libraries whose headers are not in a folder such as `include`.
+- `targets-not-included` looks at what the config file can include, not only at its text.
+- Several headers that belong to options are one note instead of one each.
+- The action was run on Windows and macOS.
+
 ## 0.2.0
 
 - `--shared-and-static` checks both kinds of build in one run.
