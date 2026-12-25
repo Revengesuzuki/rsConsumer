@@ -25,6 +25,8 @@ rsConsumer is a command line tool for C++ libraries that install a CMake package
 3. For every package and every target it exports, a small project calls `find_package`, links the target and builds.
 4. If one of them fails, it is tried again at the old path, then with the source and build folders back. This separates a broken package from one that only works in its original place.
 5. The `#include` lines of the installed headers are followed. When a header asks for a file you have but did not install, the compiler has to confirm it before it is reported.
+6. Every object of a static library is linked, which shows symbols that a forgotten private dependency should define.
+7. The headers users start from are compiled with a consumer's flags. If one fails and your own `-D` or `-std` flags fix it, your package forgot to pass them on.
 
 Your source folder is only read. Building a project runs whatever its CMake files and install scripts contain, so check only code you would build anyway.
 
@@ -52,6 +54,24 @@ rsconsumer check --prefix /opt/toy --package toy
 
 `rsconsumer --help` lists the rest.
 
+To check a static and a shared build in one go, add `--shared-and-static`. It builds the library twice, with `BUILD_SHARED_LIBS` off and on, and reports each build under its own heading.
+
+`--json result.json` also writes the result as JSON. The `format` field changes when the layout does.
+
+## In GitHub Actions
+
+```yaml
+- uses: actions/checkout@v4
+- uses: Revengesuzuki/rsConsumer@v0.2.0
+  with:
+    cmake-args: |
+      -DTOY_INSTALL=ON
+    options: |
+      --shared-and-static
+```
+
+Both inputs take one argument per line. Findings appear as annotations on the run and fail the job. Set `fail: false` to only show them. Install the library's own dependencies in an earlier step. The outputs `exit-code` and `json` are there for later steps.
+
 ## What it reports
 
 These make the exit code 1:
@@ -66,12 +86,14 @@ These make the exit code 1:
 | `find-module-not-installed` | The package needs the project's own `FindX.cmake`, which stayed behind |
 | `wrong-include-dir`, `library-not-found` | A target names a folder or library that is not there |
 | `package-broken`, `target-broken` | It fails in some other way, with CMake's or the compiler's message |
+| `undefined-symbols` | A static library uses functions that nothing in the package defines |
+| `needs-author-flags` | A header compiles only with a macro from your own build |
 | `leaked-path` | An installed file contains the path of your source or build folder |
-| `fixed-prefix`, `needs-author-tree` | It works only at the old path, or only beside your source and build folders |
+| `fixed-prefix`, `needs-author-tree` | It works or finds its files only at the old path, or only beside your source and build folders |
 
 Use `--allow-fixed-prefix` if your package is not meant to be moved.
 
-Notes never change the exit code. They cover broken headers in folders such as `detail` or `experimental`, and full paths to libraries on your machine. Under "Not checked" you find what could not be tried here, for example a header that needs a library you do not have.
+Notes never change the exit code. They cover broken headers in folders such as `detail` or `experimental`, full paths to libraries on your machine, headers that your README or examples include but consumers do not get, headers that were left out while nearly all of their folder was installed, and headers that need a newer C++ standard than the package asks for. Under "Not checked" you find what could not be tried here, for example a header that needs a library you do not have.
 
 Exit code 0 means nothing was found in the targets that were tried. Exit code 2 means there is no result: the library did not build, it installed nothing, or no target could be tried.
 
@@ -79,17 +101,40 @@ Exit code 0 means nothing was found in the targets that were tried. Exit code 2 
 
 ## Tried on real projects
 
-Two random samples of C++ projects were taken from a public list and checked on Linux with GCC 13. Compiler optimization was off to save time, and tests and examples were off in the first sample.
+Three random samples of C++ projects were taken from a public list and checked on Linux with GCC 13. Compiler optimization was off to save time, and tests and examples were off in the first sample.
 
-| | First sample | Second sample |
-|---|---|---|
-| Projects | 90 | 100 |
-| Gave a result | 72 | 67 |
-| Findings (exit code 1) | 7 | 9 |
+| | First | Second | Third |
+|---|---|---|---|
+| Projects | 90 | 100 | 100 |
+| Gave a result | 72 | 67 | 59 |
+| With findings (exit code 1) | 8 | 9 | 5 |
 
-Of the other 51, 29 did not configure here, 16 did not build or ran out of time, 5 installed nothing and 1 needed a missing dependency. All 16 projects with findings were looked at by hand. In each one the problem was real, and ten were built again with a separate hand-written consumer that failed too.
+The others did not configure, build or install here, or needed a dependency that was missing. All 22 projects with findings were looked at by hand and the problem was real in each one. Eleven were also built with a separate hand-written consumer.
 
-The first sample was used to design the tool. The second one was new to it, and it showed one false alarm (a header named after the third-party library it adapts) and two kinds of problem the tool did not report as findings yet. The numbers above are from after those fixes. Nobody has measured how many problems it still misses.
+Each new sample first showed some false alarms: one in the second and two in the third, where one more finding was real but gave the wrong reason. The rules were changed and the numbers above are from after that, so expect an occasional false alarm on a project with an unusual layout.
+
+### What it misses
+
+Known faults were put into the installed files of 48 healthy projects, one at a time, by a separate script.
+
+| Fault | Reported as a finding |
+|---|---|
+| Include folder points to a missing folder | 48 of 48 |
+| Package tied to its original path | 48 of 48 |
+| Config file moved to a folder CMake does not search | 48 of 48 |
+| Config file not installed | 41 of 41 |
+| A header that another header includes not installed | 31 of 31 |
+| Include folder in the author's source tree | 27 of 27 |
+| Library file not installed | 17 of 17 |
+| Include folder dropped from the targets | 47 of 48 |
+| Config file does not load the targets | 38 of 39 |
+| `find_dependency` calls removed | 9 of 10 |
+| Private library dropped from a static target | 2 of 3 |
+| A header that no other header includes not installed | 2 of 36, and a note in 20 more |
+
+The last row is the weak spot. If you forget a header and no other installed header needs it, rsConsumer notices only when your README or examples use it, or when nearly everything around it was installed. Some of the misses are harmless, for example a removed `find_dependency` that no target needed.
+
+Dropping a compile feature or a macro from the package was tried 29 times and never reported. In most of these projects the compiler's default was enough and nothing broke, but this was not checked one by one.
 
 ## Other tools
 
@@ -101,9 +146,8 @@ CMake's own [VERIFY_INTERFACE_HEADER_SETS](https://cmake.org/cmake/help/latest/p
 
 - It has run only on Linux, with GCC 13 and Clang 18, and with CMake 3.20, 3.28 and 4.2. Windows and macOS are untested.
 - Only the Makefiles and Ninja generators work.
-- The consumer is an empty program. It links the library but calls nothing in it, so an undefined symbol inside a static library goes unnoticed.
+- Nothing is run. A library that builds and links but behaves differently for consumers looks fine here.
 - The dependencies of your library have to be installed. A dependency that is missing on this machine is reported as not checked.
-- One set of options is one check. Run it again for a shared and a static build.
 - The install step is refused if one of CMake's install rules writes outside the temporary folder. Custom install scripts are not inspected.
 
 ## License

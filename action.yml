@@ -1,0 +1,58 @@
+name: rsConsumer
+description: Installs a CMake library, moves it, and checks that other projects can use it.
+branding:
+  icon: package
+  color: orange
+
+inputs:
+  path:
+    description: Folder of the library, with its CMakeLists.txt.
+    default: .
+  options:
+    description: Options for rsconsumer, one per line, for example --shared-and-static.
+    default: ''
+  cmake-args:
+    description: CMake arguments for the library, one per line.
+    default: ''
+  fail:
+    description: Fail the job on findings. With false they are only shown.
+    default: 'true'
+
+outputs:
+  exit-code:
+    description: 0 nothing found, 1 findings, 2 no result.
+    value: ${{ steps.check.outputs.exit-code }}
+  json:
+    description: Path of the JSON result.
+    value: ${{ steps.check.outputs.json }}
+
+runs:
+  using: composite
+  steps:
+    - name: Build rsConsumer
+      shell: bash
+      run: |
+        cmake -S "$GITHUB_ACTION_PATH" -B "$RUNNER_TEMP/rsconsumer" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
+            -DCMAKE_RUNTIME_OUTPUT_DIRECTORY_RELEASE="$RUNNER_TEMP/rsconsumer" > "$RUNNER_TEMP/rsconsumer.log" 2>&1 &&
+            cmake --build "$RUNNER_TEMP/rsconsumer" --config Release --parallel >> "$RUNNER_TEMP/rsconsumer.log" 2>&1 ||
+          { cat "$RUNNER_TEMP/rsconsumer.log"; exit 1; }
+
+    - name: Check the library
+      id: check
+      shell: bash
+      env:
+        IN_PATH: ${{ inputs.path }}
+        IN_OPTIONS: ${{ inputs.options }}
+        IN_CMAKE_ARGS: ${{ inputs.cmake-args }}
+        IN_FAIL: ${{ inputs.fail }}
+      run: |
+        options=() cmake_args=()
+        while IFS= read -r line; do [ -z "$line" ] || options+=("$line"); done <<< "$IN_OPTIONS"
+        while IFS= read -r line; do [ -z "$line" ] || cmake_args+=("$line"); done <<< "$IN_CMAKE_ARGS"
+        json="$RUNNER_TEMP/rsconsumer.json"
+        code=0
+        "$RUNNER_TEMP/rsconsumer/rsconsumer" check "$IN_PATH" --annotations --json "$json" "${options[@]}" -- "${cmake_args[@]}" || code=$?
+        echo "exit-code=$code" >> "$GITHUB_OUTPUT"
+        echo "json=$json" >> "$GITHUB_OUTPUT"
+        if [ "$code" = 1 ] && [ "$IN_FAIL" = false ]; then exit 0; fi
+        exit "$code"

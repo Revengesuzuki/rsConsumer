@@ -79,6 +79,25 @@ An absolute `prefix=` line in a `.pc` file is normal and is not reported.
 
 Measured with the first version: 7 of 72 projects in the first sample and 9 of 67 in the second had findings, and all 16 were real after a hand check. The second sample showed one false alarm, since fixed.
 
+## State on 25 December 2026, version 0.2.0 not released yet
+
+Done: fault injection (results in the README), GitHub Action, JSON, `--shared-and-static`, third sample, code for Windows and macOS.
+
+Decisions from this round:
+
+- A missing header that the README asks for is a note. In the third sample such headers belonged to an option that was off, and that was a false alarm.
+- A config file inside a prefix of its own, such as `lib/kit/lib/cmake/foo`, is a note. This was the other false alarm.
+- Undefined symbols in a static library are a finding, unless the library's own headers declare them and no installed library defines them. Then they are hooks for the user.
+- A macro that only the author's build has is a finding. A newer C++ standard is a note, because consumers often choose one themselves.
+- The third sample had two false alarms in 59 projects before the fixes. That is above the limit of one in 50 set below, so a fourth sample from another list has to come first before the tool is called ready.
+
+Next, in this order:
+
+1. Run the workflow "Windows and macOS" once, by hand, and fix what it shows. On Windows the unit tests passed under emulation and most of the test libraries were tried there with Clang. Visual Studio has not been tried at all.
+2. Release 0.2.0 in the private repository.
+3. A fourth sample of at least 50 projects from a different list.
+4. From 21 January only checks and bug fixes, last release on 23 January.
+
 ## Build and layout
 
 C++20 and CMake, no third-party libraries. Separate files for running processes, reading exported CMake files, generating consumers, scanning paths and headers, and printing results. A composite GitHub Action builds the tool and runs `check`. License GPL-3.0-or-later, with a NOTICE file that keeps the Revengesuzuki name.

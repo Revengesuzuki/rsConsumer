@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(rsConsumer VERSION 0.1.0 LANGUAGES CXX)
+project(rsConsumer VERSION 0.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -13,22 +13,36 @@ if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
   message(WARNING "rsConsumer has only been run on Linux so far")
 endif()
 
+if(WIN32)
+  set(process_kind windows)
+else()
+  set(process_kind posix)
+endif()
+
+if(MSVC)
+  set(warnings /W4 /utf-8)
+else()
+  set(warnings -Wall -Wextra)
+endif()
+
 add_library(rsconsumer_core STATIC
   src/author.cpp
   src/check.cpp
   src/cmake_files.cpp
   src/consumer.cpp
   src/includes.cpp
-  src/process.cpp
+  src/process_${process_kind}.cpp
   src/report.cpp
   src/text.cpp)
 target_include_directories(rsconsumer_core PUBLIC src)
+find_package(Threads REQUIRED)
+target_link_libraries(rsconsumer_core PUBLIC Threads::Threads)
 target_compile_definitions(rsconsumer_core PUBLIC RSCONSUMER_VERSION="${PROJECT_VERSION}")
-target_compile_options(rsconsumer_core PRIVATE -Wall -Wextra)
+target_compile_options(rsconsumer_core PRIVATE ${warnings})
 
 add_executable(rsconsumer src/main.cpp)
 target_link_libraries(rsconsumer PRIVATE rsconsumer_core)
-target_compile_options(rsconsumer PRIVATE -Wall -Wextra)
+target_compile_options(rsconsumer PRIVATE ${warnings})
 
 include(GNUInstallDirs)
 install(TARGETS rsconsumer)
