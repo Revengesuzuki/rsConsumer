@@ -95,7 +95,7 @@ class Checker {
         return {};
       }
       throw CheckStopped("no CMake package was installed, there is no <name>Config.cmake below " +
-                         ws_.pretty(ws_.prefix().string()));
+                         ws_.pretty(ws_.prefix().generic_string()));
     }
     if (!opt_.packages.empty()) {
       std::vector<PackageConfig> wanted;
@@ -117,7 +117,7 @@ class Checker {
   // Another config file in the same folder carries the folder's name, so this
   // one is probably a helper that the main one includes.
   bool looks_like_helper(const PackageConfig& c) const {
-    std::string folder = lower(c.file.parent_path().filename().string());
+    std::string folder = lower(c.file.parent_path().filename().generic_string());
     if (folder.starts_with(lower(c.name))) return false;
     for (const auto& other : package_configs(c.file.parent_path()))
       if (other.file != c.file && folder.starts_with(lower(other.name))) return true;
@@ -139,7 +139,12 @@ class Checker {
       Probe hinted = lab_.probe(moved, names_, true);
       if (hinted.found) {
         hint = true;
-        report_.add({Level::Error, "config-not-found", "find_package(" + moved.name + ")",
+        if (std::string inner = nested_prefix(rel); !inner.empty())
+          report_.add({Level::Note, "nested-prefix", "package " + moved.name,
+                       "is in a prefix of its own, <prefix>/" + inner + ". Consumers have to add that folder to "
+                       "CMAKE_PREFIX_PATH.", {}});
+        else
+          report_.add({Level::Error, "config-not-found", "find_package(" + moved.name + ")",
                      relative(ws_, moved.file) + " is not where find_package looks for \"" + moved.name +
                          "\". It loads only when the consumer sets HINTS or " + moved.name + "_DIR. " + searched_places,
                      error_lines(ws_, p.run, 3)});
@@ -156,6 +161,9 @@ class Checker {
     // Where the package loads now decides where its targets are built.
     ws_.arrange(works);
     PackageConfig pkg = here(moved, rel);
+    std::set<std::string> loaded;
+    for (const auto& t : p.targets) loaded.insert(t.name);
+    if (p.include_variables.empty() && forgets_targets(pkg, loaded) && loaded.empty()) return;
     std::vector<std::string> usable;
     std::vector<ProbedTarget> targets;
     for (auto& t : p.targets) {
@@ -167,7 +175,6 @@ class Checker {
     for (const auto& v : p.include_variables)
       if (is_inside(v, ws_.prefix())) variable_dirs_ = true;
     if (targets.empty()) {
-      if (p.targets.empty() && p.include_variables.empty() && forgets_targets(pkg)) return;
       if (p.targets.empty())
         report_.add({Level::Unchecked, "no-targets", "package " + moved.name,
                      "loads, but defines no library target of its own, so there was nothing to link.", {}});
@@ -177,6 +184,7 @@ class Checker {
     auto together = lab_.build(pkg, usable, hint);
     if (together.front().run.ok()) {
       for (size_t i = 0; i < usable.size(); ++i) accept(moved.name, targets[i], together[i], works);
+      whole_library(pkg, targets, hint);
       return;
     }
     for (size_t i = 0; i < usable.size() && !interrupted(); ++i) {
@@ -187,10 +195,23 @@ class Checker {
       else
         target_failed(moved, rel, targets[i], one, hint, works);
     }
+    ws_.arrange(works);
+    whole_library(pkg, targets, hint);
+  }
+
+  // For a/b/lib/cmake/foo/fooConfig.cmake this is a/b, and that is on purpose.
+  static std::string nested_prefix(const fs::path& rel) {
+    fs::path before;
+    for (auto it = rel.begin(); it != rel.end(); ++it) {
+      const std::string part = it->string(), next = std::next(it) == rel.end() ? "" : std::next(it)->string();
+      if ((part == "lib" || part == "lib64" || part == "share") && next == "cmake") return before.generic_string();
+      before /= *it;
+    }
+    return {};
   }
 
   // The config file loads, but never includes the targets file next to it.
-  bool forgets_targets(const PackageConfig& pkg) {
+  bool forgets_targets(const PackageConfig& pkg, const std::set<std::string>& loaded) {
     std::string text = read_file(pkg.file);
     // Every file made by configure_package_config_file has this macro.
     if (size_t from = text.find("macro(check_required_components"), to = text.find("endmacro()", from);
@@ -200,14 +221,17 @@ class Checker {
     if (!opt_.components.empty() || contains(text, "FIND_COMPONENTS") ||
         contains(text, "FIND_REQUIRED_"))
       return false;
-    for (const auto& t : exported_targets(pkg.file.parent_path())) {
-      if (handled_.count(t.name) || contains(text, t.file.filename().string())) continue;
+    const auto exported = exported_targets(pkg.file.parent_path());
+    if (std::any_of(exported.begin(), exported.end(), [&](const auto& t) { return loaded.count(t.name) > 0; }))
+      return false;
+    for (const auto& t : exported) {
+      if (handled_.count(t.name) || contains(text, t.file.filename().generic_string())) continue;
       report_.unusable.push_back(t.name + " (package " + pkg.name + ")");
       broken_ = true;
       handled_.insert(t.name);
       report_.add({Level::Error, "targets-not-included", "find_package(" + pkg.name + ")",
-                   "succeeds but defines no target. " + relative(ws_, t.file) + " defines " + t.name + ", and " +
-                       pkg.file.filename().string() + " never includes it.",
+                   "succeeds, but does not define " + t.name + ". " + relative(ws_, t.file) + " does, and " +
+                       pkg.file.filename().generic_string() + " never includes it.",
                    {}});
       return true;
     }
@@ -268,6 +292,60 @@ class Checker {
     return false;
   }
 
+  std::vector<std::string> installed_libraries() const {
+    std::vector<std::string> out;
+    for (const auto& p : list_files(ws_.prefix())) {
+      const std::string e = p.extension().string();
+      if (e == ".a" || e == ".so" || e == ".dylib" || e == ".lib") out.push_back(p.generic_string());
+    }
+    return out;
+  }
+
+  // An empty program takes nothing out of a static library, so its undefined
+  // symbols stay hidden. This links every object of the library.
+  void whole_library(const PackageConfig& pkg, const std::vector<ProbedTarget>& targets, bool hint) {
+    std::vector<std::string> names;
+    for (const auto& t : targets)
+      if (t.type == "STATIC_LIBRARY" && accepted_.count(t.name)) names.push_back(t.name);
+    if (names.empty()) return;
+    auto all = lab_.build(pkg, names, hint, true);
+    if (all.front().run.ok()) return;
+    for (const auto& n : names) {
+      if (interrupted()) return;
+      auto symbols = undefined_symbols(names.size() == 1 ? all.front().run.output
+                                                         : lab_.build(pkg, {n}, hint, true).front().run.output);
+      if (symbols.empty()) continue;
+      // A symbol the public headers declare is more likely a hook that the user
+      // has to write.
+      std::vector<std::string> hooks;
+      std::erase_if(symbols, [&](const std::string& s) {
+        if (!named_in_headers(ws_, s)) return false;
+        hooks.push_back(s);
+        return true;
+      });
+      if (!hooks.empty()) {
+        // Another library in the same prefix may define them after all.
+        auto left = undefined_symbols(lab_.build(pkg, {n}, hint, true, installed_libraries()).front().run.output);
+        std::erase_if(hooks, [&](const std::string& s) {
+          if (std::find(left.begin(), left.end(), s) != left.end()) return false;
+          symbols.push_back(s);
+          return true;
+        });
+      }
+      if (!hooks.empty())
+        report_.add({Level::Note, "undefined-symbols", "target " + n,
+                     "expects the program to define what its headers declare.", hooks});
+      if (symbols.empty()) continue;
+      const size_t count = symbols.size();
+      if (count > 5) symbols.resize(5);
+      report_.add({Level::Error, "undefined-symbols", "target " + n,
+                   "is a static library that uses " + std::to_string(count) + (count == 1 ? " symbol" : " symbols") +
+                       " neither it nor the libraries it links to define. A private dependency is probably missing "
+                       "from the package.",
+                   symbols});
+    }
+  }
+
   void depends_on_place(const std::string& subject, Layout works, const RunResult& failed) {
     if (works == Layout::OldPrefix)
       report_.add({opt_.allow_fixed_prefix ? Level::Note : Level::Error, "fixed-prefix", subject,
@@ -315,6 +393,8 @@ class Checker {
 
   void accept(const std::string& package, const ProbedTarget& t, const TargetBuild& b, Layout layout) {
     report_.usable.push_back(t.name + " (package " + package + ")");
+    report_.types.insert(t.name + " " + t.type);
+    if (layout <= Layout::OldPrefix) accepted_.insert(t.name);
     std::vector<std::string> machine;
     for (const auto* list : {&t.links, &t.include_dirs})
       for (const auto& x : *list)
@@ -323,11 +403,28 @@ class Checker {
       report_.add({Level::Note, "machine-path", "target " + t.name,
                    "names a full path outside the package. It works only where the dependency is at the same place.",
                    machine});
-    if (b.compile_command.empty()) return;
+    if (!gcc_style(b.compile_command)) {
+      report_.add({Level::Unchecked, "headers", "installed headers",
+                   b.compile_command.empty() ? "this CMake generator does not say how it compiles. Use Ninja or Makefiles."
+                                             : "the header checks need GCC or Clang. This compiler takes other options.",
+                   {}});
+      return;
+    }
     auto command = compile_flags(b.compile_command);
+    const std::string old = ws_.original_prefix().generic_string();
+    // A config file can add folders by itself. CMake does not check those.
+    if (layout == Layout::Moved && ws_.own_prefix() &&
+        std::any_of(command.begin(), command.end(), [&](const auto& a) { return mentions_path(a, old); })) {
+      std::vector<std::string> flags;
+      for (const auto& a : command)
+        if (mentions_path(a, old)) flags.push_back(replace_all(a, old, "<old prefix>"));
+      report_.add({opt_.allow_fixed_prefix ? Level::Note : Level::Error, "fixed-prefix", "target " + t.name,
+                   "builds after the move, but consumers still get paths of the old prefix.", flags});
+      layout = Layout::OldPrefix;
+    }
     // The header checks run with the prefix moved.
     if (layout != Layout::Moved)
-      for (auto& a : command) a = replace_all(a, ws_.original_prefix().string(), (ws_.root() / "moved").string());
+      for (auto& a : command) a = replace_all(a, ws_.original_prefix().generic_string(), (ws_.root() / "moved").generic_string());
     if (std::find(commands_.begin(), commands_.end(), command) == commands_.end()) commands_.push_back(command);
   }
 
@@ -383,6 +480,9 @@ class Checker {
       return include_dirs(a).size() > include_dirs(b).size();
     });
     check_includes(ws_, commands_, report_);
+    check_author_flags(ws_, commands_, report_);
+    check_documented_headers(ws_, commands_, report_);
+    check_left_behind(ws_, commands_, report_);
     if (opt_.headers) check_headers_alone(ws_, commands_, report_);
   }
 
@@ -392,7 +492,7 @@ class Checker {
   Report report_;
   CompileCommands commands_;
   std::vector<std::string> names_;  // targets the installed files define
-  std::set<std::string> handled_;
+  std::set<std::string> handled_, accepted_;
   bool variable_dirs_ = false;
   bool broken_ = false;
 };
@@ -412,12 +512,28 @@ std::vector<std::string> targets_not_found(const std::string& output) {
   return {names.begin(), names.end()};
 }
 
+std::vector<std::string> undefined_symbols(const std::string& output) {
+  std::set<std::string> names;
+  for (const auto& l : split_lines(output)) {
+    if (size_t at = l.find("undefined reference to `"); at != l.npos) {  // GNU ld
+      at += 24;
+      names.insert(l.substr(at, l.rfind('\'') - at));
+    } else if (at = l.find("undefined symbol: "); at != l.npos) {  // lld
+      names.insert(trim(std::string_view(l).substr(at + 18)));
+    } else if (at = l.find("unresolved external symbol "); at != l.npos) {  // MSVC
+      std::string name = l.substr(at + 27);
+      names.insert(name.substr(0, name.find(" referenced in")));
+    }
+  }
+  return {names.begin(), names.end()};
+}
+
 void check_leaked_paths(const Workspace& ws, Report& report) {
   if (!ws.own_prefix()) return;
-  const std::pair<std::string, std::string> places[] = {{ws.source().string(), "source"},
-                                                        {ws.build().string(), "build"}};
+  const std::pair<std::string, std::string> places[] = {{ws.source().generic_string(), "source"},
+                                                        {ws.build().generic_string(), "build"}};
   for (const auto& p : list_files(ws.prefix())) {
-    const std::string ext = lower(p.extension().string());
+    const std::string ext = lower(p.extension().generic_string());
     const bool cmake = ext == ".cmake", pc = ext == ".pc";
     const bool header = ext == ".h" || ext == ".hh" || ext == ".hpp" || ext == ".hxx";
     if (!cmake && !pc && !header) continue;
@@ -443,10 +559,33 @@ void check_leaked_paths(const Workspace& ws, Report& report) {
   }
 }
 
-Report check(const Options& opt) {
-  Workspace ws(opt);
-  if (opt.prefix.empty()) ws.build_and_install();
-  Report r = Checker(opt, ws).run();
-  if (interrupted()) throw CheckStopped("interrupted");
+static Report check_once(const Options& opt) {
+  Report r;
+  try {
+    Workspace ws(opt);
+    if (opt.prefix.empty()) ws.build_and_install();
+    r = Checker(opt, ws).run();
+    if (interrupted()) r.stopped = "interrupted";
+  } catch (const CheckStopped& e) {
+    r = Report();
+    r.stopped = e.what();
+  }
   return r;
+}
+
+std::vector<Report> check(const Options& opt) {
+  if (!opt.shared_and_static) return {check_once(opt)};
+  std::vector<Report> out;
+  for (const auto& [name, value] : {std::pair{"static", "OFF"}, {"shared", "ON"}}) {
+    Options o = opt;
+    o.cmake_args.push_back(std::string("-DBUILD_SHARED_LIBS=") + value);
+    if (!opt.quiet) std::cerr << "rsconsumer: " << name << " build\n";
+    out.push_back(check_once(o));
+    out.back().build = name;
+    if (interrupted()) return out;
+  }
+  if (out[0].stopped.empty() && out[1].stopped.empty() && out[0].types == out[1].types)
+    out[1].add({Level::Note, "same-build", "BUILD_SHARED_LIBS",
+                "made no difference, both builds installed the same kinds of targets.", {}});
+  return out;
 }

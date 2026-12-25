@@ -19,7 +19,7 @@ void write_file(const fs::path& p, std::string_view text) {
   std::ofstream out(p, std::ios::binary | std::ios::trunc);
   out.write(text.data(), static_cast<std::streamsize>(text.size()));
   out.flush();
-  if (!out) throw std::runtime_error("cannot write " + p.string());
+  if (!out) throw std::runtime_error("cannot write " + p.generic_string());
 }
 
 std::vector<std::string> split_lines(std::string_view s) {
@@ -104,6 +104,41 @@ std::vector<std::string> shell_split(std::string_view s) {
   return out;
 }
 
+#ifdef _WIN32
+// Backslashes are part of paths here and escape only a quote.
+static std::vector<std::string> split_command(std::string_view s) {
+  std::vector<std::string> out;
+  std::string cur;
+  bool quote = false, have = false;
+  for (size_t i = 0; i < s.size(); ++i) {
+    size_t slashes = 0;
+    while (i < s.size() && s[i] == '\\') ++slashes, ++i;
+    const bool before_quote = i < s.size() && s[i] == '"';
+    cur.append(before_quote ? slashes / 2 : slashes, '\\');
+    have = have || slashes;
+    if (i >= s.size()) break;
+    if (before_quote) {
+      if (slashes % 2)
+        cur += '"';
+      else
+        quote = !quote;
+      have = true;
+    } else if (!quote && (s[i] == ' ' || s[i] == '\t')) {
+      if (have) out.push_back(cur);
+      cur.clear();
+      have = false;
+    } else {
+      cur += s[i];
+      have = true;
+    }
+  }
+  if (have) out.push_back(cur);
+  return out;
+}
+#else
+static std::vector<std::string> split_command(std::string_view s) { return shell_split(s); }
+#endif
+
 std::vector<std::vector<std::string>> read_compile_commands(const fs::path& p) {
   std::vector<std::vector<std::string>> out;
   constexpr std::string_view key = "\"command\": \"";
@@ -115,7 +150,7 @@ std::vector<std::vector<std::string>> read_compile_commands(const fs::path& p) {
       if (line[i] == '\\' && i + 1 < line.size()) ++i;
       value += line[i];
     }
-    out.push_back(shell_split(value));
+    out.push_back(split_command(value));
   }
   return out;
 }

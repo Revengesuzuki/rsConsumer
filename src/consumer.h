@@ -31,12 +31,15 @@ class ConsumerLab {
   // find_package only. With hint, Foo_DIR points straight at the config file.
   Probe probe(const PackageConfig& pkg, const std::vector<std::string>& names, bool hint);
 
-  // One executable per target, all in one project.
-  std::vector<TargetBuild> build(const PackageConfig& pkg, const std::vector<std::string>& targets, bool hint);
+  // One executable per target, all in one project. With whole, the executable
+  // links every object of a static library, needed or not.
+  std::vector<TargetBuild> build(const PackageConfig& pkg, const std::vector<std::string>& targets, bool hint,
+                                 bool whole = false, const std::vector<std::string>& extra = {});
 
  private:
   fs::path new_project(const std::string& cmake, size_t sources);
   std::vector<std::string> configure_args(const PackageConfig& pkg, const fs::path& dir, bool hint) const;
+  std::string build_type() const;
   std::string find_line(const PackageConfig& pkg) const;
 
   const Options& opt_;

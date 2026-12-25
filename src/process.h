@@ -16,3 +16,11 @@ RunResult run(const std::vector<std::string>& args, const fs::path& cwd, int tim
 
 void install_signal_handlers();
 bool interrupted();
+
+// The null device, for compilers that insist on an output file.
+extern const char* const kNullDevice;
+
+// Creates a new folder with a random name below parent.
+fs::path make_temp_folder(const fs::path& parent);
+// An empty value removes the variable.
+void set_env(const char* name, const std::string& value);

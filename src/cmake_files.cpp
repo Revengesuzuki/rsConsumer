@@ -112,7 +112,7 @@ class Reader {
   int line_ = 1;
 };
 
-bool find_module(const fs::path& p) { return p.filename().string().starts_with("Find"); }
+bool find_module(const fs::path& p) { return p.filename().generic_string().starts_with("Find"); }
 
 }  // namespace
 
@@ -137,7 +137,7 @@ std::vector<ExportedTarget> exported_targets(const fs::path& prefix) {
 std::vector<PackageConfig> package_configs(const fs::path& prefix) {
   std::vector<PackageConfig> out;
   for (const auto& p : list_files(prefix)) {
-    std::string f = p.filename().string();
+    std::string f = p.filename().generic_string();
     for (std::string_view tail : {"-config.cmake", "Config.cmake"})
       if (f.size() > tail.size() && f.ends_with(tail)) {
         out.push_back({f.substr(0, f.size() - tail.size()), p});
@@ -156,7 +156,7 @@ std::vector<std::string> outside_destinations(const fs::path& build, const fs::p
     todo.pop_back();
     if (!seen.insert(p).second || !fs::exists(p)) continue;
     // Custom install code may build the destination step by step.
-    std::map<std::string, std::string> vars{{"CMAKE_INSTALL_PREFIX", prefix.string()}};
+    std::map<std::string, std::string> vars{{"CMAKE_INSTALL_PREFIX", prefix.generic_string()}};
     auto expand = [&](std::string s) {
       for (const auto& [name, value] : vars) s = replace_all(std::move(s), "${" + name + "}", value);
       return s;
