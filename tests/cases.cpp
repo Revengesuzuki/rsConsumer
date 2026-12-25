@@ -3,7 +3,7 @@
 #include <iostream>
 #include <map>
 
-#include "process.h"
+#include "run.h"
 
 namespace {
 
@@ -245,9 +245,9 @@ std::map<std::string, Case> cases() {
       1, {"[needs-author-flags] #include <toy/toy.h>", "compiles with -DTOY_SIZE=4"}, {}, {}, {}};
 
   c["standard_forgotten"] = {
-      toy_with({{"CMakeLists.txt", kHead + "set(CMAKE_CXX_STANDARD 20)\n" + kStatic + kInstall + kInstallConfig},
-                {"include/toy/toy.h", "#pragma once\ntemplate <class T> concept Any = true;\nint toy();\n"}}),
-      0, {"Notes", "[needs-author-flags]", "compiles with -std=gnu++20"}, {"Findings"}, {}, {}};
+      toy_with({{"CMakeLists.txt", kHead + "set(CMAKE_CXX_STANDARD 23)\n" + kStatic + kInstall + kInstallConfig},
+                {"include/toy/toy.h", "#pragma once\n#if __cplusplus <= 202002L\n#error needs C++23\n#endif\nint toy();\n"}}),
+      0, {"Notes", "[needs-author-flags]", "compiles with -std=gnu++2"}, {"Findings"}, {}, {}};
 
   Files left = toy();
   for (std::string n : {"a", "b", "c"}) left["include/toy/" + n + ".h"] = "#pragma once\n";
