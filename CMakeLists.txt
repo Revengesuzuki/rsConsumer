@@ -25,7 +25,11 @@ add_library(rsconsumer_core STATIC
   src/author.cpp
   src/check.cpp
   src/cmake_files.cpp
+  src/commands.cpp
+  src/compiler.cpp
   src/consumer.cpp
+  src/forgotten.cpp
+  src/header_files.cpp
   src/includes.cpp
   src/process_${process_kind}.cpp
   src/report.cpp
