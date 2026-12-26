@@ -94,6 +94,17 @@ int main() {
                                                      "/EHsc", "/MD", "/external:I", "C:/s t", "/utf-8"}));
   CHECK(vs.size() == 2 && (include_dirs(compile_flags(vs[0])) == std::vector<fs::path>{"C:/p q/include", "C:/r", "C:/s t"}));
   CHECK(read_vcxproj(project, "cl", "MinSizeRel").empty());
+  // A library that is only C has no C++ compiler, and C files have a standard of their own.
+  const fs::path only_c = make_temp_folder(fs::temp_directory_path());
+  std::string c_project = replace_all(project, "two.cpp", "two.c");
+  c_project = replace_all(c_project, "    </ClCompile>\n    <ResourceCompile>", "      <LanguageStandard_C>stdc17</LanguageStandard_C>\n    </ClCompile>\n    <ResourceCompile>");
+  write_file(only_c / "toy.vcxproj", c_project);
+  write_file(only_c / "CMakeFiles/4.0/CMakeCCompiler.cmake", "set(CMAKE_C_COMPILER \"C:/vs/cl.exe\")\n");
+  vs = build_commands(only_c, only_c, "Release");
+  auto has = [](const V& v, const std::string& a) { return std::find(v.begin(), v.end(), a) != v.end(); };
+  CHECK(vs.size() == 2 && vs[1].front() == "C:/vs/cl.exe" && vs[1].back() == "C:\\w\\two.c");
+  CHECK(vs.size() == 2 && has(vs[1], "/std:c17") && !has(vs[1], "/std:c++20") && has(vs[0], "/std:c++20") && !has(vs[0], "/std:c17"));
+  fs::remove_all(only_c);
 
   for (const auto& [line, from] : {std::pair<std::string, std::string>{"/a/b.h:3:10: fatal error: x/y.h: No such file or directory", "/a/b.h"},
                                    {"/a/b.h:3:10: fatal error: 'x/y.h' file not found", "/a/b.h"},
