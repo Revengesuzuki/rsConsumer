@@ -1356,6 +1356,15 @@ std::map<std::string, Case> cases() {
       toy_with({{"CMakeLists.txt", replace_all(kHead + kStatic + kInstall + kInstallConfig, all_headers, "install(DIRECTORY include/ DESTINATION include PATTERN plugin.h EXCLUDE)\ninstall(FILES include/toy/plugin.h DESTINATION include/toy" + left_out)},
                 {"include/toy/plugin.h", "#pragma once\n"}}),
       0, {"Nothing found in 1 target."}, {"Notes", "Not checked"}, {}, {}};
+  // Such a header is no reason to say nothing about another one.
+  c["component_next_to_a_forgotten_header"] = {
+      toy_with({{"CMakeLists.txt", replace_all(kHead + kStatic + kInstall + kInstallConfig, all_headers, "install(DIRECTORY include/ DESTINATION include PATTERN plugin.h EXCLUDE PATTERN lost.h EXCLUDE)\ninstall(FILES include/toy/plugin.h DESTINATION include/toy" + left_out)},
+                {"include/toy/plugin.h", "#pragma once\n"}, {"include/toy/lost.h", "#pragma once\n"}, {"include/toy/a.h", "#pragma once\n"}, {"include/toy/b.h", "#pragma once\n"}}),
+      0, {"[left-behind] <source>/include/toy", "lost.h was not"}, {"plugin.h", "Not checked"}, {}, {}};
+  c["dependency_in_own_folder_by_prefix_path"] = {with_ext("list(APPEND CMAKE_PREFIX_PATH \"${CMAKE_CURRENT_LIST_DIR}/deps\")\nfind_dependency(ext)\n", replace_all(bundle, "toy/ext", "toy/deps/ext")), 0,
+                                                  {"Notes", "[config-not-found] find_package(ext)"}, {"Findings"}, {"--", "-Dext_DIR=ext"}, {}};
+  c["dependency_in_own_folder_asks_for_component"] = {with_ext("if(NOT toy_FIND_COMPONENTS)\n  message(FATAL_ERROR \"name a component\")\nendif()\nset(ext_DIR \"${CMAKE_CURRENT_LIST_DIR}/ext\")\nfind_dependency(ext)\n", bundle), 0,
+                                                      {"Notes", "[config-not-found] find_package(ext)", "[needs-components]"}, {"Findings"}, {"--", "-Dext_DIR=ext"}, {}};
   c["dependency_in_own_folder_not_loaded"] = {with_ext("find_package(ext QUIET)\nif(NOT TARGET ext::ext)\n  " + an_ext + "endif()\n", bundle), 1, {"Findings", "[config-not-found] find_package(ext)"}, {},
                                               {"--", "-Dext_DIR=ext"}, {}};
   return c;
