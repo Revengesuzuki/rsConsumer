@@ -13,7 +13,7 @@ Problems that were missed:
 - `undefined-symbols` in a library that a target only names by its path, or with `-L` and `-l`.
 - `undefined-symbols` if a target names static libraries in an order in which GNU's linker does not find what they need. It is a note if two of them need each other.
 - `target-broken` or `fixed-prefix` for a program that a config file imports from a place where it is not.
-- `needs-author-flags` for headers of a C library that are no C++.
+- `needs-author-flags` for headers of a C library that are no C++. Not with Visual Studio.
 - `fixed-prefix` if a function in the config file makes a target with the old path. There was no result.
 - A `targets-not-included` note for programs.
 

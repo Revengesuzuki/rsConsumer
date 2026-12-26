@@ -156,7 +156,7 @@ Version 0.3.1 fixes false alarms that the samples could not show, for example wi
 | Linux, GCC 13 and Clang 18, CMake 3.20, 3.28 and 4.5 | The tests, and the samples above with GCC 13 and CMake 3.28 or 3.31 |
 | macOS 15, Apple Clang 17 | The tests |
 | Windows Server 2025, Visual Studio 2026 (MSVC 19.52) | The tests with Ninja, 18 of them also with Visual Studio's own project files |
-| Windows Server 2025, MinGW GCC 15 | The tests with Ninja, one healthy library with Makefiles |
+| Windows Server 2025, MinGW GCC 15 | 94 of the tests with Ninja, one healthy library with Makefiles |
 
 The GitHub Action was run on `ubuntu-24.04`, `macos-15` and `windows-2025`, on a healthy library and on one without its header.
 
@@ -203,7 +203,7 @@ CMake's own [VERIFY_INTERFACE_HEADER_SETS](https://cmake.org/cmake/help/latest/p
 - If the headers of a dependency are in a folder that the compiler searches by itself, such as `/usr/include`, every consumer here finds them. A dependency that should be `PUBLIC` is then not noticed.
 - Nothing is run. A library that builds and links but behaves differently for consumers looks fine here. That goes for installed programs too, and for functions of the package that call a program which was not installed.
 - Library files that a target names are not looked at with Visual Studio, or if they are named only in `INTERFACE_LINK_OPTIONS`. With `--prefix` the name of the file has to contain the name of the package.
-- The small projects are written in C++. Headers of a C library that are no C++ are compiled as C. Fortran module files are not checked.
+- The small projects are written in C++. Headers of a C library that are no C++ are compiled as C. With Visual Studio's compiler, a macro that such a header lacks is not reported. Fortran module files are not checked.
 - The dependencies of your library have to be installed. A dependency that is missing on this machine, or here only in a wrong version, is reported as not checked.
 - CMake cannot work in a folder with one of the characters `[ ] ; " $ \ | < >` in its path. If the temporary folder or the folder after `--prefix` is one, there is no result.
 - The install step is refused if one of CMake's install rules writes outside the temporary folder. Custom install scripts are not inspected.

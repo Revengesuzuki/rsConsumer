@@ -232,7 +232,15 @@ Then 203 more: 84 for library files that a target only names, and 119 for toolch
 - If a library has Fortran in it, CMake exports that, and consumers who enable Fortran get its runtime libraries. So it is a note. If the config file was written by hand and says nothing, it is a finding.
 - A header is compiled as C only if it is no C++ and the library has C files.
 
-The Windows job took 41 of its 45 minutes for 0.3.10, so the MinGW step runs only the tests about libraries, paths, flags and the program itself.
+The Windows job took 41 of its 45 minutes for 0.3.10, so the MinGW step runs only the tests about libraries, paths, flags and the program itself. It takes 29 minutes now.
+
+One run on Windows and macOS, on 27 December: everything passed except `macro_forgotten_in_c_header` with Visual Studio's compiler and Ninja, 1 test of 220. A C header that is no C++ and lacks a macro gave no finding there. The same test passes with MinGW on Windows. On Linux, clang-cl with the options of cl gives the finding too, so the cause is in what cl itself answers, and it is not known yet. The test is left out for that compiler, and the README names the limit. 0.3.11 is not released before another run on Windows has passed.
+
+Seen in 20 more packages that wrap another one, and not changed yet:
+
+- An installed config file that was made for the build folder also gets `headers-unreachable`, next to the real findings.
+- A config file that sets `ext_DIR` to a full path outside of the package gets no `machine-path` note.
+- For a library with `LANGUAGES C` only, the options are not read from Visual Studio's project files, because the name of the compiler is taken from the C++ part.
 
 ## What 1.0.0 needs
 
