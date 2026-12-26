@@ -60,6 +60,16 @@ std::string ConsumerLab::find_line(const PackageConfig& pkg) const {
   return s + ")\n";
 }
 
+// CMake reads relative places to search from the source folder of the project.
+// The small projects are somewhere else.
+std::string ConsumerLab::full_paths(const std::string& value) const {
+  const fs::path base = fs::absolute(opt_.source.empty() ? fs::path(".") : opt_.source);
+  std::vector<std::string> out;
+  for (const auto& v : split(value, ';'))
+    out.push_back(fs::path(v).is_relative() && fs::exists(base / v) ? (base / v).lexically_normal().generic_string() : v);
+  return join(out, ";");
+}
+
 std::vector<std::string> ConsumerLab::settings() const {
   std::vector<std::string> args;
   if (!opt_.generator.empty()) args = {"-G", opt_.generator};
@@ -71,7 +81,9 @@ std::vector<std::string> ConsumerLab::settings() const {
     size_t eq = a.find('=');
     if (eq == a.npos) continue;
     std::string name = a.substr(2, a.find_first_of(":=") - 2), value = a.substr(eq + 1);
-    if (shared_setting(name))
+    if (name == "CMAKE_MODULE_PATH" || name.ends_with("_ROOT") || name.ends_with("_DIR"))
+      args.push_back(a.substr(0, eq + 1) + full_paths(value));
+    else if (shared_setting(name))
       args.push_back(a);
     else if (name.starts_with("CMAKE_C_FLAGS") || name.starts_with("CMAKE_CXX_FLAGS"))
       if (std::string flags = shared_flags(value); !flags.empty()) args.push_back("-D" + name + "=" + flags);
@@ -115,7 +127,7 @@ RunResult ConsumerLab::configure(const fs::path& dir, const PackageConfig* pkg, 
   std::string search = ws_.prefix().generic_string();
   for (const auto& a : opt_.cmake_args)
     if (a.starts_with("-DCMAKE_PREFIX_PATH=") || a.starts_with("-DCMAKE_PREFIX_PATH:"))
-      if (const size_t eq = a.find('='); eq != a.npos) search += ";" + a.substr(eq + 1);
+      if (const size_t eq = a.find('='); eq != a.npos) search += ";" + full_paths(a.substr(eq + 1));
   args.push_back("-DCMAKE_PREFIX_PATH=" + search);
   // The library was built in one configuration, and CMake would complain about the others.
   if (several_configs_) args.push_back("-DCMAKE_CONFIGURATION_TYPES=" + ws_.config());
@@ -124,7 +136,7 @@ RunResult ConsumerLab::configure(const fs::path& dir, const PackageConfig* pkg, 
   return run(args, dir, kConsumerTimeout);
 }
 
-Probe ConsumerLab::probe(const PackageConfig& pkg, const std::vector<std::string>& names, bool hint) {
+Probe ConsumerLab::probe(const PackageConfig& pkg, const std::vector<std::string>& names, bool hint, const fs::path& search) {
   std::string cm = find_line(pkg);
   std::string mark(kMark);
   // Not _DIR, some config files overwrite that one.
@@ -145,12 +157,18 @@ Probe ConsumerLab::probe(const PackageConfig& pkg, const std::vector<std::string
         "  get_target_property(type \"${t}\" TYPE)\n"
         "  get_target_property(inc \"${t}\" INTERFACE_INCLUDE_DIRECTORIES)\n"
         "  get_target_property(lib \"${t}\" INTERFACE_LINK_LIBRARIES)\n"
-        "  message(STATUS \"" + mark + "target|${own}|${t}|${type}|${inc}|${lib}|\")\n"
+        "  set(files)\n  get_target_property(configs \"${t}\" IMPORTED_CONFIGURATIONS)\n"
+        "  foreach(c IN LISTS configs)\n    get_target_property(file \"${t}\" \"IMPORTED_LOCATION_${c}\")\n"
+        "    if(file)\n      list(APPEND files \"${file}\")\n    endif()\n  endforeach()\n"
+        "  get_target_property(file \"${t}\" IMPORTED_LOCATION)\n  if(file)\n    list(APPEND files \"${file}\")\n  endif()\n"
+        "  message(STATUS \"" + mark + "target|${own}|${t}|${type}|${inc}|${lib}|${files}|\")\n"
         "endforeach()\n";
   fs::path dir = new_project(cm, 0);
 
   Probe p;
-  p.run = configure(dir, &pkg, hint);
+  std::vector<std::string> more;
+  if (!search.empty()) more.push_back("-DCMAKE_PREFIX_PATH=" + search.generic_string());
+  p.run = configure(dir, &pkg, hint, more);
   if (!p.run.ok()) return p;
   for (const auto& line : split_lines(p.run.output)) {
     size_t at = line.find(kMark);
@@ -166,14 +184,14 @@ Probe ConsumerLab::probe(const PackageConfig& pkg, const std::vector<std::string
     } else if (rest.starts_with("target|")) {
       // Fields can be empty, so cut by hand.
       std::vector<std::string> f;
-      for (size_t start = 7; f.size() < 5;) {
+      for (size_t start = 7; f.size() < 6;) {
         size_t end = rest.find('|', start);
         if (end == rest.npos) break;
         f.emplace_back(rest.substr(start, end - start));
         start = end + 1;
       }
-      if (f.size() < 5) continue;
-      ProbedTarget t{f[1], f[2], {}, {}};
+      if (f.size() < 6) continue;
+      ProbedTarget t{f[1], f[2], {}, {}, split(f[5], ';')};
       if (!f[3].ends_with("-NOTFOUND")) t.include_dirs = split(f[3], ';');
       if (!f[4].ends_with("-NOTFOUND")) t.links = split(f[4], ';');
       for (auto& l : t.links)  // a private link of a static library
@@ -233,8 +251,13 @@ std::vector<TargetBuild> ConsumerLab::build(const PackageConfig& pkg, const std:
       cm += "if(MSVC)\n" + options + msvc + ")\nelseif(APPLE)\n" + options + apple + ")\nelse()\n" + options +
             " LINKER:--whole-archive" + files + " LINKER:--no-whole-archive)\nendif()\n";
       // With link-time optimization the linker would drop functions that nobody
-      // calls, and say nothing about what they lack.
-      cm += "if(UNIX AND NOT APPLE)\n" + options + " LINKER:--export-dynamic)\nendif()\n";
+      // calls, and say nothing about what they lack. It would also leave out a
+      // shared library that nobody calls.
+      cm += "if(UNIX AND NOT APPLE)\n" + options + " LINKER:--export-dynamic LINKER:--no-as-needed)\nendif()\n";
+    } else {
+      // Some systems set this for every program. Without it, a shared library
+      // that this empty program does not need could stop the link.
+      cm += "if(UNIX AND NOT APPLE)\n  target_link_options(rsconsumer_use" + n + " PRIVATE LINKER:--as-needed)\nendif()\n";
     }
     cm += "target_link_libraries(rsconsumer_use" + n + " PRIVATE \"" + targets[i] + "\"";
     for (const auto& x : extra) cm += " \"" + x + "\"";

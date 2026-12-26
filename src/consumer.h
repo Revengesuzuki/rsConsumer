@@ -11,6 +11,7 @@ struct ProbedTarget {
   std::string type;                       // STATIC_LIBRARY and so on
   std::vector<std::string> include_dirs;  // as written in the package
   std::vector<std::string> links;
+  std::vector<std::string> files;  // the library, one for each configuration
 };
 
 struct Probe {
@@ -33,7 +34,8 @@ class ConsumerLab {
   ConsumerLab(const Options& opt, const Workspace& ws) : opt_(opt), ws_(ws) {}
 
   // find_package only. With hint, Foo_DIR points straight at the config file.
-  Probe probe(const PackageConfig& pkg, const std::vector<std::string>& names, bool hint);
+  // With search, find_package looks there and not in the prefix.
+  Probe probe(const PackageConfig& pkg, const std::vector<std::string>& names, bool hint, const fs::path& search = {});
 
   // The commands CMake ran while it loaded the package: file and line.
   std::set<std::pair<std::string, int>> executed(const PackageConfig& pkg, bool hint);
@@ -48,6 +50,7 @@ class ConsumerLab {
   fs::path new_project(const std::string& cmake, size_t sources);
   static void write_project(const fs::path& dir, const std::string& cmake, size_t sources);
   std::vector<std::string> settings() const;
+  std::string full_paths(const std::string& value) const;
   void start_from_empty_project(const fs::path& dir);
   RunResult configure(const fs::path& dir, const PackageConfig* pkg, bool hint, const std::vector<std::string>& more = {});
   std::string find_line(const PackageConfig& pkg) const;

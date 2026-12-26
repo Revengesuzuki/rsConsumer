@@ -14,7 +14,8 @@ Installs a CMake library in a temporary folder, moves it, and builds small
 projects that use it the way a stranger would.
 
 options:
-  --prefix DIR          check an existing install, without moving it
+  --prefix DIR          check an existing install, without moving it. DIR is
+                        the folder above lib and include
   --package NAME        check only this package (can be repeated)
   --components A,B      components to ask for in find_package
   --shared-and-static   check two builds, BUILD_SHARED_LIBS off and on
@@ -56,7 +57,7 @@ struct Output {
 
 // Writes the arguments one way: "-D X=1" as "-DX=1" and --toolchain as a
 // variable. The consumers are in other folders, so they need the full path of
-// the toolchain file.
+// the toolchain file. Without a source folder it starts in the current one.
 std::vector<std::string> plain_cmake_args(const std::vector<std::string>& args, const fs::path& source) {
   constexpr std::string_view chain = "-DCMAKE_TOOLCHAIN_FILE";
   std::vector<std::string> out;
@@ -70,7 +71,7 @@ std::vector<std::string> plain_cmake_args(const std::vector<std::string>& args, 
     else if (a.starts_with("--toolchain="))
       a = std::string(chain) + "=" + fs::absolute(a.substr(12)).generic_string();
     if (const size_t eq = a.find('='); eq != a.npos && (a.starts_with(std::string(chain) + "=") || a.starts_with(std::string(chain) + ":")))
-      if (const fs::path file = source / a.substr(eq + 1); !source.empty() && is_file(file))
+      if (const fs::path file = source / a.substr(eq + 1); is_file(file))
         a = std::string(chain) + "=" + fs::absolute(file).generic_string();
     out.push_back(std::move(a));
   }
