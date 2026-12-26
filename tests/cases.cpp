@@ -296,6 +296,16 @@ std::map<std::string, Case> cases() {
                                {"README.md", "# toy\n```cpp\n#include <toy/toy.h>\n#include <other.h>\n```\n"}});
   c["documented_header_missing"] = {documented, 0, {"Notes", "[documented-header] #include <toy/toy.h>", "<source>/README.md"}, {}, {}, {}};
 
+  // Another header of that name was not installed, but the manual means this one.
+  c["documented_header_has_namesake"] = {
+      toy_with({{"CMakeLists.txt", kHead + replace_all(kStatic, "INTERFACE:include>", "INTERFACE:include/v1>") +
+                                       "install(DIRECTORY include/ DESTINATION include/v1/sub)\n"
+                                       "install(FILES include/toy/toy.h include/toy/part.h DESTINATION include/v1/toy)\n"
+                                       "install(EXPORT toyTargets NAMESPACE toy:: DESTINATION lib/cmake/toy)\n" + kInstallConfig},
+                {"c_api/toy.h", "#pragma once\nint c_toy();\n"},
+                {"README.md", "`#include <toy.h>`\n"}}),
+      0, {"Nothing found"}, {"documented-header"}, {}, {}};
+
   // Nobody lists this header, so it is not an option that is off.
   c["documented_header_forgotten"] = {
       toy_with({{"CMakeLists.txt", kHead + kStatic + "install(DIRECTORY include/ DESTINATION include FILES_MATCHING PATTERN *.h PATTERN *.hpp EXCLUDE)\n"
@@ -389,6 +399,105 @@ std::map<std::string, Case> cases() {
                 {"include/toy/detail/list.h", "#pragma once\nstd::vector<int> list();\n"}}),
       1, {"[header-not-standalone] #include <toy/list.h>", "1 finding."}, {"detail"}, {"--headers"}, {}};
 
+  // Comments may name any path.
+  c["path_in_comment"] = {
+      toy_with({{"CMakeLists.txt", kHead + "configure_file(toyConfig.cmake.in toyConfig.cmake @ONLY)\n" + kStatic + kInstall +
+                                       "install(FILES ${CMAKE_BINARY_DIR}/toyConfig.cmake DESTINATION lib/cmake/toy)\n"},
+                {"toyConfig.cmake.in", "include(\"${CMAKE_CURRENT_LIST_DIR}/toyTargets.cmake\") # from @CMAKE_BINARY_DIR@/x\n"
+                                       "#[[ written in\n@CMAKE_BINARY_DIR@/y ]]\n"}}),
+      0, {"Notes", "[leaked-path]"}, {"Findings", "skipped"}, {}, {}};
+
+  // A path in a macro is no #include, even if a folder is called include.
+  c["path_in_macro"] = {
+      toy_with({{"CMakeLists.txt", kHead + "configure_file(gen.h.in ${CMAKE_BINARY_DIR}/gen.h @ONLY)\n" + kStatic +
+                                       "install(FILES ${CMAKE_BINARY_DIR}/gen.h DESTINATION include/toy)\n" + kInstall + kInstallConfig},
+                {"gen.h.in", "#define DATA \"@CMAKE_SOURCE_DIR@/include/data\"\n"}}),
+      0, {"Notes", "[leaked-path] <prefix>/include/toy/gen.h"}, {"Findings"}, {}, {}};
+
+  // The same as split_library, with a link that CMake writes as LINK_ONLY.
+  c["split_library_private"] = c["split_library"];
+  c["split_library_private"].files["CMakeLists.txt"] =
+      replace_all(c["split_library"].files["CMakeLists.txt"], "(outer PUBLIC toy)", "(outer PRIVATE toy)");
+
+  c["comment_after_include"] = {
+      toy_with({{"CMakeLists.txt", kHead + kStatic + "install(FILES include/toy/toy.h DESTINATION include/toy)\n"
+                                   "install(EXPORT toyTargets NAMESPACE toy:: DESTINATION lib/cmake/toy)\n" + kInstallConfig},
+                {"include/toy/toy.h", "#pragma once\n#include <vector> // see src/*.h\n#include \"part.h\"\nint toy();\n"}}),
+      1, {"[missing-header]", "toy.h:3 asks for \"part.h\""}, {}, {}, {}};
+
+  // <toy/more> is a header in the source and a folder in the prefix.
+  c["folder_named_like_header"] = {
+      toy_with({{"CMakeLists.txt", kHead + kStatic + "install(FILES include/toy/toy.h DESTINATION include/toy)\n"
+                                       "install(FILES include/toy/part.h DESTINATION include/toy/more)\n"
+                                       "install(EXPORT toyTargets NAMESPACE toy:: DESTINATION lib/cmake/toy)\n" + kInstallConfig},
+                {"include/toy/toy.h", "#pragma once\n#include <toy/more>\nint toy();\n"},
+                {"include/toy/more", "#pragma once\n"}}),
+      1, {"[missing-header]", "asks for \"toy/more\""}, {}, {}, {}};
+
+  c["healthy_destdir"] = {
+      toy_with({{"CMakeLists.txt", kHead + kStatic + kInstall + kInstallConfig +
+                                       "install(CODE \"file(INSTALL \\\"${CMAKE_SOURCE_DIR}/toy.cpp\\\" DESTINATION "
+                                       "\\\"\\$ENV{DESTDIR}\\${CMAKE_INSTALL_PREFIX}/data\\\")\")\n"}}),
+      0, {"Nothing found"}, {}, {}, {}};
+
+  Files with_dep = toy_with({{"toyConfig.cmake", "include(CMakeFindDependencyMacro)\nfind_dependency(Dep 2.0)\n" + kConfig},
+                             {"deps/lib/cmake/Dep/DepConfig.cmake", "\n"},
+                             {"deps/lib/cmake/Dep/DepConfigVersion.cmake",
+                              "set(PACKAGE_VERSION 2.0)\nset(PACKAGE_VERSION_COMPATIBLE 1)\n"}});
+  c["healthy_separate_option"] = {with_dep, 0, {"Nothing found"}, {}, {"--", "-D", "CMAKE_PREFIX_PATH=@SOURCE@/deps"}, {}};
+  with_dep["deps/lib/cmake/Dep/DepConfigVersion.cmake"] = "set(PACKAGE_VERSION 1.0)\n";
+  c["dependency_too_old"] = {with_dep, 2, {"[dependency-not-here]", "asks for package Dep"}, {"Findings"},
+                             {"--", "-DCMAKE_PREFIX_PATH=@SOURCE@/deps"}, {}};
+
+  c["healthy_debug"] = {toy(), 0, {"Nothing found"}, {}, {"--", "-DCMAKE_BUILD_TYPE=Debug"}, {}};
+  c["healthy_no_build_type"] = {toy(), 0, {"Nothing found"}, {}, {"--", "-DCMAKE_BUILD_TYPE="}, {}};
+  c["healthy_own_build_type"] = {
+      toy_with({{"CMakeLists.txt", kHead + "set(CMAKE_BUILD_TYPE Debug)\n" + kStatic + kInstall + kInstallConfig}}),
+      0, {"Nothing found"}, {}, {}, {}};
+
+  // CMake reads this path from the source folder, the consumers are elsewhere.
+  c["healthy_toolchain"] = {toy_with({{"cmake/chain.cmake", "set(TOY_CHAIN 1)\n"}}), 0, {"Nothing found"}, {},
+                            {"--", "-DCMAKE_TOOLCHAIN_FILE=cmake/chain.cmake"}, {}};
+
+  c["healthy_toolchain_option"] = c["healthy_toolchain"];
+  c["healthy_toolchain_option"].args = {"--", "--toolchain", "@SOURCE@/cmake/chain.cmake"};
+  c["healthy_platform"] = {toy(), 0, {"Nothing found"}, {}, {"--", "-A", "Win32"}, {}};
+
+  c["healthy_sanitizer"] = {toy(), 0, {"Nothing found"}, {}, {"--", "-DCMAKE_CXX_FLAGS=-fsanitize=address"}, {}};
+
+  // Consumers import a module, the headers in the source are private.
+  c["healthy_module"] = {
+      toy_with({{"CMakeLists.txt", kHead + "add_library(toy STATIC toy.cpp)\ntarget_include_directories(toy PRIVATE include)\n"
+                                       "install(TARGETS toy EXPORT toyTargets)\ninstall(FILES toy.cppm DESTINATION lib/toy/modules)\n"
+                                       "install(EXPORT toyTargets NAMESPACE toy:: DESTINATION lib/cmake/toy)\n" + kInstallConfig},
+                {"toy.cppm", "export module toy;\n"}}),
+      0, {"Nothing found"}, {"no-headers"}, {}, {}};
+
+  // Old packages set a variable instead of giving the target an include folder.
+  const std::string by_variable = replace_all(kStatic, " $<INSTALL_INTERFACE:include>", "") + kInstall + kInstallConfig;
+  const std::string variable = "set(TOY_INCLUDE_DIRS \"${CMAKE_CURRENT_LIST_DIR}/../../../include\")\n";
+  c["include_dir_in_variable"] = {
+      toy_with({{"CMakeLists.txt", kHead + by_variable}, {"toyConfig.cmake", kConfig + variable}}),
+      0, {"Notes", "[headers-unreachable] TOY_INCLUDE_DIRS", "2 installed headers"}, {"Findings"}, {}, {}};
+  c["variable_and_missing_header"] = {
+      toy_with({{"CMakeLists.txt", kHead + replace_all(by_variable, "DESTINATION include)", "DESTINATION include PATTERN part.h EXCLUDE)")},
+                {"toyConfig.cmake", kConfig + variable}}),
+      1, {"[missing-header]", "toy.h:3 asks for \"part.h\"", "[headers-unreachable] TOY_INCLUDE_DIRS"}, {}, {}, {}};
+  c["variable_with_old_prefix"] = {
+      toy_with({{"CMakeLists.txt", kHead + "configure_file(toyConfig.cmake.in toyConfig.cmake @ONLY)\n" +
+                                       replace_all(by_variable, "FILES toyConfig.cmake", "FILES ${CMAKE_BINARY_DIR}/toyConfig.cmake")},
+                {"toyConfig.cmake.in", kConfig + "set(toy_INCLUDE_DIR @CMAKE_INSTALL_PREFIX@/include)\n"}}),
+      1, {"[headers-unreachable] <prefix>/include/toy/part.h", "> toy_INCLUDE_DIR is <old prefix>/include"}, {}, {}, {}};
+
+  Files in_c = toy_with({{"CMakeLists.txt", kHead + "enable_language(C)\n" + replace_all(kStatic, "toy.cpp", "toy.c") +
+                                                "target_compile_definitions(toy PRIVATE TOY_SIZE=4)\n" + kInstall + kInstallConfig},
+                         {"toy.c", "#include <toy/toy.h>\nint toy(void) { return 1; }\n"},
+                         {"include/toy/toy.h", "#pragma once\nstatic int size[TOY_SIZE];\nint toy(void);\n"}});
+  c["macro_forgotten_in_c"] = {in_c, 1, {"[needs-author-flags] #include <toy/toy.h>", "compiles with -DTOY_SIZE=4"}, {}, {}, {}};
+
+  // The reader of the output goes away while the library is built.
+  c["closed_pipe"] = {toy(), 0, {}, {}, {}, {}};
+
   c["prefix_with_space"] = {toy(), 0, {"Nothing found"}, {}, {}, {}};
 
   c["source_untouched"] = {toy(), 0, {"Nothing found"}, {}, {}, [](const fs::path& src) {
@@ -448,7 +557,8 @@ int main(int argc, char** argv) {
     r = run(args, dir, 200);
     if (r.code != 0 || !contains(r.output, "may be a different file")) return fail("a file with the same name", r.output);
   } else {
-    args.insert(args.end(), c.args.begin(), c.args.end());
+    for (const auto& a : c.args) args.push_back(replace_all(a, "@SOURCE@", src.generic_string()));
+    if (name == "closed_pipe") args = {"sh", "-c", "\"$0\" check \"$1\" 2>&1 | head -n 1", tool, src.string()};
     RunResult r = run(args, dir, 280);
     if (r.code != c.exit_code) return fail("exit code " + std::to_string(r.code) + ", expected " + std::to_string(c.exit_code), r.output);
     for (const auto& s : c.expect)
