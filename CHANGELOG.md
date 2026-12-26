@@ -9,10 +9,12 @@ False alarms that are gone:
 - `config-not-found` if `--prefix` names a folder inside of an install, such as `lib`. There is no result now, and the message names the right folder.
 - `dependency-not-here` for a dependency in a relative `CMAKE_PREFIX_PATH` or `*_DIR` after `--`, also with `--prefix`. A relative toolchain file works with `--prefix` too.
 
-Problems that were missed, the first two only on Linux:
+Problems that were missed, the first three only on Linux:
 
 - `library-not-found` if a shared library needs another one that was not installed, or that is installed in a folder the linker does not search.
 - `undefined-symbols` for shared libraries.
+- `fixed-prefix` if a shared library finds another one only by the old install path.
+- `forgotten-dependency` for a target that the package names only in a generator expression such as `$<TARGET_PROPERTY:dep::dep,...>`. It was `target-broken`.
 - `headers-unreachable` if the include folder of the targets exists but has no header in it, and the headers are in another one.
 - `needs-author-tree` for a thin archive, which has only the names of the object files in the build folder.
 

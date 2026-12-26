@@ -179,9 +179,9 @@ Done: 75 small packages for `needs-author-flags`, `fixed-prefix`, `find-module-n
 
 ## State on 26 December 2026, version 0.3.7
 
-Done: 115 small packages for `library-not-found`, `wrong-include-dir`, `needs-author-tree` and `--prefix`. The expected answer was written down before each run. Version 0.3.6 gave another answer for 41 of them. In four more the expectation was wrong and the program was right.
+Done: 141 small packages, most of them for `library-not-found`, `wrong-include-dir`, `needs-author-tree` and `--prefix`, and 26 for config files, components and shared libraries. The expected answer was written down before each run. Version 0.3.6 gave another answer for 45 of them. In six more the expectation was wrong and the program was right.
 
-- What a shared library needs is found by linking it with `--no-as-needed`. The empty program for a target is linked with `--as-needed`, so that the answer is the same with GCC and Clang. The linker decides what is missing. A library that the build made and did not install is a finding. If it comes from somewhere else on this machine, nothing is said.
+- What a shared library needs is found by linking it with `--no-as-needed`. The empty program for a target is linked with `--as-needed`, so that the answer is the same with GCC and Clang. The linker decides what is missing. A library that the build made and did not install is a finding. If it comes from somewhere else on this machine, nothing is said. If the linker finds it at the old path, that is a `fixed-prefix`, so `--allow-fixed-prefix` applies.
 - An undefined symbol belongs to the shared library that the linker names, not to every target that links to it.
 - `--prefix some/lib` stops the check only if the package loads with one of the folders above it.
 - Relative places are made absolute for the small projects only. The library gets them as they are, because a name such as `TOY_INSTALL_DIR` can be a folder below the prefix.
@@ -201,7 +201,7 @@ Done: 115 small packages for `library-not-found`, `wrong-include-dir`, `needs-au
 
 Without the sample, the last release on 23 January is a 0.x version, and the README goes on saying that the newer versions were tried on no real library.
 
-Next: until 20 January, more small packages for rules that have few tests, such as `config-not-found`, `targets-not-included`, `forgotten-dependency` and `--components`, and for shared libraries. From 21 January only checks and bug fixes.
+Next: until 20 January, more small packages for rules that have few tests, such as `no-headers`, `package-broken`, `machine-path` and pkg-config files. From 21 January only checks and bug fixes.
 
 ## Build and layout
 
