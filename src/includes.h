@@ -12,7 +12,8 @@ void check_includes(const Workspace& ws, const CompileCommands& commands, Report
 
 // Compiles the headers users start from, with the flags a consumer gets. If one
 // fails and the author's own -std and -D flags fix it, the package forgot them.
-void check_author_flags(const Workspace& ws, const CompileCommands& commands, Report& report);
+// Returns the sets of flags that it reported.
+std::vector<std::vector<std::string>> check_author_flags(const Workspace& ws, const CompileCommands& commands, Report& report);
 
 // Headers that the README or the examples include, and consumers do not get.
 void check_documented_headers(const Workspace& ws, const CompileCommands& commands, Report& report);
@@ -32,5 +33,7 @@ bool check_no_headers(const Workspace& ws, Report& report);
 // Source folders where nearly every header was installed, but not all.
 void check_left_behind(const Workspace& ws, const CompileCommands& commands, Report& report);
 
-// Compiles every public installed header alone.
-void check_headers_alone(const Workspace& ws, const CompileCommands& commands, Report& report);
+// Compiles every public installed header alone. Those that need only one of the
+// explained sets of flags are not reported again.
+void check_headers_alone(const Workspace& ws, const CompileCommands& commands,
+                         const std::vector<std::vector<std::string>>& explained, Report& report);

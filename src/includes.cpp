@@ -14,6 +14,22 @@ namespace {
 
 constexpr size_t kMaxEntries = 6;   // headers tried for one missing file
 constexpr size_t kMaxCommands = 6;  // targets tried for one header
+constexpr size_t kMaxSets = 12;     // sets of the author's flags tried for one header
+
+// One entry can stand for two arguments: "-include file".
+using Flags = std::vector<std::string>;
+
+std::vector<std::string> as_arguments(const Flags& flags) {
+  std::vector<std::string> out;
+  for (const auto& f : flags) {
+    const bool two = f.starts_with("-include ");
+    if (two) out.push_back("-include");
+    out.push_back(two ? f.substr(9) : f);
+  }
+  return out;
+}
+
+constexpr std::string_view kOtherFlags[] = {"-fmodule", "-fdeps", "-fpch", "-fprofile", "-fPIC", "-fPIE", "-fpic", "-fpie", "-flto", "-fvisibility", "-fdiagnostics", "-fcolor"};
 
 // MSVC does not always keep the case of a path, and not every letter. a is the
 // path in its message.
@@ -225,7 +241,8 @@ void check_includes(const Workspace& ws, const CompileCommands& commands, Report
   }
 }
 
-void check_headers_alone(const Workspace& ws, const CompileCommands& commands, Report& report) {
+void check_headers_alone(const Workspace& ws, const CompileCommands& commands,
+                         const std::vector<std::vector<std::string>>& explained, Report& report) {
   const Compiler cc{ws};
   std::set<fs::path> done;
   for (const auto& d : prefix_dirs(ws, commands))
@@ -233,7 +250,7 @@ void check_headers_alone(const Workspace& ws, const CompileCommands& commands, R
       fs::path rel = h.lexically_relative(d);
       if (!main_header(h) || private_header(rel) || !done.insert(h).second) continue;
       std::string output;
-      bool ok = false;
+      bool ok = false, known = false;
       size_t tried = 0;
       for (const auto& c : commands) {
         if (ok || ++tried > kMaxCommands) break;
@@ -246,8 +263,15 @@ void check_headers_alone(const Workspace& ws, const CompileCommands& commands, R
           }
           if (output.empty()) output = r.output;
         }
+        // needs-author-flags has already named the flags that this one lacks.
+        for (const auto& flags : explained) {
+          if (ok || known) break;
+          auto with = c;
+          for (auto& a : as_arguments(flags)) with.push_back(std::move(a));
+          known = cc.compile(with, h, "c++").ok();
+        }
       }
-      if (ok || interrupted()) continue;
+      if (ok || known || interrupted()) continue;
       std::string error = first_error(output);
       Finding f{Level::Error, "header-not-standalone", "#include <" + rel.generic_string() + ">",
                 "does not compile as the only #include in a file.", {ws.pretty(error)}};
@@ -263,13 +287,35 @@ void check_headers_alone(const Workspace& ws, const CompileCommands& commands, R
 
 namespace {
 
-// The -std and -D flags of the author's own files, most common set first. The
-// headers are compiled as C++, so C files give only their macros.
-std::vector<std::vector<std::string>> author_flags(const Workspace& ws) {
-  std::map<std::vector<std::string>, int> sets;
+bool defines(const Flags& flags) {
+  return std::any_of(flags.begin(), flags.end(), [](const auto& f) { return f.starts_with("-D"); });
+}
+
+// The author's build put this file in front of every source file. Its folder
+// has moved since, and CMake's precompiled header names other files by their
+// full path, so that one is written again.
+fs::path forced_file(const Workspace& ws, const std::string& original) {
+  std::string moved = replace_all(original, ws.build().generic_string(), ws.build_now().generic_string());
+  moved = replace_all(moved, ws.source().generic_string(), ws.source_now().generic_string());
+  std::string text = read_file(moved);
+  if (!mentions_path(text, ws.source().generic_string()) && !mentions_path(text, ws.build().generic_string())) return moved;
+  text = replace_all(text, ws.build().generic_string(), ws.build_now().generic_string());
+  text = replace_all(text, ws.source().generic_string(), ws.source_now().generic_string());
+  const fs::path below = fs::path(moved).lexically_relative(ws.root());
+  write_file(ws.root() / "tmp/forced" / below, text);
+  return ws.root() / "tmp/forced" / below;
+}
+
+// What the author's own files are compiled with, most common set first. The
+// headers are compiled as C++, so C files give only their macros. At first only
+// -std and -D count. With more, also flags such as -mavx2 and files that the
+// compiler reads before all others.
+std::vector<Flags> author_flags(const Workspace& ws, bool more) {
+  std::map<Flags, int> sets;
   for (const auto& c : build_commands(ws.build_now(), ws.build(), ws.config())) {
     if (c.empty()) continue;
     const bool c_file = lower(fs::path(c.back()).extension().generic_string()) == ".c";
+    if (more && c_file) continue;
     std::set<std::string> flags;
     const bool msvc = msvc_style(c);
     for (size_t i = 0; i < c.size(); ++i) {
@@ -279,22 +325,36 @@ std::vector<std::vector<std::string>> author_flags(const Workspace& ws) {
       if (msvc && !c_file && c[i].size() > 1 && (c[i][0] == '/' || c[i][0] == '-'))
         for (std::string_view name : {"std:", "Zc:", "permissive-", "utf-8"})
           if (std::string_view(c[i]).substr(1).starts_with(name)) flags.insert("/" + c[i].substr(1));
+      if (!more) continue;
+      if (msvc) {
+        if (c[i].starts_with("/arch:") || c[i].starts_with("-arch:")) flags.insert("/" + c[i].substr(1));
+        if (c[i].starts_with("/FI") && c[i].size() > 3) flags.insert("/FI" + forced_file(ws, replace_all(c[i].substr(3), "\\", "/")).generic_string());
+        continue;
+      }
+      // Not those that name files of the build or change only the output.
+      if ((c[i].starts_with("-m") || c[i].starts_with("-f")) &&
+          std::none_of(std::begin(kOtherFlags), std::end(kOtherFlags), [&](std::string_view f) { return c[i].starts_with(f); }))
+        flags.insert(c[i]);
+      if (c[i] != "-include") continue;
+      size_t file = i + 1;
+      if (file < c.size() && c[file] == "-Xclang") ++file;
+      if (file < c.size()) flags.insert("-include " + forced_file(ws, c[file]).generic_string());
     }
     ++sets[{flags.begin(), flags.end()}];
   }
-  std::vector<std::pair<int, std::vector<std::string>>> order;
+  std::vector<std::pair<int, Flags>> order;
   for (const auto& [flags, n] : sets) order.emplace_back(-n, flags);
   std::sort(order.begin(), order.end());
-  std::vector<std::vector<std::string>> out;
+  std::vector<Flags> out;
   for (auto& [n, flags] : order)
-    if (!flags.empty() && out.size() < 4) out.push_back(flags);
+    if (!flags.empty() && out.size() < kMaxSets) out.push_back(flags);
   return out;
 }
 
 }  // namespace
 
-void check_author_flags(const Workspace& ws, const CompileCommands& commands, Report& report) {
-  if (!ws.own_prefix() || commands.empty()) return;
+std::vector<Flags> check_author_flags(const Workspace& ws, const CompileCommands& commands, Report& report) {
+  if (!ws.own_prefix() || commands.empty()) return {};
   constexpr size_t kMaxHeaders = 25;
   const auto dirs = prefix_dirs(ws, commands);
   const HeaderGraph graph = read_graph(ws, commands);
@@ -319,20 +379,22 @@ void check_author_flags(const Workspace& ws, const CompileCommands& commands, Re
   std::stable_sort(starts.begin(), starts.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
   if (starts.size() > kMaxHeaders) starts.resize(kMaxHeaders);
 
-  auto sets = author_flags(ws);
+  auto sets = author_flags(ws, false);
   const bool have_flags = !sets.empty();
   if (!have_flags && msvc_style(commands.front()))  // header-only, the author compiled nothing
     sets = {{"/std:c++20"}, {"/std:c++latest"}};
   else if (!have_flags)
     sets = {{"-std=c++20"}, {"-std=c++23"}};
+  bool asked_for_more = false;
 
-  std::map<std::string, std::vector<std::string>> needs;  // flags, headers
-  std::map<std::string, std::string> error_of;
-  // Some headers say themselves that only the library may include them. If the
-  // message names the macro, it asks the user for it.
-  std::set<std::string> refused;
+  struct Need {
+    std::vector<std::string> headers;
+    std::string error;
+    bool refused = false;  // see below
+  };
+  std::map<Flags, Need> needs;
   for (const auto& [size, h] : starts) {
-    if (interrupted()) return;
+    if (interrupted()) return {};
     std::string error;
     bool ok = false, own_error = false;
     for (size_t i = 0; i < commands.size() && i < kMaxCommands && !ok; ++i) {
@@ -343,43 +405,66 @@ void check_author_flags(const Workspace& ws, const CompileCommands& commands, Re
       own_error = stops_itself(r.output);
     }
     if (ok) continue;
-    auto works = [&](const std::vector<std::string>& extra) {
-      auto c = commands.front();
-      c.insert(c.end(), extra.begin(), extra.end());
+    // A target that gives consumers the folder of this header.
+    auto command = std::find_if(commands.begin(), commands.end(), [&](const auto& c) {
+      const auto folders = include_dirs(c);
+      return std::any_of(folders.begin(), folders.end(), [&](const fs::path& d) { return is_inside(h, d); });
+    });
+    if (command == commands.end()) command = commands.begin();
+    auto works = [&](const Flags& extra) {
+      auto c = *command;
+      for (auto& a : as_arguments(extra)) c.push_back(std::move(a));
       return cc.compile(c, h, "c++").ok();
     };
-    for (const auto& set : sets) {
-      if (!works(set)) continue;
-      // Name the flags that matter.
-      std::vector<std::string> keep = set;
-      for (const auto& f : set) {
-        auto fewer = keep;
-        fewer.erase(std::find(fewer.begin(), fewer.end(), f));
-        if (works(fewer)) keep = fewer;
-      }
-      if (own_error && contains(join(keep, " "), "-D") && std::none_of(keep.begin(), keep.end(), [&](const std::string& f) {
-            return f.starts_with("-D") && contains(error, f.substr(2, f.find('=') - 2));
-          }))
-        refused.insert(join(keep, " "));
-      needs[join(keep, " ")].push_back(shortest_name(h, dirs).generic_string());
-      error_of.try_emplace(join(keep, " "), error);
-      break;
+    auto set = std::find_if(sets.begin(), sets.end(), works);
+    if (set == sets.end() && have_flags && !asked_for_more) {
+      asked_for_more = true;
+      const auto more = author_flags(ws, true);
+      const auto old = static_cast<std::ptrdiff_t>(sets.size());
+      for (const auto& m : more)
+        if (std::find(sets.begin(), sets.end(), m) == sets.end()) sets.push_back(m);
+      set = std::find_if(sets.begin() + old, sets.end(), works);
     }
+    if (set == sets.end()) continue;
+    // Name the flags that matter.
+    Flags keep = *set;
+    for (const auto& f : *set) {
+      auto fewer = keep;
+      fewer.erase(std::find(fewer.begin(), fewer.end(), f));
+      if (works(fewer)) keep = fewer;
+    }
+    Need& need = needs[keep];
+    if (need.headers.empty()) need.error = error;
+    need.headers.push_back(shortest_name(h, dirs).generic_string());
+    // Some headers say themselves that only the library may include them. If the
+    // message names the macro, it asks the user for it.
+    if (own_error && defines(keep) && std::none_of(keep.begin(), keep.end(), [&](const std::string& f) {
+          return f.starts_with("-D") && contains(error, f.substr(2, f.find('=') - 2));
+        }))
+      need.refused = true;
   }
-  for (const auto& [flags, headers] : needs) {
-    Finding f{Level::Error, "needs-author-flags", "#include <" + headers.front() + ">", "", {ws.pretty(error_of[flags])}};
-    f.message = "compiles with " + flags + ", which " +
-                (have_flags ? "the author's build uses. No target passes it on to consumers."
-                            : "no target asks for. A consumer with the compiler's default does not get it.");
-    if (headers.size() > 1) f.message += " The same goes for " + std::to_string(headers.size() - 1) + " more.";
+
+  std::vector<Flags> out;
+  for (const auto& [flags, need] : needs) {
+    out.push_back(flags);
+    const std::string shown = ws.pretty(replace_all(join(flags, " "), (ws.root() / "tmp/forced").generic_string(), ws.root().generic_string()));
+    Finding f{Level::Error, "needs-author-flags", "#include <" + need.headers.front() + ">", "", {ws.pretty(need.error)}};
+    if (flags.size() == 1 && contains(shown, "cmake_pch"))
+      f.message = "compiles only after the precompiled header of the author's build. Consumers do not have that.";
+    else
+      f.message = "compiles with " + shown + ", which " +
+                  (have_flags ? "the author's build uses. No target passes it on to consumers."
+                              : "no target asks for. A consumer with the compiler's default does not get it.");
+    if (need.headers.size() > 1) f.message += " The same goes for " + std::to_string(need.headers.size() - 1) + " more.";
     // Consumers often choose a standard themselves, but not a macro.
-    if (!contains(flags, "-D")) f.level = Level::Note;
-    if (refused.count(flags)) {
+    if (!defines(flags)) f.level = Level::Note;
+    if (need.refused) {
       f.level = Level::Note;
-      f.message = "stops with its own #error for everybody who does not set " + flags + ". It may not be meant for users.";
+      f.message = "stops with its own #error for everybody who does not set " + shown + ". It may not be meant for users.";
     }
     report.add(std::move(f));
   }
+  return out;
 }
 
 namespace {

@@ -38,6 +38,22 @@ std::vector<std::string> error_lines(const Workspace& ws, const RunResult& r, si
   return out;
 }
 
+// Only the error of CMake that has the word in it, if there is one.
+RunResult about(RunResult r, const std::string& word) {
+  std::string block;
+  for (const auto& l : split_lines(r.output + "\nCMake Error")) {
+    if (l.starts_with("CMake Error")) {
+      if (contains(block, word)) {
+        r.output = block;
+        return r;
+      }
+      block.clear();
+    }
+    block += l + "\n";
+  }
+  return r;
+}
+
 // CMake wraps its messages, so phrases can be split over lines.
 std::string one_line(const std::string& s) {
   std::string out;
@@ -104,6 +120,22 @@ std::string referenced_targets(const std::string& text) {
   return join(names, ", ");
 }
 
+// The packages that a config file always looks for. Those inside of an if() may
+// belong to something that is off. With gave_up, also those that it looks for
+// with QUIET and gives up without.
+std::vector<std::string> packages_asked_for(const fs::path& config, bool gave_up) {
+  const std::string code = gave_up ? cmake_code(read_file(config)) : "";
+  std::vector<std::string> out;
+  int depth = 0;
+  for (const auto& c : parse_cmake(read_file(config))) {
+    if (c.name == "if" || c.name == "function" || c.name == "macro" || c.name == "foreach") ++depth;
+    if (c.name == "endif" || c.name == "endfunction" || c.name == "endmacro" || c.name == "endforeach") --depth;
+    if (depth || c.args.empty() || (c.name != "find_package" && c.name != "find_dependency")) continue;
+    if (c.name == "find_dependency" || contains(code, "NOT " + c.args[0] + "_FOUND") || std::find(c.args.begin(), c.args.end(), "REQUIRED") != c.args.end()) out.push_back(c.args[0]);
+  }
+  return out;
+}
+
 const char* searched_places =
     "find_package looks in <prefix>/{lib,lib64,share}/cmake/<name>*/, <prefix>/{lib,lib64,share}/<name>*/ and a "
     "few more folders named after the package.";
@@ -136,6 +168,7 @@ class Checker {
       report_.add({Level::Unchecked, "component-not-found", join(opt_.components, ","),
                    "no package here knows components, so the check was made without.", {}});
     leaks();
+    old_prefix_in_files();
     leftovers();
     headers();
     return std::move(report_);
@@ -206,6 +239,24 @@ class Checker {
         if (c.line <= line) start = c.line;
       return ran.count({file, start}) > 0;
     }, report_);
+  }
+
+  // Nothing here has needed the old path, but somebody who reads the variable or
+  // runs that part of the file gets it.
+  void old_prefix_in_files() {
+    if (!ws_.own_prefix() || opt_.allow_fixed_prefix || interrupted()) return;
+    for (const auto& f : report_.findings)
+      if (f.kind == "fixed-prefix") return;
+    const std::string old = ws_.original_prefix().generic_string();
+    for (const auto& p : list_files(ws_.prefix())) {
+      if (p.extension() != ".cmake") continue;
+      std::vector<std::string> lines;
+      for (const auto& l : split_lines(cmake_code(read_file(p))))
+        if (mentions_path(l, old) && lines.size() < 3) lines.push_back(replace_all(trim(l), old, "<old prefix>"));
+      if (!lines.empty())
+        report_.add({Level::Note, "fixed-prefix", relative(ws_, p),
+                     "contains the path that was the install prefix when the library was configured. It is wrong after a move.", lines});
+    }
   }
 
   // Every file made by configure_package_config_file has a macro that reads the
@@ -399,13 +450,26 @@ class Checker {
     broken_ = true;
     const std::string text = one_line(failed.run.output);
     const std::string subject = "find_package(" + moved.name + ")";
-    if (auto missing = packages_not_found(failed.run.output, moved.name); !missing.empty()) {
+    auto missing = packages_not_found(failed.run.output, moved.name);
+    // CMake stops at the first package, and with QUIET it names none.
+    const bool gave_up = contains(text, "it set " + moved.name + "_FOUND to FALSE");
+    if (!missing.empty() || gave_up)
+      for (const auto& m : packages_asked_for(ws_.prefix() / rel, gave_up))
+        if (!find_module_in_source(m).empty() && std::find(missing.begin(), missing.end(), m) == missing.end() &&
+            !is_file(fs::path(cache_value(ws_.build_now(), "CMAKE_ROOT")) / "Modules" / ("Find" + m + ".cmake")))
+          missing.push_back(m);
+    if (!missing.empty()) {
       for (const auto& m : missing) {
         std::string module = find_module_in_source(m);
         if (!module.empty())
           report_.add({Level::Error, "find-module-not-installed", subject,
                        "needs package " + m + ". The library finds it with its own " + module +
                            ", which was not installed.",
+                       gave_up || contains(text, m) ? error_lines(ws_, failed.run) : std::vector<std::string>{}});
+        else if (const std::string here = module_in_prefix(m); !here.empty() && contains(text, "By not providing \"Find" + m + ".cmake\""))
+          report_.add({Level::Error, "package-broken", subject,
+                       "needs package " + m + ". Its module is installed as " + here +
+                           ", but the config file does not add that folder to CMAKE_MODULE_PATH.",
                        error_lines(ws_, failed.run)});
         else if (built_with(m, failed.run.output))
           report_.add({Level::Error, "package-broken", subject,
@@ -599,7 +663,7 @@ class Checker {
       report_.add({Level::Error, "forgotten-dependency", subject,
                    "links to " + join(missing, ", ") + ", and the package config never finds it. A find_dependency() "
                    "call is probably missing.",
-                   error_lines(ws_, first.run)});
+                   error_lines(ws_, about(first.run, missing.front()))});
     } else if (const MissingFile m = missing_file(first.run.output); !in_source(m).empty()) {
       // Linking to a target with C++20 modules compiles its module files.
       report_.add({Level::Error, "missing-header", relative(ws_, m.from),
@@ -679,11 +743,15 @@ class Checker {
     return any;
   }
 
-  std::string find_module_in_source(const std::string& package) const {
-    if (!ws_.own_prefix()) return {};
-    const std::string file = "Find" + package + ".cmake";
+  std::string module_in_prefix(const std::string& package) const {
     for (const auto& p : list_files(ws_.prefix()))
-      if (p.filename() == file) return {};
+      if (p.filename() == "Find" + package + ".cmake") return relative(ws_, p);
+    return {};
+  }
+
+  std::string find_module_in_source(const std::string& package) const {
+    if (!ws_.own_prefix() || !module_in_prefix(package).empty()) return {};
+    const std::string file = "Find" + package + ".cmake";
     for (const auto& p : list_files(ws_.source_now()))
       if (p.filename() == file) {
         fs::path rel = p.lexically_relative(ws_.source_now());
@@ -752,10 +820,16 @@ class Checker {
       return include_dirs(a).size() > include_dirs(b).size();
     });
     check_includes(ws_, commands_, report_);
-    check_author_flags(ws_, commands_, report_);
+    const auto needed = check_author_flags(ws_, commands_, report_);
     check_documented_headers(ws_, commands_, report_);
     check_left_behind(ws_, commands_, report_);
-    if (opt_.headers) check_headers_alone(ws_, commands_, report_);
+    if (opt_.headers) {
+      std::vector<std::vector<std::string>> explained;
+      for (const auto& flags : needed)  // not a precompiled header, because "alone" is without one
+        if (std::none_of(flags.begin(), flags.end(), [](const auto& f) { return f.starts_with("-include ") || f.starts_with("/FI"); }))
+          explained.push_back(flags);
+      check_headers_alone(ws_, commands_, explained, report_);
+    }
   }
 
   const Options& opt_;
