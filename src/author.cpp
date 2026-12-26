@@ -113,6 +113,7 @@ void Workspace::build_and_install() {
   fs::copy(real_path(opt_.source), src0_, fs::copy_options::recursive | fs::copy_options::copy_symlinks, ec);
   if (ec) throw CheckStopped("cannot copy the source: " + ec.message());
 
+  write_file(build0_ / ".cmake/api/v1/query/codemodel-v2", "");  // see library_sources()
   std::vector<std::string> args{"cmake", "-S", src0_.generic_string(), "-B", build0_.generic_string()};
   if (!opt_.generator.empty()) args.insert(args.end(), {"-G", opt_.generator});
   if (!sets(opt_.cmake_args, "CMAKE_BUILD_TYPE")) args.push_back("-DCMAKE_BUILD_TYPE=Release");

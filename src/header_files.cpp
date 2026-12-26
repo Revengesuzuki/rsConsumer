@@ -113,6 +113,46 @@ std::set<fs::path> prefix_dirs(const Workspace& ws, const CompileCommands& comma
   return out;
 }
 
+std::set<fs::path> library_sources(const Workspace& ws) {
+  // CMake's file API writes one JSON file for each target.
+  struct Target {
+    std::string id, text;
+    bool counts = false;
+  };
+  auto values = [](const std::string& text, std::string_view key) {
+    std::vector<std::string> out;
+    for (size_t at = 0; (at = text.find(key, at)) != text.npos;) {
+      at += key.size();
+      out.push_back(text.substr(at, text.find('"', at) - at));
+    }
+    return out;
+  };
+  std::vector<Target> targets;
+  for (const auto& p : list_files(ws.build_now() / ".cmake/api/v1/reply")) {
+    if (!p.filename().string().starts_with("target-")) continue;
+    Target t{"", read_file(p)};
+    if (const auto own = values(t.text, "\n\t\"id\" : \""); !own.empty()) t.id = own.front();
+    if (contains(t.text, "_LIBRARY\"")) targets.push_back(std::move(t));  // the type
+  }
+  // Those that are installed, and those that they are made of.
+  for (auto& t : targets) t.counts = contains(t.text, "\n\t\"install\" :");
+  if (std::none_of(targets.begin(), targets.end(), [](const auto& t) { return t.counts; }))
+    for (auto& t : targets) t.counts = true;
+  for (bool more = true; more;) {
+    more = false;
+    for (const auto& t : targets)
+      if (t.counts)
+        for (const auto& id : values(t.text, "\"id\" : \""))
+          for (auto& other : targets)
+            if (!other.counts && other.id == id) more = other.counts = true;
+  }
+  std::set<fs::path> out;
+  for (const auto& t : targets)
+    if (t.counts)
+      for (const auto& p : values(t.text, "\"path\" : \"")) out.insert((ws.source() / p).lexically_normal());
+  return out;
+}
+
 std::set<fs::path> author_include_dirs(const Workspace& ws) {
   std::set<fs::path> out;
   if (!ws.own_prefix()) return out;

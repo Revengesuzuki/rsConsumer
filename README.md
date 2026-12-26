@@ -72,7 +72,7 @@ To check a static and a shared build in one go, add `--shared-and-static`. It bu
 
 ```yaml
 - uses: actions/checkout@v5
-- uses: Revengesuzuki/rsConsumer@v0.3.7
+- uses: Revengesuzuki/rsConsumer@v0.3.8
   with:
     cmake-args: |
       -DTOY_INSTALL=ON
@@ -89,7 +89,7 @@ These make the exit code 1:
 | | |
 |---|---|
 | `forgotten-dependency` | A target links to another target that the package never looks for |
-| `missing-header` | An installed header or module file includes a file that was not installed, or is at another path |
+| `missing-header` | An installed header or module file includes a file that was not installed, or is at another path. Also if the library's own build finds the file in the folder of a dependency, and the package does not pass that folder on |
 | `headers-unreachable` | Headers are installed, but linking to the library does not give a folder that has them |
 | `no-headers` | No header and no C++20 module was installed, and the source has public headers |
 | `documented-header` | Your README tells users to include a header that was not installed, and no CMake file mentions it |
@@ -145,7 +145,7 @@ The others did not configure, build or install here, ran out of time, or needed 
 
 The first five samples showed four false alarms, and in two more projects a wrong finding stood next to real ones. The rules were changed each time and the table is from after that. The last two samples showed none. The table was made with version 0.3.0, always with a Release build.
 
-Version 0.3.1 fixes false alarms that the samples could not show, for example with `-DCMAKE_BUILD_TYPE=Debug`. It was compared with 0.3.0 on 36 well-known libraries. The output was the same for 34 of them. In the other two, a note about a header that has an installed namesake is gone. Ten of these libraries were also checked as Debug builds: 0.3.0 had wrong findings for all ten, 0.3.1 has one finding, and that one is real. Version 0.3.2 gave the same output as 0.3.1 in all 46 of these runs. Versions 0.3.3 to 0.3.7 were tried on about 510 small packages written for that purpose, and on no real library. Still, expect an occasional false alarm on a project with an unusual layout.
+Version 0.3.1 fixes false alarms that the samples could not show, for example with `-DCMAKE_BUILD_TYPE=Debug`. It was compared with 0.3.0 on 36 well-known libraries. The output was the same for 34 of them. In the other two, a note about a header that has an installed namesake is gone. Ten of these libraries were also checked as Debug builds: 0.3.0 had wrong findings for all ten, 0.3.1 has one finding, and that one is real. Version 0.3.2 gave the same output as 0.3.1 in all 46 of these runs. Versions 0.3.3 to 0.3.8 were tried on about 560 small packages written for that purpose, and on no real library. Still, expect an occasional false alarm on a project with an unusual layout.
 
 ### Systems
 
@@ -198,6 +198,7 @@ CMake's own [VERIFY_INTERFACE_HEADER_SETS](https://cmake.org/cmake/help/latest/p
 - No small project imports a C++20 module. CMake compiles the module files of a target that exports them in a `FILE_SET`. Of other installed module files, only the `#include` lines are followed. A module file that was left out of the install is not noticed.
 - The symbols of a static library are checked only if the linker can read all of its objects. It cannot, for example, if Clang built it with link-time optimization and GNU's linker is used. That is reported as not checked.
 - What a shared library needs is checked only on Linux with GNU's linker. The other linkers that were tried, lld and gold, say nothing if a library is missing.
+- If the headers of a dependency are in a folder that the compiler searches by itself, such as `/usr/include`, every consumer here finds them. A dependency that should be `PUBLIC` is then not noticed.
 - Nothing is run. A library that builds and links but behaves differently for consumers looks fine here.
 - The dependencies of your library have to be installed. A dependency that is missing on this machine, or here only in a wrong version, is reported as not checked.
 - CMake cannot work in a folder with one of the characters `[ ] ; " $ \ | < >` in its path. If the temporary folder or the folder after `--prefix` is one, there is no result.

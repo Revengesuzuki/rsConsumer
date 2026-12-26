@@ -8,6 +8,7 @@
 #include <set>
 #include <unordered_map>
 
+#include "cmake_files.h"
 #include "commands.h"
 
 namespace {
@@ -160,6 +161,57 @@ void check_includes(const Workspace& ws, const CompileCommands& commands, Report
     return it->second;
   };
 
+  // The folder outside of the project where the library itself finds a header,
+  // if a source file of the library includes the installed header that needs it.
+  const auto author_commands = ws.own_prefix() ? build_commands(ws.build_now(), ws.build(), ws.config()) : std::vector<std::vector<std::string>>();
+  std::set<fs::path> sources;
+  auto now = [&](const fs::path& p) {
+    if (is_inside(p, ws.source())) return ws.source_now() / p.lexically_relative(ws.source());
+    return is_inside(p, ws.build()) ? ws.build_now() / p.lexically_relative(ws.build()) : p;
+  };
+  auto found_by_library = [&](const HeaderGraph::Hole& hole) -> fs::path {
+    if (sources.empty() && !author_commands.empty()) sources = library_sources(ws);
+    std::vector<fs::path> reach{hole.header};
+    for (size_t i = 0; i < reach.size(); ++i)
+      if (auto up = included_by.find(reach[i]); up != included_by.end())
+        for (const auto& u : up->second)
+          if (std::find(reach.begin(), reach.end(), u) == reach.end()) reach.push_back(u);
+    for (const auto& c : author_commands) {
+      if (c.empty() || !sources.count(fs::path(c.back()).lexically_normal())) continue;
+      std::vector<fs::path> own;
+      fs::path outside;
+      for (const auto& d : include_dirs(c))
+        if (is_inside(d, ws.root()))
+          own.push_back(now(d));
+        else if (outside.empty() && is_file(d / hole.include.name))
+          outside = d.lexically_normal();
+      if (outside.empty()) continue;
+      // A folder that the user has named is not the package's to pass on.
+      bool named = false;
+      for (const char* flags : {"CMAKE_CXX_FLAGS", "CMAKE_C_FLAGS"}) {
+        auto given = split_flags(cache_value(ws.build_now(), flags));
+        given.insert(given.begin(), c.front());
+        for (const auto& d : include_dirs(given)) {
+          std::error_code ec;  // the same folder can have two names, for example a short one on Windows
+          named = named || fs::equivalent(d, outside, ec);
+        }
+      }
+      if (named) continue;
+      std::vector<fs::path> files{now(fs::path(c.back()).lexically_normal())};
+      std::set<fs::path> seen(files.begin(), files.end());
+      for (size_t i = 0; i < files.size(); ++i)
+        for (const auto& inc : include_lines(read_file(files[i]))) {
+          if (std::any_of(reach.begin(), reach.end(), [&](const fs::path& h) { return same_or_below(h.generic_string(), without_dots(inc.name)); })) return outside;
+          fs::path next = fs::path(inc.name).is_absolute() ? now(inc.name) : fs::path();  // a unity build names whole paths
+          if (!is_file(next)) next = files[i].parent_path() / inc.name;
+          for (const auto& d : own)
+            if (!is_file(next)) next = d / inc.name;
+          if (is_file(next) && seen.insert(next.lexically_normal()).second) files.push_back(next.lexically_normal());
+        }
+    }
+    return {};
+  };
+
   std::map<std::string, std::set<std::string>> external;  // missing file, headers
   for (const auto& hole : holes) {
     std::string have = lookup(author, hole.include.name), elsewhere = lookup(installed, hole.include.name);
@@ -198,7 +250,8 @@ void check_includes(const Workspace& ws, const CompileCommands& commands, Report
       const MissingFile& m = ask(open[i]);
       if (!same_except_letters(m.name, hole.include.name) || !same_file(m.from, hole.header) || m.number != hole.include.line) continue;
       std::string entry = relative(open[i]).generic_string();
-      if (have.empty() && elsewhere.empty()) {
+      const fs::path outside = have.empty() && elsewhere.empty() ? found_by_library(hole) : fs::path();
+      if (have.empty() && elsewhere.empty() && outside.empty()) {
         external[hole.include.name].insert(entry);
         break;
       }
@@ -208,7 +261,10 @@ void check_includes(const Workspace& ws, const CompileCommands& commands, Report
       f.subject = module_file(open[i]) ? entry : "#include <" + entry + ">";
       std::string where = "<prefix>/" + hole.header.lexically_relative(ws.prefix()).generic_string() + ":" +
                           std::to_string(hole.include.line);
-      if (!elsewhere.empty()) {
+      if (!outside.empty()) {
+        f.message = where + " asks for \"" + hole.include.name + "\". The library's build finds it in " + outside.generic_string() +
+                    ", but the package does not give consumers that folder. A dependency is probably PRIVATE and has to be PUBLIC.";
+      } else if (!elsewhere.empty()) {
         f.message = where + " asks for \"" + hole.include.name + "\". The file is installed as " + elsewhere +
                     ", and that path does not match.";
         if (!ws.own_prefix()) {

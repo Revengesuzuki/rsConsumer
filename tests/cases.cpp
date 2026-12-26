@@ -286,6 +286,9 @@ std::map<std::string, Case> cases() {
       with_extra(extra + "install(TARGETS extra DESTINATION lib/toy)\n"), 1, {"[library-not-found] <prefix>/lib", "installed as <prefix>/lib/toy/libextra.so.3"}, {"undefined-symbols"}, {}, {}};
   c["healthy_shared_in_folder"] = {
       with_extra(extra + "install(TARGETS extra DESTINATION lib/toy)\nset_target_properties(toy PROPERTIES INSTALL_RPATH $ORIGIN/toy:$ORIGIN/../lib/toy)\n"), 0, {"Nothing found"}, {"Notes", "Not checked"}, {}, {}};
+  c["configs_shared_left_behind"] = {
+      with_extra(replace_all(extra, "-lextra", "$<TARGET_LINKER_FILE:extra>") + "set_target_properties(toy extra PROPERTIES DEBUG_POSTFIX d)\n"), 1,
+      {"[library-not-found] <prefix>/lib", "needs libextrad.so.3"}, {"undefined-symbols"}, {"-G", "Ninja Multi-Config", "--", "-DCMAKE_BUILD_TYPE=Debug"}, {}};
   const Files old_folder = with_extra(extra + "install(TARGETS extra DESTINATION lib/toy)\nset_target_properties(toy PROPERTIES INSTALL_RPATH ${CMAKE_INSTALL_PREFIX}/lib/toy)\n");
   c["shared_library_in_old_prefix"] = {old_folder, 1, {"[fixed-prefix] <prefix>/lib", "finds libextra.so.3 only"}, {"library-not-found"}, {}, {}};
   c["shared_library_in_old_prefix_allowed"] = {old_folder, 0, {"[fixed-prefix] <prefix>/lib"}, {"library-not-found", "Findings"}, {"--allow-fixed-prefix"}, {}};
@@ -483,6 +486,40 @@ std::map<std::string, Case> cases() {
       1, {"== static build ==", "[undefined-symbols]", "== shared build ==", "Nothing found in 1 target."}, {"same-build"},
       {"--shared-and-static"}, {}};
   c["build_type_ignored"] = {toy(), 0, {"[same-build]"}, {"Findings"}, {"--shared-and-static"}, {}};
+
+  // On this machine, but the package does not say where.
+  const std::string outside = "file(WRITE ${EXT}/include/ext.h \"#pragma once\\n\")\n";
+  const std::string asks = "#pragma once\n#include <ext.h>\nint toy();\n";
+  c["private_dependency_in_header"] = {
+      toy_with({{"CMakeLists.txt", kHead + outside + kStatic + "target_include_directories(toy PRIVATE ${EXT}/include)\n" + kInstall + kInstallConfig}, {"include/toy/toy.h", asks}}),
+      1, {"[missing-header] #include <toy/toy.h>", "<prefix>/include/toy/toy.h:2 asks for \"ext.h\"", "ext/include, but"}, {"external-header"},
+      {"--", "-DEXT=@SOURCE@/../ext"}, {}};
+  c["public_dependency_in_header"] = {
+      toy_with({{"CMakeLists.txt", kHead + outside + kStatic + "target_include_directories(toy PUBLIC ${EXT}/include)\n" + kInstall + kInstallConfig}, {"include/toy/toy.h", asks}}),
+      0, {"[machine-path]"}, {"Findings", "external-header"}, {"--", "-DEXT=@SOURCE@/../ext"}, {}};
+  // Only a test of the library includes the adapter.
+  c["adapter_in_a_test"] = {
+      toy_with({{"CMakeLists.txt", kHead + outside + kStatic + "add_executable(try try.cpp)\ntarget_link_libraries(try PRIVATE toy)\ntarget_include_directories(try PRIVATE ${EXT}/include)\n" + kInstall + kInstallConfig},
+                {"include/toy/for_ext.h", "#pragma once\n#include <ext.h>\n"}, {"try.cpp", "#include <toy/for_ext.h>\nint main() { return 0; }\n"}}),
+      0, {"[external-header] ext.h"}, {"Findings"}, {"--", "-DEXT=@SOURCE@/../ext"}, {}};
+
+  c["adapter_in_a_test_library"] = {
+      toy_with({{"CMakeLists.txt", kHead + outside + kStatic + "add_library(try STATIC try.cpp)\ntarget_link_libraries(try PRIVATE toy)\ntarget_include_directories(try PRIVATE ${EXT}/include)\n" + kInstall + kInstallConfig},
+                {"include/toy/for_ext.h", "#pragma once\n#include <ext.h>\n"}, {"try.cpp", "#include <toy/for_ext.h>\nint try_it() { return 0; }\n"}}),
+      0, {"[external-header] ext.h"}, {"Findings"}, {"--", "-DEXT=@SOURCE@/../ext"}, {}};
+  // The user has named the folder, so it is no secret of the package.
+  c["dependency_in_user_flags"] = {
+      toy_with({{"CMakeLists.txt", kHead + outside + kStatic + kInstall + kInstallConfig}, {"include/toy/toy.h", asks}}),
+      0, {"[external-header] ext.h"}, {"Findings"}, {"--", "-DEXT=@SOURCE@/../ext", "-DCMAKE_CXX_FLAGS=-I@SOURCE@/../ext/include"}, {}};
+  // The source file includes the public header by way of one that stays at home.
+  c["private_dependency_in_unity_build"] = {
+      toy_with({{"CMakeLists.txt", kHead + outside + "set(CMAKE_UNITY_BUILD ON)\n" + kStatic + "target_include_directories(toy PRIVATE ${EXT}/include src)\n" + kInstall + kInstallConfig},
+                {"include/toy/toy.h", asks}, {"src/all.h", "#include <toy/toy.h>\n"}, {"toy.cpp", "#include <all.h>\nint toy() { return 1; }\n"}}),
+      1, {"[missing-header] #include <toy/toy.h>", "ext/include, but"}, {"external-header"}, {"--", "-DEXT=@SOURCE@/../ext"}, {}};
+
+  c["both_builds_fail"] = {
+      toy_with({{"CMakeLists.txt", replace_all(kHead + kStatic, "STATIC ", "") + "target_link_libraries(toy INTERFACE rsnope)\n" + kInstall + kInstallConfig}}),
+      1, {"== shared build ==", "[library-not-found]"}, {"same-build"}, {"--shared-and-static"}, {}};
 
   c["external_header"] = {
       toy_with({{"include/toy/gpu.h", "#include <no_such_gpu.h>\n"}}),

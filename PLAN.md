@@ -187,6 +187,15 @@ Done: 161 small packages, most of them for `library-not-found`, `wrong-include-d
 - Relative places are made absolute for the small projects only. The library gets them as they are, because a name such as `TOY_INSTALL_DIR` can be a folder below the prefix.
 - A relative `*_ROOT` depends on the folder where CMake is started, so it does not work for the library here. The message is CMake's.
 
+## State on 26 December 2026, version 0.3.8
+
+Done: 49 small packages for `external-header`, shared libraries with several configurations in one build folder, and `--shared-and-static`. Version 0.3.7 gave another answer than expected for 17 of them, and each time the program was wrong. All but one were about headers of a dependency.
+
+- CMake's file API says which source files belong to an installed library. Only those show what a header needs. A header that only a test includes can be meant for users who have the dependency.
+- The finding is a `missing-header`, because the subject is an `#include` line, and no new name is needed.
+- If the library has only headers, no source file shows what they need, so the file stays "not checked".
+- Shared libraries with several configurations made no mistakes in 11 packages.
+
 ## What 1.0.0 needs
 
 1.0.0 promises that the exit codes, the names of the findings, the inputs and outputs of the action and `format` 1 of the JSON file stay as they are.
@@ -201,7 +210,7 @@ Done: 161 small packages, most of them for `library-not-found`, `wrong-include-d
 
 Without the sample, the last release on 23 January is a 0.x version, and the README goes on saying that the newer versions were tried on no real library.
 
-Next: until 20 January, more small packages for rules that have few tests, such as `external-header`, for shared libraries with several configurations in one build folder, and for `--shared-and-static`. In the last 20 packages the program made no mistake. From 21 January only checks and bug fixes.
+Next: until 20 January, more small packages where rules meet: a header-only library with a dependency, packages with several export sets, and dependencies that the config file finds only for a component. From 21 January only checks and bug fixes.
 
 ## Build and layout
 

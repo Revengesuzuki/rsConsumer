@@ -201,6 +201,8 @@ std::vector<std::vector<std::string>> build_commands(const fs::path& build, cons
   return out;
 }
 
+std::vector<std::string> split_flags(std::string_view flags) { return split_command(flags); }
+
 bool msvc_style(const std::vector<std::string>& command) {
   return !command.empty() && lower(fs::path(command[0]).stem().string()).ends_with("cl");
 }

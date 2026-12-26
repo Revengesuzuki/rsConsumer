@@ -43,6 +43,9 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   list(APPEND some_systems thin_archive shared_library_left_behind shared_library_in_folder healthy_shared_in_folder
     shared_library_in_old_prefix shared_library_in_old_prefix_allowed
     shared_library_not_linked shared_library_not_linked_below dependency_of_a_dependency)
+  if(ninja)
+    list(APPEND some_systems configs_shared_left_behind)
+  endif()
 endif()
 # The compilers that CMake can build modules with. It needs Ninja for that.
 if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.28 AND ninja AND
@@ -84,7 +87,9 @@ foreach(name IN ITEMS ${some_systems}
     macros_of_six_targets precompiled_header_forgotten headers_alone_lack_a_macro old_prefix_in_config
     find_modules_not_installed find_module_not_installed_quiet find_module_without_path component_unknown_and_optional_module
     library_file_gone library_file_misspelled mistake_in_linked_target mistakes_in_two_targets
-    mistake_in_another_package dependency_in_expression headers_in_another_include_dir
+    mistake_in_another_package private_dependency_in_header public_dependency_in_header adapter_in_a_test both_builds_fail
+    adapter_in_a_test_library dependency_in_user_flags private_dependency_in_unity_build
+    dependency_in_expression headers_in_another_include_dir
     include_dir_without_headers relative_prefix_path relative_package_dir prefix_relative prefix_inner_folder
     options c_compiler_missing short_timeout unknown_generator keep
     headers_alone prefix_mode prefix_with_space source_untouched)

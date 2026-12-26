@@ -382,6 +382,7 @@ class Checker {
     for (auto& t : p.targets) {
       if (!handled_.insert(t.name).second) continue;
       if (t.type == "EXECUTABLE" || t.type == "MODULE_LIBRARY") continue;
+      report_.types.insert(t.name + " " + t.type);
       usable.push_back(t.name);
       targets.push_back(std::move(t));
     }
@@ -839,7 +840,6 @@ class Checker {
 
   void accept(const std::string& package, const ProbedTarget& t, const TargetBuild& b, Layout layout) {
     report_.usable.push_back(t.name + " (package " + package + ")");
-    report_.types.insert(t.name + " " + t.type);
     if (layout <= Layout::OldPrefix) accepted_.insert(t.name);
     std::vector<std::string> machine;
     for (const auto* list : {&t.links, &t.include_dirs})
@@ -1208,7 +1208,7 @@ std::vector<Report> check(const Options& opt) {
     out.back().build = name;
     if (interrupted()) return out;
   }
-  if (out[0].stopped.empty() && out[1].stopped.empty() && out[0].types == out[1].types)
+  if (out[0].stopped.empty() && out[1].stopped.empty() && !out[0].types.empty() && out[0].types == out[1].types)
     out[1].add({Level::Note, "same-build", "BUILD_SHARED_LIBS",
                 "made no difference, both builds installed the same kinds of targets.", {}});
   return out;
