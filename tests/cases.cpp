@@ -19,11 +19,11 @@ struct Case {
   std::function<bool(const fs::path&)> after;  // extra check, gets the source folder
 };
 
-// The assembler of MinGW only takes letters that the language of Windows has.
+// In UTF-8. The assembler of MinGW only takes letters that the language of Windows has.
 #ifdef __MINGW32__
-const char* const kLetters = " \u00e7\u00f6\u00fc (\u00df)";
+const char* const kLetters = " \xc3\xa7\xc3\xb6\xc3\xbc (\xc3\x9f)";
 #else
-const char* const kLetters = " \u00e7\u0131\u011f (\u0130\u015f)";
+const char* const kLetters = " \xc3\xa7\xc4\xb1\xc4\x9f (\xc4\xb0\xc5\x9f)";
 #endif
 
 const std::string kHead = "cmake_minimum_required(VERSION 3.20)\nproject(toy VERSION 1.0 LANGUAGES CXX)\n";
@@ -708,7 +708,7 @@ int fail(const std::string& why, const std::string& output) {
 
 }  // namespace
 
-int main(int argc, char** argv) {
+static int run_case(int argc, char** argv) {
   if (argc != 3) return 2;
   const std::string tool = fs::absolute(argv[1]).string(), name = argv[2];
   auto all = cases();
@@ -824,4 +824,12 @@ int main(int argc, char** argv) {
   fs::permissions(src / "toy.cpp", writable);
   fs::remove_all(dir);
   return 0;
+}
+
+int main(int argc, char** argv) {
+  try {
+    return run_case(argc, argv);
+  } catch (const std::exception& e) {
+    return fail(e.what(), "");
+  }
 }
