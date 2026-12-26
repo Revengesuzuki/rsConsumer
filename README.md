@@ -72,7 +72,7 @@ To check a static and a shared build in one go, add `--shared-and-static`. It bu
 
 ```yaml
 - uses: actions/checkout@v5
-- uses: Revengesuzuki/rsConsumer@v0.3.5
+- uses: Revengesuzuki/rsConsumer@v0.3.6
   with:
     cmake-args: |
       -DTOY_INSTALL=ON
@@ -105,7 +105,7 @@ These make the exit code 1:
 
 Use `--allow-fixed-prefix` if your package is not meant to be moved.
 
-Notes never change the exit code. They cover broken headers in folders such as `detail` or `experimental`, full paths to libraries on your machine, paths of your source folder in comments, macros, conditions and messages, packages that give their include folder only in a variable such as `TOY_INCLUDE_DIR`, headers that need a newer C++ standard than the package asks for, headers that stop with their own `#error` for everybody but the library, and targets in a file that no config file includes.
+Notes never change the exit code. They cover broken headers in folders such as `detail` or `experimental`, full paths to libraries on your machine, paths of your source folder in comments, macros, conditions and messages, packages that give their include folder only in a variable such as `TOY_INCLUDE_DIR`, headers that need a newer C++ standard than the package asks for, or a flag such as `-mavx2` or a precompiled header that only your own build has, the old install path in a CMake file, headers that stop with their own `#error` for everybody but the library, and targets in a file that no config file includes.
 
 Headers that may have been forgotten are notes too, because some are left out on purpose. You see one when your README, manual or examples include a header that was not installed or that consumers find only by another path, when nearly everything around it was, or when its source file was compiled into the library. The note says if no CMake file mentions the header.
 
@@ -113,7 +113,7 @@ Under "Not checked" you find what could not be tried here, for example a header 
 
 Exit code 0 means nothing was found in the targets that were tried. Exit code 2 means there is no result: the library did not build, it installed nothing, or no target could be tried.
 
-`--headers` also compiles every public header alone, and reports `header-not-standalone` for those that fail. It is off because many good libraries have headers that are not meant to be used that way.
+`--headers` also compiles every public header alone, and reports `header-not-standalone` for those that fail, unless `needs-author-flags` has already named the macro or the standard that they lack. It is off because many good libraries have headers that are not meant to be used that way.
 
 ## JSON
 
@@ -142,7 +142,7 @@ The others did not configure, build or install here, ran out of time, or needed 
 
 The first five samples showed four false alarms, and in two more projects a wrong finding stood next to real ones. The rules were changed each time and the table is from after that. The last two samples showed none. The table was made with version 0.3.0, always with a Release build.
 
-Version 0.3.1 fixes false alarms that the samples could not show, for example with `-DCMAKE_BUILD_TYPE=Debug`. It was compared with 0.3.0 on 36 well-known libraries. The output was the same for 34 of them. In the other two, a note about a header that has an installed namesake is gone. Ten of these libraries were also checked as Debug builds: 0.3.0 had wrong findings for all ten, 0.3.1 has one finding, and that one is real. Version 0.3.2 gave the same output as 0.3.1 in all 46 of these runs. Versions 0.3.3 to 0.3.5 were tried on about 270 small packages written for that purpose, and on no real library. Still, expect an occasional false alarm on a project with an unusual layout.
+Version 0.3.1 fixes false alarms that the samples could not show, for example with `-DCMAKE_BUILD_TYPE=Debug`. It was compared with 0.3.0 on 36 well-known libraries. The output was the same for 34 of them. In the other two, a note about a header that has an installed namesake is gone. Ten of these libraries were also checked as Debug builds: 0.3.0 had wrong findings for all ten, 0.3.1 has one finding, and that one is real. Version 0.3.2 gave the same output as 0.3.1 in all 46 of these runs. Versions 0.3.3 to 0.3.6 were tried on about 350 small packages written for that purpose, and on no real library. Still, expect an occasional false alarm on a project with an unusual layout.
 
 ### Systems
 

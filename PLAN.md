@@ -168,6 +168,15 @@ Done: 112 small packages for five rules that had few tests: `undefined-symbols`,
 - The README's `<toy/toy.h>` that consumers get as `<toy.h>` is a note and not a finding, because no random sample has shown how often that is on purpose.
 - A module file that was not installed is still not noticed. A rule for it has to read `import` lines, and it would need a sample too.
 
+## State on 26 December 2026, version 0.3.6
+
+Done: 75 small packages for `needs-author-flags`, `fixed-prefix`, `find-module-not-installed` and `--headers`, in the same way as for 0.3.5. Version 0.3.5 gave another answer than expected for 18 of them, and each time the program was wrong. Two more showed mistakes in the new rule for modules before it was released.
+
+- `-std` and `-D` are tried first. Other flags of the author's build count only if those do not help, because some of them name files of the build folder.
+- A header that needs the author's precompiled header is a note. Users may include the same headers before it, and then nothing breaks.
+- The old install path in a CMake file is a note. A variable with that path may never be read.
+- Modules that CMake has not complained about yet are named only if the config file always looks for them and CMake has no module of that name.
+
 ## What 1.0.0 needs
 
 1.0.0 promises that the exit codes, the names of the findings, the inputs and outputs of the action and `format` 1 of the JSON file stay as they are.
@@ -182,7 +191,7 @@ Done: 112 small packages for five rules that had few tests: `undefined-symbols`,
 
 Without the sample, the last release on 23 January is a 0.x version, and the README goes on saying that the newer versions were tried on no real library.
 
-Next: until 20 January, more small packages for rules that have few tests. From 21 January only checks and bug fixes.
+Next: until 20 January, more small packages for rules that have few tests, such as `library-not-found`, `wrong-include-dir`, `needs-author-tree` and `--prefix`. From 21 January only checks and bug fixes.
 
 ## Build and layout
 

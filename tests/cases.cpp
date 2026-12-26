@@ -842,6 +842,64 @@ std::map<std::string, Case> cases() {
   c["module_file_set_needs_missing_header"] = {toy_with(file_set), 1, {"[missing-header] <prefix>/lib/toy/modules/part.cppm", "asks for \"setup.h\"", "<source>/modules/setup.h"}, {"target-broken"}, {"-G", "Ninja"}, {}};
   c["module_file_set_needs_missing_header"].files["modules/part.cppm"] = "module;\n#include \"setup.h\"\nexport module toy:part;\nexport int answer() { return SETUP; }\n";
   c["module_file_set_needs_missing_header"].files["modules/setup.h"] = "#define SETUP 1\n";
+
+  // Every target has a folder and a macro of its own.
+  Files six = toy_with({{"include/toy/toy.h", ""}, {"include/toy/part.h", ""}});
+  six["CMakeLists.txt"] = kHead;
+  std::string six_targets;
+  for (std::string n : {"a", "b", "c", "d", "e", "f"}) {
+    six_targets += " " + n;
+    six["CMakeLists.txt"] += "add_library(" + n + " STATIC " + n + ".cpp)\ntarget_compile_definitions(" + n + " PRIVATE SIZE_" + n + "=4)\n"
+                             "target_include_directories(" + n + " PUBLIC $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/inc/" + n + "> $<INSTALL_INTERFACE:include/" + n + ">)\n";
+    six[n + ".cpp"] = "#include <" + n + ".h>\nint " + n + "() { return 1; }\n";
+    six["inc/" + n + "/" + n + ".h"] = "#pragma once\n#include <part_" + n + ".h>\nstruct S" + n + " { int x[SIZE_" + n + "]; };\n";
+    six["inc/" + n + "/part_" + n + ".h"] = "#pragma once\n";
+  }
+  six["CMakeLists.txt"] += "install(TARGETS" + six_targets + " EXPORT toyTargets)\ninstall(DIRECTORY inc/ DESTINATION include)\n"
+                           "install(EXPORT toyTargets NAMESPACE toy:: DESTINATION lib/cmake/toy)\n" + kInstallConfig;
+  c["macros_of_six_targets"] = {six, 1, {"compiles with -DSIZE_a=4", "compiles with -DSIZE_f=4", "6 findings."}, {}, {}, {}};
+
+  c["precompiled_header_forgotten"] = {
+      toy_with({{"CMakeLists.txt", kHead + kStatic + "target_precompile_headers(toy PRIVATE src/pch.h)\n" + kInstall + kInstallConfig},
+                {"src/pch.h", "#include \"base.h\"\n"},
+                {"src/base.h", "#include <string>\n"},
+                {"include/toy/toy.h", "#pragma once\nstd::string toy();\n"},
+                {"toy.cpp", "#include <toy/toy.h>\nstd::string toy() { return \"x\"; }\n"}}),
+      0, {"Notes", "[needs-author-flags] #include <toy/toy.h>", "only after the precompiled header"}, {"Findings"}, {}, {}};
+
+  // toy.h includes part.h, and the macro is what both of them lack.
+  c["headers_alone_lack_a_macro"] = {
+      toy_with({{"CMakeLists.txt", kHead + kStatic + "target_compile_definitions(toy PRIVATE TOY_SIZE=4)\n" + kInstall + kInstallConfig},
+                {"include/toy/part.h", "#pragma once\nstruct Part { int size[TOY_SIZE]; };\n"}}),
+      1, {"[needs-author-flags]", "1 finding."}, {"header-not-standalone"}, {"--headers"}, {}};
+
+  c["old_prefix_in_config"] = {
+      toy_with({{"CMakeLists.txt", kHead + "configure_file(toyConfig.cmake.in toyConfig.cmake @ONLY)\n" + kStatic + kInstall +
+                                       "install(FILES ${CMAKE_BINARY_DIR}/toyConfig.cmake DESTINATION lib/cmake/toy)\n"},
+                {"toyConfig.cmake.in", "# made for @CMAKE_INSTALL_PREFIX@\nset(TOY_LIBRARY_DIRS \"@CMAKE_INSTALL_PREFIX@/lib\")\n" + kConfig}}),
+      0, {"Notes", "[fixed-prefix] <prefix>/lib/cmake/toy/toyConfig.cmake", "> set(TOY_LIBRARY_DIRS \"<old prefix>/lib\")"}, {"Findings", "made for"}, {}, {}};
+
+  // CMake has a FindThreads.cmake too, and Third is not always needed.
+  c["find_modules_not_installed"] = {
+      toy_with({{"CMakeLists.txt", kHead + "list(APPEND CMAKE_MODULE_PATH ${CMAKE_SOURCE_DIR}/cmake)\nfind_package(Odd REQUIRED)\nfind_package(Even REQUIRED)\n" + kStatic +
+                                       kInstall + kInstallConfig},
+                {"cmake/FindOdd.cmake", "set(Odd_FOUND 1)\n"},
+                {"cmake/FindEven.cmake", "set(Even_FOUND 1)\n"},
+                {"cmake/FindThird.cmake", "set(Third_FOUND 1)\n"},
+                {"cmake/FindThreads.cmake", "set(Threads_FOUND 1)\n"},
+                {"toyConfig.cmake", "include(CMakeFindDependencyMacro)\nfind_dependency(Threads)\nfind_dependency(Odd)\nfind_dependency(Even)\n"
+                                    "if(TOY_THIRD)\n  find_dependency(Third)\nendif()\n" + kConfig}}),
+      1, {"cmake/FindOdd.cmake", "cmake/FindEven.cmake", "2 findings."}, {"cmake/FindThird.cmake", "cmake/FindThreads.cmake"}, {}, {}};
+  c["find_module_not_installed_quiet"] = c["find_module_not_installed"];
+  c["find_module_not_installed_quiet"].files["toyConfig.cmake"] =
+      "find_package(Odd QUIET)\nif(NOT Odd_FOUND)\n  set(toy_FOUND FALSE)\n  set(toy_NOT_FOUND_MESSAGE \"install it first\")\n  return()\nendif()\n" + kConfig;
+  c["find_module_without_path"] = {with_module, 1, {"[package-broken]", "installed as <prefix>/lib/cmake/toy/FindOdd.cmake", "CMAKE_MODULE_PATH"}, {"dependency-not-here"}, {}, {}};
+  c["find_module_without_path"].files["CMakeLists.txt"] += "install(FILES cmake/FindOdd.cmake DESTINATION lib/cmake/toy)\n";
+
+  // The package can do without Odd. It gives up for another reason.
+  c["component_unknown_and_optional_module"] = {with_module, 2, {"[component-not-found]"}, {"find-module-not-installed", "Findings"}, {"--components", "nope"}, {}};
+  c["component_unknown_and_optional_module"].files["toyConfig.cmake"] =
+      "find_package(Odd QUIET)\nforeach(part IN LISTS toy_FIND_COMPONENTS)\n  set(toy_FOUND FALSE)\n  set(toy_NOT_FOUND_MESSAGE \"unknown component ${part}\")\nendforeach()\n" + kConfig;
   return c;
 }
 

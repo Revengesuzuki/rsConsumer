@@ -1,5 +1,22 @@
 # Changes
 
+## 0.3.6
+
+Problems that were missed:
+
+- `needs-author-flags` if the header belongs to a target with an include folder of its own, or to the fifth or a later target with a macro of its own.
+- `needs-author-flags` for a header that compiles only after the author's precompiled header or another file that the author's build includes first, or with a flag such as `-mavx2`. This is a note, unless a macro is missing too.
+- `package-broken` if the project's own `FindX.cmake` is installed and the config file does not add its folder to `CMAKE_MODULE_PATH`. It was reported as not checked, as if the dependency were missing on this machine.
+- `find-module-not-installed` if the config file looks for the package with `QUIET` and gives up without it. The finding was `package-broken` and did not name the module.
+- `find-module-not-installed` named only the first of several modules.
+
+Also changed:
+
+- `--headers` does not report a header again if `needs-author-flags` has named the flags that it lacks. A header that only needs a newer standard is a note now and no longer a finding.
+- The lines below `forgotten-dependency` are those about the dependency, also if CMake complains about something else first.
+
+New: a `fixed-prefix` note for a CMake file that contains the old install path, if nothing here has needed it.
+
 ## 0.3.5
 
 False alarms that are gone:
