@@ -122,6 +122,15 @@ int main() {
          std::vector<V>{{"g++", "-I/old/build/gen", "-isystem", "/old/build/x/y", "-I/a", "-c", "x.cpp"}}));
   fs::remove_all(moved);
 
+  // What cl writes on a western Windows for a folder with Turkish letters.
+  CHECK(valid_utf8("a\xe7 \xc3\xa7\xff") == "a? \xc3\xa7?");
+  CHECK(same_except_letters("c:/?ig/toy.h", "c:/\xc3\xa7\xc4\xb1g/toy.h"));
+  CHECK(!same_except_letters("c:/?ig/toy.h", "c:/\xc3\xa7\xc4\xb1g/tox.h"));
+  CHECK(!same_except_letters("c:/ab/toy.h", "c:/ac/toy.h"));
+  CHECK(!same_except_letters("c:/ab", "c:/\xc3\xa7"));
+  const MissingFile garbled = missing_file(valid_utf8("c:\\\xe7ig\\toy.h(3): fatal error C1083: Cannot open include file: 'part.h': No such file or directory"));
+  CHECK(garbled.name == "part.h" && garbled.number == 3);
+
   CHECK((targets_not_found("  The link interface of target \"A::a\" contains:\n\n    B::b\n\n  but the target was not\n  found.") == V{"B::b"}));
 
   Report r;
