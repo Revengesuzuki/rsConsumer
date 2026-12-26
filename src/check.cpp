@@ -476,35 +476,52 @@ class Checker {
     if (all.front().run.ok()) return;
     for (const auto& n : names) {
       if (interrupted()) return;
-      auto symbols = undefined_symbols(names.size() == 1 ? all.front().run.output
-                                                         : lab_.build(pkg, {n}, hint, true).front().run.output);
-      if (symbols.empty()) continue;
+      const RunResult one = names.size() == 1 ? all.front().run : lab_.build(pkg, {n}, hint, true).front().run;
+      auto symbols = undefined_symbols(one.output);
+      if (symbols.empty()) {
+        // A library with its own main() is no reason to say something.
+        if (!one.ok() && !contains(one.output, "multiple definition") && !contains(one.output, "duplicate symbol") && !contains(one.output, "LNK2005"))
+          report_.add({Level::Unchecked, "undefined-symbols", "target " + n,
+                       "cannot be linked with all of its objects, so symbols that nobody defines would not show.", linker_lines(one)});
+        continue;
+      }
       // Some libraries are cut in two on purpose: the outer one links to this
       // one and defines what it lacks.
-      std::vector<std::string> outer;
-      for (const auto& t : targets)
-        if (t.name != n && std::find(t.links.begin(), t.links.end(), n) != t.links.end()) outer.push_back(t.name);
-      if (!outer.empty()) {
-        auto together = lab_.build(pkg, {n}, hint, true, outer).front().run;
+      std::vector<std::string> outer, outer_static, reached{n};
+      for (size_t i = 0; i < reached.size(); ++i)
+        for (const auto& t : targets)
+          if (std::find(t.links.begin(), t.links.end(), reached[i]) != t.links.end() &&
+              std::find(reached.begin(), reached.end(), t.name) == reached.end()) {
+            reached.push_back(t.name);
+            outer.push_back(t.name);
+            if (t.type == "STATIC_LIBRARY") outer_static.push_back(t.name);
+          }
+      std::vector<std::string> split;
+      // The second time with every object of the outer ones, because the linker
+      // reads each library once and can come too late to one it needs again.
+      for (const auto& whole_too : {std::vector<std::string>{}, outer_static}) {
+        if (outer.empty() || symbols.empty()) break;
+        auto together = lab_.build(pkg, {n}, hint, true, outer, whole_too).front().run;
         auto left = undefined_symbols(together.output);
         const bool clear = together.ok() || !left.empty();  // otherwise the link failed for another reason
-        std::vector<std::string> split;
         std::erase_if(symbols, [&](const std::string& s) {
           if (!clear || std::find(left.begin(), left.end(), s) != left.end()) return false;
           split.push_back(s);
           return true;
         });
-        if (!split.empty()) {
-          if (split.size() > 5) split.resize(5);
-          report_.add({Level::Note, "undefined-symbols", "target " + n,
-                       "does not link alone, but works together with " + join(outer, ", ") + ", which links to it.", split});
-        }
+        if (outer_static.empty()) break;
+      }
+      if (!split.empty()) {
+        if (split.size() > 5) split.resize(5);
+        report_.add({Level::Note, "undefined-symbols", "target " + n,
+                     "does not link alone, but works together with " + join(outer, ", ") +
+                         (outer.size() == 1 ? ", which links to it." : ", which link to it."), split});
       }
       // A symbol the public headers declare is more likely a hook that the user
       // has to write.
       std::vector<std::string> hooks;
       std::erase_if(symbols, [&](const std::string& s) {
-        if (!named_in_headers(ws_, s)) return false;
+        if (!named_in_headers(ws_, commands_, s)) return false;
         hooks.push_back(s);
         return true;
       });
@@ -533,6 +550,12 @@ class Checker {
     }
   }
 
+  std::vector<std::string> linker_lines(const RunResult& r) const {
+    for (const auto& l : split_lines(r.output))
+      if (contains(l, "ld: ") || contains(l, "lld: ") || contains(l, "error LNK")) return {ws_.pretty(l)};
+    return error_lines(ws_, r, 3);
+  }
+
   void depends_on_place(const std::string& subject, Layout works, const RunResult& failed) {
     if (works == Layout::OldPrefix)
       report_.add({opt_.allow_fixed_prefix ? Level::Note : Level::Error, "fixed-prefix", subject,
@@ -541,6 +564,17 @@ class Checker {
     else
       report_.add({Level::Error, "needs-author-tree", subject,
                    "works only while the library's source and build folders exist.", error_lines(ws_, failed)});
+  }
+
+  // Where the source has a header that an installed file did not get.
+  std::string in_source(const MissingFile& m) const {
+    if (m.name.empty() || !ws_.own_prefix() || !is_inside(m.from, ws_.prefix())) return {};
+    for (const auto& p : list_files(ws_.prefix()))
+      if (same_or_below(p.generic_string(), without_dots(m.name))) return {};
+    for (const auto& p : list_files(ws_.source_now()))
+      if (const fs::path rel = p.lexically_relative(ws_.source_now()); same_or_below(rel.generic_string(), without_dots(m.name)) && !third_party(rel))
+        return rel.generic_string();
+    return {};
   }
 
   void target_failed(const PackageConfig& moved, const fs::path& rel, const ProbedTarget& t, const TargetBuild& first,
@@ -566,6 +600,11 @@ class Checker {
                    "links to " + join(missing, ", ") + ", and the package config never finds it. A find_dependency() "
                    "call is probably missing.",
                    error_lines(ws_, first.run)});
+    } else if (const MissingFile m = missing_file(first.run.output); !in_source(m).empty()) {
+      // Linking to a target with C++20 modules compiles its module files.
+      report_.add({Level::Error, "missing-header", relative(ws_, m.from),
+                   relative(ws_, m.from) + ":" + std::to_string(m.number) + " asks for \"" + m.name + "\". It exists as <source>/" +
+                       in_source(m) + " but was not installed.", error_lines(ws_, first.run)});
     } else if (contains(text, "includes non-existent path")) {
       report_.add({Level::Error, "wrong-include-dir", subject, "names an include folder that was not installed.",
                    error_lines(ws_, first.run)});
@@ -771,6 +810,26 @@ std::vector<std::string> undefined_symbols(const std::string& output) {
   return {names.begin(), names.end()};
 }
 
+// Many config files ask if they are still in the build folder. That does no
+// harm, unlike a command that uses the path.
+static bool only_asks(const std::vector<CMakeCommand>& commands, int line, const std::string& path) {
+  bool asks = false;
+  for (size_t i = 0; i < commands.size() && commands[i].line <= line; ++i) {
+    const auto& c = commands[i];
+    if (i + 1 < commands.size() && commands[i + 1].line < line) continue;
+    if (std::none_of(c.args.begin(), c.args.end(), [&](const auto& a) { return mentions_path(a, path); })) continue;
+    if (c.name != "if" && c.name != "elseif" && c.name != "while" && c.name != "message") return false;
+    asks = true;
+  }
+  return asks;
+}
+
+static std::string without_pc_comment(const std::string& line) {
+  for (size_t i = 0; i < line.size(); ++i)
+    if (line[i] == '#' && (i == 0 || line[i - 1] != '\\')) return line.substr(0, i);
+  return line;
+}
+
 void check_leaked_paths(const Workspace& ws, const std::function<bool(const fs::path&, int)>& reached, Report& report) {
   if (!ws.own_prefix()) return;
   const std::pair<std::string, std::string> places[] = {{ws.source().generic_string(), "source"},
@@ -778,10 +837,11 @@ void check_leaked_paths(const Workspace& ws, const std::function<bool(const fs::
   for (const auto& p : list_files(ws.prefix())) {
     const std::string ext = lower(p.extension().generic_string());
     const bool cmake = ext == ".cmake", pc = ext == ".pc";
-    const bool header = ext == ".h" || ext == ".hh" || ext == ".hpp" || ext == ".hxx";
+    const bool header = !ext.empty() && (header_like(p) || module_file(p));
     if (!cmake && !pc && !header) continue;
     const std::string text = read_file(p);
     const auto code = split_lines(cmake ? cmake_code(text) : text);
+    const auto commands = cmake ? parse_cmake(text) : std::vector<CMakeCommand>();
     std::vector<IncludeLine> includes;
     if (header) includes = include_lines(text);
     int number = 0;
@@ -792,9 +852,14 @@ void check_leaked_paths(const Workspace& ws, const std::function<bool(const fs::
         if (!mentions_path(t, path)) continue;
         bool matters = false;
         if (cmake) matters = mentions_path(code[static_cast<size_t>(number) - 1], path);
+        const bool asks = matters && only_asks(commands, number, path);
+        // CMake writes the private include folders of a module here. If the
+        // module needs a header from them, that is a finding of its own.
+        const bool of_module = matters && t.starts_with("IMPORTED_CXX_MODULES_INCLUDE_DIRECTORIES ");
+        if (asks || of_module) matters = false;
         const bool skipped = matters && !reached(p, number);
         if (skipped) matters = false;
-        if (pc) matters = t[0] != '#' && (t.starts_with("Libs") || t.starts_with("Cflags") || contains(t.substr(0, t.find(path)), "="));
+        if (pc) matters = mentions_path(without_pc_comment(t), path) && (t.starts_with("Libs") || t.starts_with("Cflags") || contains(t.substr(0, t.find(path)), "="));
         if (header)
           matters = std::any_of(includes.begin(), includes.end(), [&](const auto& i) { return i.line == number && mentions_path(i.name, path); });
         std::string shown = ws.pretty(t);
@@ -802,7 +867,10 @@ void check_leaked_paths(const Workspace& ws, const std::function<bool(const fs::
         report.add({matters ? Level::Error : Level::Note, "leaked-path",
                     relative(ws, p) + (matters ? ":" + std::to_string(number) : ""),
                     "contains the path of the author's " + what + " folder" +
-                        (skipped ? ", in a part that find_package skipped here." : "."),
+                        (skipped     ? ", in a part that find_package skipped here."
+                         : asks      ? ", in a condition or a message."
+                         : of_module ? ". It is a private include folder of a C++20 module."
+                                     : "."),
                     {shown}});
         if (!matters) break;
       }

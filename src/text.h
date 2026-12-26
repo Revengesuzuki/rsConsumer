@@ -34,6 +34,10 @@ std::string join(const std::vector<std::string>& v, std::string_view sep);
 // Splits a POSIX shell command line into arguments.
 std::vector<std::string> shell_split(std::string_view s);
 
+bool name_char(char c);  // a letter, a digit or _
+// True if text has word in it, and not only as a part of a longer name.
+bool has_word(std::string_view text, std::string_view word);
+
 // True if text mentions path as a whole path, so /a/src does not match /a/src2.
 bool mentions_path(std::string_view text, std::string_view path);
 

@@ -20,7 +20,7 @@ std::vector<IncludeLine> include_lines(std::string_view text);
 bool any_part(const fs::path& p, std::initializer_list<std::string_view> names);
 
 bool main_header(const fs::path& p);  // .h, .hpp and so on
-bool module_file(const fs::path& p);  // the interface of a C++20 module
+bool module_file(const fs::path& p);  // the interface of a C++20 module, reads files such as .cpp
 bool header_like(const fs::path& p);  // also .inl, .ipp and files without extension
 
 // Folders such as detail/ and names such as foo_internal.h, which users are not

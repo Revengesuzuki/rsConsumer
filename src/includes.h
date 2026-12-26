@@ -20,8 +20,11 @@ void check_documented_headers(const Workspace& ws, const CompileCommands& comman
 // The bare name in a linker message: foo for "int a::foo<int>(char)".
 std::string plain_name(const std::string& symbol);
 
+// The outermost namespace or class of a symbol, or an empty string.
+std::string outer_scope(const std::string& symbol);
+
 // True if an installed header mentions the function or variable.
-bool named_in_headers(const Workspace& ws, const std::string& symbol);
+bool named_in_headers(const Workspace& ws, const CompileCommands& commands, const std::string& symbol);
 
 // A library that installs no header at all, although the source has public ones.
 bool check_no_headers(const Workspace& ws, Report& report);

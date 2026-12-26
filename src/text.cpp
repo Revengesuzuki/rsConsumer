@@ -143,14 +143,20 @@ std::vector<std::string> shell_split(std::string_view s) {
   return out;
 }
 
+bool name_char(char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; }
+
+bool has_word(std::string_view text, std::string_view word) {
+  if (word.empty()) return false;
+  for (size_t at = 0; (at = text.find(word, at)) != text.npos; ++at)
+    if (const size_t end = at + word.size(); (at == 0 || !name_char(text[at - 1])) && (end == text.size() || !name_char(text[end]))) return true;
+  return false;
+}
+
 bool mentions_path(std::string_view text, std::string_view path) {
   if (path.empty()) return false;
-  auto name_char = [](char c) {
-    return std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-';
-  };
   for (size_t at = 0; (at = text.find(path, at)) != text.npos; ++at) {
     size_t end = at + path.size();
-    if (end == text.size() || !name_char(text[end])) return true;
+    if (end == text.size() || !(name_char(text[end]) || text[end] == '-')) return true;
   }
   return false;
 }

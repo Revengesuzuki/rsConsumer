@@ -157,6 +157,17 @@ Done: the whole code was read again, and 54 more small packages were tried, for 
 - The words of CMake's errors count, and not the words in a path. The search for "component" had looked at both.
 - One more search for tools that do the same job found nothing new. KDE's module is still the closest.
 
+## State on 26 December 2026, version 0.3.5
+
+Done: 112 small packages for five rules that had few tests: `undefined-symbols`, `left-behind`, `documented-header`, `leaked-path` and C++20 modules. The expected answer was written down before each run. Version 0.3.4 gave another answer for 38 of them. In 35 the program was wrong, often by the same mistake, and the changelog lists those. In the other three I had expected the wrong thing, or it is a known limit. The packages were run with GCC and with Clang.
+
+- A function counts as a hook for the user only if the headers mention its namespace too. The namespace can also come from a macro of the package.
+- A config file that asks if it is in the build folder does no harm, so a path in `if()` or `message()` is a note.
+- If nothing from a header's folder was installed and a CMake file mentions the folder, an option may be off, and the missing header is a note.
+- CMake exports the private include folders of a target with modules. Consumers build without them if no module needs a header from there. I tried that with a program that imports the module.
+- The README's `<toy/toy.h>` that consumers get as `<toy.h>` is a note and not a finding, because no random sample has shown how often that is on purpose.
+- A module file that was not installed is still not noticed. A rule for it has to read `import` lines, and it would need a sample too.
+
 ## What 1.0.0 needs
 
 1.0.0 promises that the exit codes, the names of the findings, the inputs and outputs of the action and `format` 1 of the JSON file stay as they are.

@@ -728,6 +728,120 @@ std::map<std::string, Case> cases() {
   c["prefix_by_link"] = {toy_with({{"CMakeLists.txt", replace_all(kHead + kStatic + kInstall + kInstallConfig, "INSTALL_INTERFACE:include",
                                                                  "INSTALL_INTERFACE:${CMAKE_INSTALL_PREFIX}/include")}}),
                          0, {}, {}, {}, {}};
+
+  // The headers have an open() and an operator too, but not those of dep.
+  const std::string with_private_dep = kHead + "add_library(dep STATIC dep.cpp)\n" + kStatic +
+                               "target_link_libraries(toy PRIVATE $<BUILD_INTERFACE:dep>)\n" + kInstall + kInstallConfig;
+  c["private_library_with_namesakes"] = {
+      toy_with({{"CMakeLists.txt", with_private_dep},
+                {"dep.cpp", "namespace dep {\nstruct A { int x; };\nbool open(int x) { return x > 0; }\nbool operator<=(const A& a, const A& b) { return a.x <= b.x; }\n}\n"},
+                {"include/toy/toy.h", "#pragma once\nnamespace toy {\nstruct B { int x; };\ninline bool operator<(const B& a, const B& b) { return a.x < b.x; }\nbool open();\n}\n"},
+                {"toy.cpp", "#include <toy/toy.h>\nnamespace dep {\nstruct A { int x; };\nbool open(int);\nbool operator<=(const A&, const A&);\n}\n"
+                            "bool toy::open() { return dep::open(1) && dep::A{1} <= dep::A{2}; }\n"}}),
+      1, {"[undefined-symbols] target toy::toy", "uses 2 symbols neither"}, {"Notes"}, {}, {}};
+
+  // GCC adds [abi:cxx11] to the first name, the package gives the namespace,
+  // and the operator is written with spaces.
+  c["hooks_with_odd_names"] = {
+      toy_with({{"CMakeLists.txt", kHead + kStatic + "target_compile_definitions(toy PUBLIC TOY_NAMESPACE=acme)\n" + kInstall + kInstallConfig},
+                {"include/toy/toy.h", "#pragma once\n#include <string>\nnamespace TOY_NAMESPACE {\nstruct A { int x; };\nstd::string user_name();\n"
+                                      "bool operator < (const A&, const A&);\nint run();\n}\n"},
+                {"toy.cpp", "#include <toy/toy.h>\nint TOY_NAMESPACE::run() { return A{1} < A{2} ? 1 : static_cast<int>(user_name().size()); }\n"}}),
+      0, {"Notes", "expects the program to define", "user_name", "operator<"}, {"Findings"}, {}, {}};
+
+  // core needs something from top, which reaches core only by way of mid.
+  c["split_library_in_three"] = {
+      toy_with({{"CMakeLists.txt", kHead + "add_library(core STATIC core.cpp)\nadd_library(mid STATIC mid.cpp)\nadd_library(top STATIC toy.cpp)\n"
+                                           "target_link_libraries(mid PUBLIC core)\ntarget_link_libraries(top PUBLIC mid)\n"
+                                           "target_include_directories(core PUBLIC $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/include> $<INSTALL_INTERFACE:include>)\n"
+                                           "install(TARGETS core mid top EXPORT toyTargets)\n" + kInstall + kInstallConfig},
+                {"core.cpp", "int from_top();\nint core() { return from_top(); }\n"},
+                {"mid.cpp", "int core();\nint mid() { return core(); }\n"},
+                {"toy.cpp", "#include <toy/toy.h>\nint mid();\nint from_top() { return 1; }\nint toy() { return mid(); }\n"}}),
+      0, {"Notes", "works together with toy::mid, toy::top, which link to it"}, {"Findings"}, {}, {}};
+
+  // Nobody calls toy(), and the optimizer sees that.
+  c["private_library_forgotten_lto"] = c["private_library_forgotten"];
+  c["private_library_forgotten_lto"].args = {"--", "-DCMAKE_INTERPROCEDURAL_OPTIMIZATION=ON"};
+
+  const Files more = {{"include/toy/a.h", "#pragma once\n"}, {"include/toy/b.h", "#pragma once\n"}, {"include/toy/score.h", "#pragma once\n"}};
+  const std::string some_headers = "install(FILES include/toy/toy.h include/toy/part.h include/toy/a.h include/toy/b.h include/toy/score.h DESTINATION include/toy)\n"
+                                   "install(EXPORT toyTargets NAMESPACE toy:: DESTINATION lib/cmake/toy)\n" + kInstallConfig;
+  auto with_more = [&](const Files& changes) {
+    Files f = toy_with(more);
+    for (const auto& [name, text] : changes) f[name] = text;
+    return f;
+  };
+  // CMake mentions score.h, which is another header.
+  c["documented_header_in_longer_name"] = {
+      with_more({{"CMakeLists.txt", kHead + kStatic + some_headers},
+                 {"include/toy/core.h", "#pragma once\nint core;\n"},
+                 {"README.md", "```cpp\n# include <toy/core.h>\n```\n"}}),
+      1, {"[documented-header] #include <toy/core.h>", "No CMake file mentions it."}, {}, {}, {}};
+
+  c["documented_headers_of_options"] = {
+      with_more({{"CMakeLists.txt", kHead + "option(TOY_NET \"\" OFF)\n" + kStatic +
+                                        "set(names toy part a b score)\nif(TOY_NET)\n  list(APPEND names net)\n  install(DIRECTORY include/toy/udp DESTINATION include/toy)\nendif()\n"
+                                        "foreach(name IN LISTS names)\n  install(FILES include/toy/${name}.h DESTINATION include/toy)\nendforeach()\n"
+                                        "install(EXPORT toyTargets NAMESPACE toy:: DESTINATION lib/cmake/toy)\n" + kInstallConfig},
+                 {"include/toy/net.h", "#pragma once\nint net;\n"},
+                 {"include/toy/udp/socket.h", "#pragma once\nint udp;\n"},
+                 {"README.md", "```cpp\n#include <toy/net.h>\n#include <toy/udp/socket.h>\n```\n"}}),
+      0, {"Notes", "[documented-header] #include <toy/net.h>", "[documented-header] #include <toy/udp/socket.h>"}, {"Findings"}, {}, {}};
+
+  // The README asks for <toy/toy.h>, and consumers get <toy.h>.
+  c["documented_header_at_another_path"] = {
+      toy_with({{"CMakeLists.txt", kHead + kStatic + "install(DIRECTORY include/toy/ DESTINATION include)\n"
+                                       "install(EXPORT toyTargets NAMESPACE toy:: DESTINATION lib/cmake/toy)\n" + kInstallConfig},
+                {"README.md", "`#include <toy/toy.h>`\n"}}),
+      0, {"Notes", "[documented-header] #include <toy/toy.h>", "installed as <prefix>/include/toy.h"}, {"Findings"}, {}, {}};
+
+  c["header_renamed"] = {
+      with_more({{"CMakeLists.txt", kHead + kStatic + "install(FILES include/toy/config_linux.h DESTINATION include/toy RENAME config.h)\n" + some_headers},
+                 {"include/toy/config_linux.h", "#pragma once\n#define TOY_LINUX 1\n"}}),
+      0, {"Nothing found"}, {"Notes"}, {}, {}};
+
+  // The config file asks if it is in the build folder. The other paths are in
+  // a message and in a comment.
+  c["paths_that_do_no_harm"] = {
+      toy_with({{"CMakeLists.txt", kHead + "configure_file(toyConfig.cmake.in toyConfig.cmake @ONLY)\nconfigure_file(toy.pc.in toy.pc @ONLY)\n" + kStatic + kInstall +
+                                       "install(FILES ${CMAKE_BINARY_DIR}/toyConfig.cmake DESTINATION lib/cmake/toy)\n"
+                                       "install(FILES ${CMAKE_BINARY_DIR}/toy.pc DESTINATION lib/pkgconfig)\n"},
+                {"toyConfig.cmake.in", "if(\"${CMAKE_CURRENT_LIST_DIR}\" STREQUAL\n    \"@CMAKE_BINARY_DIR@\")\n  set(TOY_DATA \"@CMAKE_SOURCE_DIR@/data\")\nendif()\n"
+                                       "message(STATUS \"made from @CMAKE_SOURCE_DIR@\")\n" + kConfig},
+                {"toy.pc.in", "Name: toy\nDescription: a toy\nVersion: 1\nLibs: -ltoy # @CMAKE_BINARY_DIR@\n"}}),
+      0, {"Notes", "in a condition or a message", "a part that find_package skipped here", "toy.pc"}, {"Findings"}, {}, {}};
+
+  // Not only headers have #include lines.
+  c["include_leak_in_other_files"] = {
+      toy_with({{"CMakeLists.txt", kHead + "configure_file(body.ipp.in body.ipp @ONLY)\nconfigure_file(toy.cppm.in toy.cppm @ONLY)\n" + kStatic +
+                                       "install(FILES ${CMAKE_BINARY_DIR}/body.ipp DESTINATION include/toy)\n"
+                                       "install(FILES ${CMAKE_BINARY_DIR}/toy.cppm DESTINATION lib/toy/modules)\n" + kInstall + kInstallConfig},
+                {"body.ipp.in", "#include \"@CMAKE_SOURCE_DIR@/setup.h\"\n"},
+                {"toy.cppm.in", "module;\n#include \"@CMAKE_SOURCE_DIR@/setup.h\"\nexport module toy;\n"},
+                {"setup.h", "#define SETUP 1\n"}}),
+      1, {"[leaked-path] <prefix>/include/toy/body.ipp:1", "[leaked-path] <prefix>/lib/toy/modules/toy.cppm:2"}, {}, {}, {}};
+
+  // The module is in a .cpp file, and that is all that was installed.
+  c["module_in_cpp_file"] = {
+      toy_with({{"CMakeLists.txt", replace_all(with_module_file, "toy.cppm", "toy.cpp")},
+                {"modules/toy.cpp", "module;\n#include \"setup.h\"\nexport module toy;\n"},
+                {"modules/setup.h", "#define SETUP 1\n"}}),
+      1, {"[missing-header] <prefix>/lib/toy/modules/toy.cpp", "<source>/modules/setup.h"}, {"no-headers"}, {}, {}};
+
+  // Consumers compile the module files of these.
+  const std::string with_file_set =
+      replace_all(kHead, "3.20", "3.28") + "add_library(toy STATIC toy.cpp)\ntarget_compile_features(toy PUBLIC cxx_std_20)\n"
+      "target_include_directories(toy PRIVATE include src)\ntarget_sources(toy PUBLIC FILE_SET CXX_MODULES BASE_DIRS modules FILES modules/toy.cppm modules/part.cppm)\n"
+      "install(TARGETS toy EXPORT toyTargets FILE_SET CXX_MODULES DESTINATION lib/toy/modules)\n"
+      "install(EXPORT toyTargets NAMESPACE toy:: DESTINATION lib/cmake/toy CXX_MODULES_DIRECTORY modules)\n" + kInstallConfig;
+  const Files file_set = {{"CMakeLists.txt", with_file_set},
+                          {"modules/toy.cppm", "export module toy;\nexport import :part;\n"},
+                          {"modules/part.cppm", "export module toy:part;\nexport int answer() { return 42; }\n"}};
+  c["healthy_module_file_set"] = {toy_with(file_set), 0, {"built a consumer for toy::toy", "a private include folder of a C++20 module"}, {"Findings", "Not checked"}, {"-G", "Ninja"}, {}};
+  c["module_file_set_needs_missing_header"] = {toy_with(file_set), 1, {"[missing-header] <prefix>/lib/toy/modules/part.cppm", "asks for \"setup.h\"", "<source>/modules/setup.h"}, {"target-broken"}, {"-G", "Ninja"}, {}};
+  c["module_file_set_needs_missing_header"].files["modules/part.cppm"] = "module;\n#include \"setup.h\"\nexport module toy:part;\nexport int answer() { return SETUP; }\n";
+  c["module_file_set_needs_missing_header"].files["modules/setup.h"] = "#define SETUP 1\n";
   return c;
 }
 

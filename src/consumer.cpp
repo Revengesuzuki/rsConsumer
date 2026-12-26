@@ -213,17 +213,29 @@ const std::vector<std::string>& ConsumerLab::msbuild_include_dirs() {
 }
 
 std::vector<TargetBuild> ConsumerLab::build(const PackageConfig& pkg, const std::vector<std::string>& targets,
-                                            bool hint, bool whole, const std::vector<std::string>& extra) {
+                                            bool hint, bool whole, const std::vector<std::string>& extra,
+                                            const std::vector<std::string>& whole_too) {
   std::string cm = find_line(pkg);
   for (size_t i = 0; i < targets.size(); ++i) {
     std::string n = std::to_string(i);
     cm += "add_executable(rsconsumer_use" + n + " use" + n + ".cpp)\n";
-    if (whole)
-      cm += "if(MSVC)\n  target_link_options(rsconsumer_use" + n + " PRIVATE \"/WHOLEARCHIVE:$<TARGET_FILE:" +
-            targets[i] + ">\")\nelseif(APPLE)\n  target_link_options(rsconsumer_use" + n + " PRIVATE \"LINKER:-force_load,$<TARGET_FILE:" +
-            targets[i] + ">\")\nelse()\n  target_link_options(rsconsumer_use" + n +
-            " PRIVATE LINKER:--whole-archive \"$<TARGET_FILE:" + targets[i] +
-            ">\" LINKER:--no-whole-archive)\nendif()\n";
+    if (whole) {
+      std::string msvc, apple, files;
+      auto add = [&](const std::string& target) {
+        const std::string file = "$<TARGET_FILE:" + target + ">";
+        msvc += " \"/WHOLEARCHIVE:" + file + "\"";
+        apple += " \"LINKER:-force_load," + file + "\"";
+        files += " \"" + file + "\"";
+      };
+      add(targets[i]);
+      for (const auto& t : whole_too) add(t);
+      const std::string options = "  target_link_options(rsconsumer_use" + n + " PRIVATE";
+      cm += "if(MSVC)\n" + options + msvc + ")\nelseif(APPLE)\n" + options + apple + ")\nelse()\n" + options +
+            " LINKER:--whole-archive" + files + " LINKER:--no-whole-archive)\nendif()\n";
+      // With link-time optimization the linker would drop functions that nobody
+      // calls, and say nothing about what they lack.
+      cm += "if(UNIX AND NOT APPLE)\n" + options + " LINKER:--export-dynamic)\nendif()\n";
+    }
     cm += "target_link_libraries(rsconsumer_use" + n + " PRIVATE \"" + targets[i] + "\"";
     for (const auto& x : extra) cm += " \"" + x + "\"";
     cm += ")\n";
