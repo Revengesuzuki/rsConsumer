@@ -7,7 +7,7 @@
 
 // Follows the #include lines of the installed headers. A header that asks for
 // a file the author has but did not install is reported once the compiler
-// confirms it. libraries has the file names of those that consumers could link
+// confirms it. libraries has the names of those that consumers could link
 // to, or is null if that is all of them. The others show nothing about what the
 // package gives to consumers.
 void check_includes(const Workspace& ws, const CompileCommands& commands, const std::set<std::string>* libraries, Report& report);

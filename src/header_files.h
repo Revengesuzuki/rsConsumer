@@ -35,9 +35,13 @@ std::string without_dots(std::string name);  // no leading ../
 // The include folders of the consumers that are in the prefix.
 std::set<fs::path> prefix_dirs(const Workspace& ws, const CompileCommands& commands);
 
+// The name of a library file without its version, because CMake writes liba.so in
+// one place and liba.so.1.2 in another.
+std::string library_name(const fs::path& file);
+
 // The files that the author's build compiles into the installed libraries, and
 // not only into tests or tools, with the paths they had then. With only, those of
-// the libraries with these file names.
+// the libraries with these names.
 std::set<fs::path> library_sources(const Workspace& ws, const std::set<std::string>* only = nullptr);
 
 // Folders the author's own build searched, where they are now.

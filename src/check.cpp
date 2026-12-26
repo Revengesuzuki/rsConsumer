@@ -106,6 +106,16 @@ std::vector<std::string> packages_not_found(const std::string& output, const std
       std::string n = s.substr(at, end - at);
       if (lower(n) != lower(pkg)) names.insert(n);
     }
+  // pkg-config: "The following required packages were not found: - a - b>=2"
+  constexpr std::string_view listed = "required packages were not found:";
+  if (const size_t at = s.find(listed); at != s.npos) {
+    std::istringstream words(s.substr(at + listed.size()));
+    for (std::string dash, n; words >> dash >> n && dash == "-";) names.insert(n.substr(0, n.find_first_of("<>=")));
+  }
+  // CMake 3.20 does not name it in the error, only before: "-- Checking for module 'a>=2'"
+  if (const size_t at = output.rfind("-- Checking for module"); at != output.npos && contains(s, "A required package was not found"))
+    if (const size_t start = output.find('\'', at), end = output.find_first_of("'<>=", start + 1); start != output.npos && end != output.npos)
+      names.insert(output.substr(start + 1, end - start - 1));
   return {names.begin(), names.end()};
 }
 
@@ -154,6 +164,13 @@ std::vector<std::string> targets_between(const std::string& output, const std::s
 
 // dep for dep::dep
 std::string name_space(const std::string& target) { return lower(target.substr(0, target.find("::"))); }
+
+// What the author has to add to the config file.
+std::string advice(const std::string& target) {
+  constexpr std::string_view pkg = "PkgConfig::";
+  if (!target.starts_with(pkg)) return "A find_dependency() call is probably missing.";
+  return "find_dependency(PkgConfig) and pkg_check_modules(" + target.substr(pkg.size()) + " REQUIRED IMPORTED_TARGET ...) are probably missing.";
+}
 
 // The packages that a config file always looks for. Those inside of an if() may
 // belong to something that is off. With gave_up, also those that it looks for
@@ -605,7 +622,10 @@ class Checker {
                    error_lines(ws_, failed.run, 4)});
       return false;
     }
-    if (const auto targets = referenced_targets(text); !targets.empty()) {
+    // If something else went wrong first, a missing target can be what follows from it.
+    const std::string errors = one_line(errors_only(failed.run.output)), first = errors.substr(0, errors.find("CMake Error", 1));
+    const bool only_targets = contains(first, "_FOUND to FALSE") || !referenced_targets(first).empty();
+    if (const auto targets = referenced_targets(text); !targets.empty() && only_targets) {
       report_.add({Level::Error, "forgotten-dependency", subject,
                    "fails, because its targets need " + join(targets, ", ") + where_defined(targets.front(), ws_.prefix() / rel),
                    error_lines(ws_, failed.run)});
@@ -626,7 +646,7 @@ class Checker {
             return ". Package " + c.name + " defines it, so a find_dependency(" + c.name + ") call is probably missing.";
       return ". " + relative(ws_, t.file) + " defines it, and the config file has to include that file first.";
     }
-    return ", and the package config never finds that. A find_dependency() call is probably missing.";
+    return ", and the package config never finds that. " + advice(target);
   }
 
   // True if CMake refused the same copy of the dependency that the library found.
@@ -892,7 +912,7 @@ class Checker {
   void add_command(const ProbedTarget& t, const std::vector<std::string>& command) {
     if (std::find(commands_.begin(), commands_.end(), command) == commands_.end()) commands_.push_back(command);
     with_command_.insert(t.name);
-    for (const auto& f : t.files) files_.insert(fs::path(f).filename().generic_string());
+    for (const auto& f : t.files) files_.insert(library_name(f));
   }
 
   // Headers can belong to a target that was not tried, for example because it is
@@ -976,8 +996,8 @@ class Checker {
       report_.add({Level::Error, "forgotten-dependency", subject,
                    (expression ? "needs " : "links to ") + join(missing, ", ") +
                        (!between.empty() ? " by way of " + between.front() : direct ? "" : " by way of a dependency") + ", and the package config " +
-                       (conditional.empty() ? "never finds it. A find_dependency() call is probably missing."
-                                            : "looks for that only under a condition that is not met here."),
+                       (conditional.empty() ? "never finds it. " + advice(missing.front())
+                                            : std::string("looks for that only under a condition that is not met here.")),
                    error_lines(ws_, about(failed, missing.front()))});
     } else if (const MissingFile m = missing_file(first.run.output); !in_source(m).empty()) {
       // Linking to a target with C++20 modules compiles its module files.
@@ -1192,7 +1212,7 @@ class Checker {
   size_t refused_ = 0;  // packages that were asked for without the components
   std::set<std::string> handled_, accepted_;
   std::set<std::string> with_command_, not_included_;
-  std::set<std::string> files_;  // names of the library files of targets in commands_
+  std::set<std::string> files_;  // names of the libraries of targets in commands_
   std::map<std::string, std::vector<std::string>> on_request_;  // missing targets, and those that need them for a component
   std::vector<std::pair<std::string, std::string>> variables_;  // Foo_INCLUDE_DIR and a folder in it
   bool broken_ = false;
