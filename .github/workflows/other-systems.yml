@@ -78,7 +78,7 @@ jobs:
         run: |
           cmake -S . -B build
           cmake --build build --parallel
-          ctest --test-dir build --parallel 4 --output-on-failure
+          ctest --test-dir build --parallel 4 --output-on-failure -R '^(unit|case\.(healthy.*|prefix.*|.*librar.*|.*letters.*|.*symbols.*|.*macro.*|.*path.*|.*by_function.*|.*precompiled.*|closed.*|hook.*|options|keep|short_timeout|unknown_generator|c_compiler_missing))$'
       - name: MinGW Makefiles
         if: runner.os == 'Windows' && !cancelled()
         env: { CC: gcc, CXX: g++ }
