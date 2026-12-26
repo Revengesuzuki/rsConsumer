@@ -13,7 +13,8 @@ std::vector<Report> check(const Options& opt);
 // reached says if CMake runs the command at this line of an installed file.
 void check_leaked_paths(const Workspace& ws, const std::function<bool(const fs::path&, int)>& reached, Report& report);
 
-// Names from "contains: Foo::bar but the target was not found".
+// Names from "contains: Foo::bar but the target was not found" and from
+// 'Target "Foo::bar" not found.'
 std::vector<std::string> targets_not_found(const std::string& cmake_output);
 
 // Names the linker could not resolve.

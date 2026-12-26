@@ -398,7 +398,7 @@ class Checker {
     auto together = lab_.build(pkg, usable, hint);
     if (together.front().run.ok()) {
       for (size_t i = 0; i < usable.size(); ++i) accept(moved.name, targets[i], together[i], works);
-      whole_library(pkg, targets, hint);
+      whole_library(pkg, targets, hint, works);
       return;
     }
     // Those that others link to first, because their mistakes come back in the others.
@@ -419,7 +419,7 @@ class Checker {
         target_failed(moved, rel, targets[i], linked[i], one, hint, works);
     }
     ws_.arrange(works);
-    whole_library(pkg, targets, hint);
+    whole_library(pkg, targets, hint, works);
   }
 
   // The folder that the user probably meant, if --prefix is a folder in it such as lib.
@@ -607,7 +607,7 @@ class Checker {
 
   // An empty program takes nothing out of a static library, so its undefined
   // symbols stay hidden. This links every object of the library.
-  void whole_library(const PackageConfig& pkg, const std::vector<ProbedTarget>& targets, bool hint) {
+  void whole_library(const PackageConfig& pkg, const std::vector<ProbedTarget>& targets, bool hint, Layout works) {
     std::vector<std::string> names;
     for (const auto& t : targets)
       if ((t.type == "STATIC_LIBRARY" || (kSharedToo && t.type == "SHARED_LIBRARY")) && accepted_.count(t.name)) names.push_back(t.name);
@@ -620,7 +620,7 @@ class Checker {
       const auto self = std::find_if(targets.begin(), targets.end(), [&](const auto& t) { return t.name == n; });
       const bool shared = self->type == "SHARED_LIBRARY";
       const auto own = shared ? self->files : std::vector<std::string>();
-      needed_by_shared(one);
+      needed_by_shared(one, pkg, n, hint, works);
       auto symbols = undefined_symbols(without_other_libraries(one.output, own));
       if (symbols.empty()) {
         if (shared || !undefined_symbols(one.output).empty()) continue;
@@ -697,7 +697,10 @@ class Checker {
 
   // The linker follows what a shared library needs, and it does not always know
   // where that is.
-  void needed_by_shared(const RunResult& r) {
+  void needed_by_shared(const RunResult& r, const PackageConfig& pkg, const std::string& target, bool hint, Layout works) {
+    std::vector<NeededLibrary> still;  // not found at the old path either
+    bool tried = false;
+    const fs::path rel = pkg.file.lexically_relative(ws_.prefix());
     for (const auto& n : needed_libraries(r.output)) {
       if (!ws_.in_prefix(n.by)) continue;  // a dependency's own
       const std::string subject = relative(ws_, is_inside(n.by, ws_.prefix()) ? fs::path(n.by) : real_path(n.by));
@@ -706,7 +709,18 @@ class Checker {
           if (p.filename() == n.name) return p.lexically_relative(root).generic_string();
         return std::string();
       };
-      if (const std::string here = find(ws_.prefix()); !here.empty())
+      const std::string here = find(ws_.prefix());
+      if (!here.empty() && ws_.own_prefix() && works == Layout::Moved && !tried) {
+        tried = true;
+        ws_.arrange(Layout::OldPrefix);
+        still = needed_libraries(lab_.build(this->here(pkg, rel), {target}, hint, true).front().run.output);
+        ws_.arrange(works);
+      }
+      if (tried && !here.empty() && std::none_of(still.begin(), still.end(), [&](const auto& s) { return s.name == n.name; }))
+        report_.add({opt_.allow_fixed_prefix ? Level::Note : Level::Error, "fixed-prefix", subject,
+                     "finds " + n.name + " only while the prefix stays at the path given when the library was configured. An INSTALL_RPATH "
+                     "with $ORIGIN would not need it.", {ws_.pretty(n.line)}});
+      else if (!here.empty())
         report_.add({Level::Error, "library-not-found", subject,
                      "needs " + n.name + ", which is installed as <prefix>/" + here + ", and nothing tells the linker to look there. An "
                      "INSTALL_RPATH with $ORIGIN would.", {ws_.pretty(n.line)}});
@@ -801,7 +815,7 @@ class Checker {
     if (auto missing = targets_not_found(first.run.output); !missing.empty()) {
       if (explained(t.name, linked, {missing.begin(), missing.end()})) return;
       report_.add({Level::Error, "forgotten-dependency", subject,
-                   "links to " + join(missing, ", ") + ", and the package config never finds it. A find_dependency() "
+                   (contains(first.run.output, "Error evaluating generator expression") ? "needs " : "links to ") + join(missing, ", ") + ", and the package config never finds it. A find_dependency() "
                    "call is probably missing.",
                    error_lines(ws_, about(first.run, missing.front()))});
     } else if (const MissingFile m = missing_file(first.run.output); !in_source(m).empty()) {
@@ -1028,6 +1042,11 @@ std::vector<std::string> targets_not_found(const std::string& output) {
     // Older CMake versions put the name in quotes.
     names.insert(replace_all(s.substr(start + 1, at - start - 1), "\"", ""));
   }
+  // 'Target "Foo::bar" not found.' inside of a generator expression.
+  constexpr std::string_view gone = "\" not found.";
+  for (size_t at = 0; (at = s.find(gone, at)) != s.npos; at += gone.size())
+    if (const size_t start = s.rfind('"', at - 1); start != s.npos && start >= 7 && s.substr(start - 7, 7) == "Target ")
+      if (const std::string name = s.substr(start + 1, at - start - 1); contains(name, "::")) names.insert(name);
   return {names.begin(), names.end()};
 }
 
