@@ -135,9 +135,22 @@ Done: shorter tests, more small libraries for the rules of 0.3.1, and a second r
 - A package that asks for a newer version of a dependency than the library itself was built with is a finding. If the library found another copy, or none, it stays "not checked".
 - A module file is followed like a header, but the compiler only preprocesses it.
 
+## State on 26 December 2026, version 0.3.3
+
+Done: 111 small packages for five situations that the samples hardly contain, with the expected answer written down before each run. The situations are Debug and Release in one prefix, several configurations in one build folder, components, installs that were moved or are reached by a link, and paths with spaces, Turkish letters or special characters. Every command in the README and every input of the action was run too. The mistakes got tests that failed first. The changelog lists them.
+
+- The small projects get one configuration, the one that was built. CMake complains about the others when it writes the build files, and for a library installed once that says nothing.
+- Names given with `--components` come from the user. If a package refuses them and there is no other error, the answer is "not checked". A second error, such as a file that cannot be included, stays a finding.
+- A package is asked without components only if it refuses them and no CMake file beside its config file reads them.
+- If the config file that was found is not the only one with that name, the others are named under "not checked". They are not loaded by force, because some of them are helpers.
+- `--package` also builds against dependencies of the package that are in the same prefix, because the package loads them. That was already so.
+- A temporary folder with `[`, `;`, `$` and the like gives no result. CMake's own exported files fail there.
+- On Windows a manifest asks for UTF-8. Without it, a letter such as `ğ` in the path of the temporary folder stopped the program. The tests have a folder with such letters. With MinGW they are letters that western Windows knows, because its assembler cannot open other paths.
+- The tests also pass with Ninja Multi-Config as the generator of all of them, on Linux.
+
 Next, in this order:
 
-1. Until 20 January: another random sample with 0.3.2, half of it as Debug builds, to see if the new rules give false alarms.
+1. Until 20 January: another random sample with 0.3.3, half of it as Debug builds, to see if the new rules give false alarms.
 2. From 21 January only checks and bug fixes, last release on 23 January.
 
 ## Build and layout
