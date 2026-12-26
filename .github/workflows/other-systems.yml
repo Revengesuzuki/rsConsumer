@@ -70,7 +70,7 @@ jobs:
         run: |
           cmake "$RUNNER_TEMP/rsconsumer" -DBUILD_TESTING=ON
           cmake --build "$RUNNER_TEMP/rsconsumer" --config Release --parallel
-          ctest --test-dir "$RUNNER_TEMP/rsconsumer" -C Release --parallel 4 --output-on-failure -R '^(unit|case\.(healthy|healthy_debug|healthy_letters|healthy_platform|include_dir_in_variable|missing_header|letters_missing_header|module_needs_missing_header|variable_and_missing_header|generated_header_missing|wrong_include_path|macro_forgotten|standard_forgotten|external_header|fixed_prefix_in_config|private_library_forgotten|header_of_a_source_left_behind))$'
+          ctest --test-dir "$RUNNER_TEMP/rsconsumer" -C Release --parallel 4 --output-on-failure -R '^(unit|case\.(healthy|healthy_debug|healthy_letters|healthy_platform|include_dir_in_variable|missing_header|letters_missing_header|module_needs_missing_header|variable_and_missing_header|generated_header_missing|wrong_include_path|macro_forgotten|macro_forgotten_in_c_header|standard_forgotten|external_header|fixed_prefix_in_config|private_library_forgotten|header_of_a_source_left_behind))$'
 
       - name: Tests with MinGW
         if: runner.os == 'Windows' && !cancelled()
