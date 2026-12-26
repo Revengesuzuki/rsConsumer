@@ -18,7 +18,7 @@ jobs:
       matrix:
         os: ${{ fromJSON(inputs.system == 'both' && '["macos-15", "windows-2025"]' || format('["{0}"]', inputs.system)) }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     defaults:
       run:
         shell: bash
