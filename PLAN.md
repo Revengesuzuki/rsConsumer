@@ -122,7 +122,7 @@ Decisions from this round:
 - A dependency in the wrong version says something about this machine, not about the package. It is reported as not checked.
 - A `$<LINK_ONLY:...>` in the links of a static library is a real link.
 - If an installed header has the name that the README asks for, nothing is said about another header of that name.
-- Three more tests run with Visual Studio's project files, so 14.
+- Four more tests run with Visual Studio's project files, so 15. The workflow now takes 24 minutes on Windows and 3 on macOS.
 - `-G` accepts Makefiles, Ninja and Visual Studio. The README said that Xcode works with fewer checks, and nobody had tried it.
 
 Next, in this order:
