@@ -1,5 +1,22 @@
 # Changes
 
+## Not released yet
+
+False alarms that are gone:
+
+- `config-not-found` for a package that another installed one brings along and finds itself, with `ext_DIR`, `ext_ROOT`, `PATHS`, `HINTS` or `include()`. It is a note.
+- `headers-unreachable` next to the real finding, if consumers get an include folder of the source or build folder. The headers are under "Not checked".
+- A `left-behind` note for a header that belongs to a component with `EXCLUDE_FROM_ALL`.
+
+New:
+
+- A `machine-path` note if a config file sets `ext_DIR` or `ext_ROOT` to a full path outside the package before it looks for `ext`.
+- Components that `cmake --install` leaves out because of `EXCLUDE_FROM_ALL` are named under "Not checked", if there is a finding, and in the reason for exit code 2.
+
+Also changed:
+
+- For a library with `LANGUAGES C` only, the options of its build are read from Visual Studio's project files. So far only a unit test shows this.
+
 ## 0.3.11
 
 False alarms that are gone:
