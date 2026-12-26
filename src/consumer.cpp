@@ -201,6 +201,13 @@ Probe ConsumerLab::probe(const PackageConfig& pkg, const std::vector<std::string
       }
       if (f.size() < 6) continue;
       ProbedTarget t{f[1], f[2], {}, {}, split(f[5], ';')};
+      // Config files written by hand often say UNKNOWN. The file name says more,
+      // but not for .lib and .dll.a, which can belong to a DLL.
+      if (t.type == "UNKNOWN_LIBRARY" && !t.files.empty()) {
+        const std::string file = fs::path(t.files[0]).filename().generic_string();
+        if (file.ends_with(".a") && !file.ends_with(".dll.a")) t.type = "STATIC_LIBRARY";
+        if (file.ends_with(".so") || contains(file, ".so.") || file.ends_with(".dylib")) t.type = "SHARED_LIBRARY";
+      }
       if (!f[3].ends_with("-NOTFOUND")) t.include_dirs = split(f[3], ';');
       if (!f[4].ends_with("-NOTFOUND")) t.links = split(f[4], ';');
       for (auto& l : t.links)  // a private link of a static library

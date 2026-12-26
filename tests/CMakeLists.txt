@@ -19,6 +19,9 @@ if(ninja)
   list(APPEND some_systems healthy_configs healthy_configs_debug healthy_own_config
     healthy_folder_per_config configs_macro_forgotten configs_macro_forgotten_debug configs_header_missing)
 endif()
+if(NOT MSVC)
+  list(APPEND some_systems library_of_unknown_type)
+endif()
 if(CMAKE_GENERATOR MATCHES "Visual Studio")
   list(APPEND some_systems healthy_platform)
 endif()
@@ -101,6 +104,7 @@ foreach(name IN ITEMS ${some_systems}
     dependency_in_a_list dependency_in_a_list_named dependency_not_in_the_list dependency_components_in_a_list
     header_of_a_target_by_function header_of_a_target_by_function_named find_module_not_installed_in_function
     healthy_version_folder version_folder_not_given documented_header_with_version header_that_no_target_gives
+    prefix_one_of_two_packages other_package_forgotten version_file_refuses
     headers_alone_component headers_alone_component_named headers_alone_component_fails
     options c_compiler_missing short_timeout unknown_generator keep
     headers_alone prefix_mode prefix_with_space source_untouched)

@@ -224,6 +224,7 @@ class Checker {
     ws_.arrange(Layout::Moved);
     for (const auto& t : exported_targets(ws_.prefix())) names_.push_back(t.name);
     auto configs = select(package_configs(ws_.prefix()));
+    if (!opt_.packages.empty()) find_foreign_targets(configs);
     for (const auto& c : configs) {
       if (interrupted()) break;
       package(c);
@@ -289,6 +290,16 @@ class Checker {
       return wanted;
     }
     return all;
+  }
+
+  // Targets of packages that --package does not name. They are loaded if a named
+  // one needs them.
+  void find_foreign_targets(const std::vector<PackageConfig>& wanted) {
+    for (const auto& t : exported_targets(ws_.prefix())) {
+      const fs::path folder = t.file.parent_path();
+      if (std::none_of(wanted.begin(), wanted.end(), [&](const auto& c) { return c.file.parent_path() == folder; }) && !package_configs(folder).empty())
+        foreign_.insert(t.name);
+    }
   }
 
   // Another config file in the same folder carries the folder's name, so this
@@ -441,7 +452,7 @@ class Checker {
     std::vector<std::string> usable;
     std::vector<ProbedTarget> targets;
     for (auto& t : p.targets) {
-      if (!handled_.insert(t.name).second) continue;
+      if (foreign_.count(t.name) || !handled_.insert(t.name).second) continue;
       if (t.type == "EXECUTABLE" || t.type == "MODULE_LIBRARY") continue;
       report_.types.insert(t.name + " " + t.type);
       usable.push_back(t.name);
@@ -643,27 +654,31 @@ class Checker {
     const std::string errors = one_line(errors_only(failed.run.output)), first = errors.substr(0, errors.find("CMake Error", 1));
     const bool only_targets = contains(first, "_FOUND to FALSE") || !referenced_targets(first).empty();
     if (const auto targets = referenced_targets(text); !targets.empty() && only_targets) {
+      const std::string where = where_defined(targets.front(), ws_.prefix() / rel);
       report_.add({Level::Error, "forgotten-dependency", subject,
-                   "fails, because its targets need " + join(targets, ", ") + where_defined(targets.front(), ws_.prefix() / rel),
+                   "fails, because its targets need " + join(targets, ", ") + (where.empty() ? ", and the package config never finds that. " + advice(targets.front()) : ". " + where),
                    error_lines(ws_, failed.run)});
       return false;
     }
-    report_.add({Level::Error, "package-broken", subject, "fails while loading " + relative(ws_, moved.file) + ".",
+    const bool refused = contains(text, "that is compatible with requested version \"\"");
+    report_.add({Level::Error, "package-broken", subject,
+                 refused ? "finds " + relative(ws_, moved.file) + ", but its version file refuses, although the consumer asks for no version."
+                         : "fails while loading " + relative(ws_, moved.file) + ".",
                  error_lines(ws_, failed.run)});
     return false;
   }
 
-  // The end of a message about a target that was missing when a targets file was loaded.
+  // What the author has to add if an installed file defines the target, or an empty string.
   std::string where_defined(const std::string& target, const fs::path& config) const {
     for (const auto& t : exported_targets(ws_.prefix())) {
       if (t.name != target) continue;
       if (t.file.parent_path() != config.parent_path())
         for (const auto& c : package_configs(t.file.parent_path()))
           if (c.file.parent_path() == t.file.parent_path())
-            return ". Package " + c.name + " defines it, so a find_dependency(" + c.name + ") call is probably missing.";
-      return ". " + relative(ws_, t.file) + " defines it, and the config file has to include that file first.";
+            return "Package " + c.name + " defines it, so a find_dependency(" + c.name + ") call is probably missing.";
+      return relative(ws_, t.file) + " defines it, and the config file has to include that file first.";
     }
-    return ", and the package config never finds that. " + advice(target);
+    return {};
   }
 
   // True if CMake refused the same copy of the dependency that the library found.
@@ -1010,10 +1025,11 @@ class Checker {
       const bool direct = expression || std::any_of(seen_.begin(), seen_.end(), [&](const auto& x) {
         return (x.name == t.name || linked.count(x.name)) && contains(join(x.links, ";"), missing.front());
       });
+      const std::string where = where_defined(missing.front(), ws_.prefix() / rel);
       report_.add({Level::Error, "forgotten-dependency", subject,
                    (expression ? "needs " : "links to ") + join(missing, ", ") +
                        (!between.empty() ? " by way of " + between.front() : direct ? "" : " by way of a dependency") + ", and the package config " +
-                       (conditional.empty() ? "never finds it. " + advice(missing.front())
+                       (conditional.empty() ? "never finds it. " + (where.empty() ? advice(missing.front()) : where)
                                             : std::string("looks for that only under a condition that is not met here.")),
                    error_lines(ws_, about(failed, missing.front()))});
     } else if (const MissingFile m = missing_file(first.run.output); !in_source(m).empty()) {
@@ -1222,7 +1238,7 @@ class Checker {
       for (const auto& flags : needed)  // not a precompiled header, because "alone" is without one
         if (std::none_of(flags.begin(), flags.end(), [](const auto& f) { return f.starts_with("-include ") || f.starts_with("/FI"); }))
           explained.push_back(flags);
-      check_headers_alone(ws_, commands_, explained, report_);
+      check_headers_alone(ws_, commands_, explained, ws_.own_prefix() || foreign_.empty() ? std::vector<std::string>() : opt_.packages, report_);
     }
   }
 
@@ -1245,6 +1261,7 @@ class Checker {
   std::vector<ProbedTarget> seen_;  // every target that was tried
   size_t refused_ = 0;  // packages that were asked for without the components
   std::set<std::string> handled_, accepted_;
+  std::set<std::string> foreign_;  // targets of packages that --package leaves out
   std::set<std::string> with_command_, not_included_;
   std::set<std::string> files_;  // names of the libraries of targets in commands_
   std::map<std::string, std::vector<std::string>> on_request_;  // missing targets, and those that need them for a component
