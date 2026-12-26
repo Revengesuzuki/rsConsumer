@@ -69,7 +69,7 @@ jobs:
         run: |
           cmake -S . -B vs
           cmake --build vs --config Release --parallel
-          ctest --test-dir vs -C Release --parallel 4 --output-on-failure -R '(unit|healthy|missing_header|generated_header_missing|wrong_include_path|macro_forgotten|standard_forgotten|external_header|fixed_prefix_in_config|private_library_forgotten|header_of_a_source_left_behind)$'
+          ctest --test-dir vs -C Release --parallel 4 --output-on-failure -R '(unit|healthy|healthy_debug|healthy_platform|include_dir_in_variable|missing_header|generated_header_missing|wrong_include_path|macro_forgotten|standard_forgotten|external_header|fixed_prefix_in_config|private_library_forgotten|header_of_a_source_left_behind)$'
 
       - name: Tests with MinGW
         if: runner.os == 'Windows' && !cancelled()
