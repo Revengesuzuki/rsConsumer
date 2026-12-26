@@ -562,18 +562,23 @@ class Checker {
     const std::string file = pkg.file.filename().generic_string();
     for (const auto& other : package_configs(ws_.prefix())) {
       if (other.name == pkg.name) continue;
-      bool places = false;
+      bool places = false, asks = false, adds_path = false;
       for (const auto& p : list_files(other.file.parent_path())) {
         if (p.extension() != ".cmake" || is_inside(p, pkg.file.parent_path())) continue;
         for (const auto& c : parse_cmake(read_file(p))) {
           if (c.args.empty()) continue;
           const auto has = [&](const char* word) { return std::find(c.args.begin(), c.args.end(), word) != c.args.end(); };
+          const bool looks = (c.name == "find_package" || c.name == "find_dependency") && c.args[0] == pkg.name;
+          asks = asks || looks;
+          adds_path = adds_path || (c.name == "list" && c.args.size() > 1 && c.args[1] == "CMAKE_PREFIX_PATH") || (c.name == "set" && c.args[0] == "CMAKE_PREFIX_PATH");
           places = places || (c.name == "set" && (c.args[0] == pkg.name + "_DIR" || c.args[0] == pkg.name + "_ROOT")) ||
                    (c.name == "include" && c.args[0].ends_with("/" + file)) ||
-                   ((c.name == "find_package" || c.name == "find_dependency") && c.args[0] == pkg.name && (has("PATHS") || has("HINTS")));
+                   (looks && (has("PATHS") || has("HINTS")));
         }
       }
-      if (places && lab_.probe(other, names_, false).found) return other.name;
+      if (!places && !(asks && adds_path)) continue;
+      const Probe p = lab_.probe(other, names_, false);
+      if (p.found || mentions_components(one_line(errors_only(p.run.output)), other.name)) return other.name;
     }
     return {};
   }
