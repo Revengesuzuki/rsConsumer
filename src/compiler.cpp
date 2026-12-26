@@ -65,6 +65,15 @@ std::string first_error(const std::string& output) {
   return {};
 }
 
+// Clang shows the line itself only below the message.
+bool stops_itself(const std::string& output) {
+  const auto lines = split_lines(output);
+  for (size_t i = 0; i < lines.size(); ++i)
+    if (contains(lines[i], "error:") || contains(lines[i], "error C"))
+      return contains(lines[i], "#error") || (i + 1 < lines.size() && contains(lines[i + 1], "#error"));
+  return false;
+}
+
 // GCC: "file:1:10: fatal error: x.h: No such file or directory"
 // Clang: "file:1:10: fatal error: 'x.h' file not found"
 // Clang, if <> should have been "": "error: 'x.h' file not found with <angled> include"

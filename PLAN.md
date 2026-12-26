@@ -149,10 +149,29 @@ Done: 111 small packages for five situations that the samples hardly contain, wi
 - Visual Studio's compiler writes paths in the code page of the system and changes letters that it lacks. So a path in its messages is compared letter by letter only where the letters are ASCII. A run on Windows showed this, wine had not.
 - The tests also pass with Ninja Multi-Config as the generator of all of them, on Linux.
 
-Next, in this order:
+## State on 26 December 2026, version 0.3.4
 
-1. Until 20 January: another random sample with 0.3.3, half of it as Debug builds, to see if the new rules give false alarms.
-2. From 21 January only checks and bug fixes, last release on 23 January.
+Done: the whole code was read again, and 54 more small packages were tried, for aliases, required and optional components, header-only libraries, chains of dependencies, two versions in one prefix, and some of these in folders with spaces and Turkish letters. The changelog lists the mistakes.
+
+- Targets that no config file includes are a note and not a finding, because no random sample has shown how often that is on purpose.
+- The words of CMake's errors count, and not the words in a path. The search for "component" had looked at both.
+- One more search for tools that do the same job found nothing new. KDE's module is still the closest.
+
+## What 1.0.0 needs
+
+1.0.0 promises that the exit codes, the names of the findings, the inputs and outputs of the action and `format` 1 of the JSON file stay as they are.
+
+| | State |
+|---|---|
+| Names, exit codes, action and JSON described in the README | Done |
+| A random sample of real projects with the rules since 0.3.1, half of it as Debug builds, with at most one false alarm in 50 projects | Open. It is not started without the owner's permission |
+| No change to the rules after that sample, except for mistakes that it shows | Open |
+| The tests on Linux, Windows and macOS with the last code | Before each release |
+| `uses: Revengesuzuki/rsConsumer@...` tried from another repository, and a `v1` tag | Only possible when the repository is public. The owner decides that |
+
+Without the sample, the last release on 23 January is a 0.x version, and the README goes on saying that the newer versions were tried on no real library.
+
+Next: until 20 January, more small packages for rules that have few tests. From 21 January only checks and bug fixes.
 
 ## Build and layout
 

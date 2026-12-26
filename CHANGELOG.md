@@ -1,5 +1,14 @@
 # Changes
 
+## 0.3.4
+
+- No false `needs-author-flags` for a header that stops with its own `#error` for everybody but the library. It is a note, unless the message names the macro.
+- A package that cannot be loaded was "not checked" if the word "component" was in its path or its name. It is `package-broken`.
+- The same if the package also looks for an optional package that is not here. The optional one got the blame.
+- A note, `targets-not-included`, for targets in a file that no config file includes. Before, the output said that components may be needed.
+- `--headers` with Clang: a header with its own `#error` was a finding, and is "not checked" now, as with GCC.
+- The README describes the JSON file.
+
 ## 0.3.3
 
 False alarms that are gone:

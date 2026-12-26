@@ -19,6 +19,9 @@ struct Compiler {
 // The first line with an error, or an empty string.
 std::string first_error(const std::string& output);
 
+// True if the first error is an #error line of the header.
+bool stops_itself(const std::string& output);
+
 struct MissingFile {
   std::string name;
   std::string line;  // the compiler's message
