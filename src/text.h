@@ -16,6 +16,17 @@ std::string get_env(const char* name);  // empty if it is not set
 std::vector<std::string> split_lines(std::string_view s);
 std::string trim(std::string_view s);
 std::string lower(std::string_view s);
+// How many bytes the UTF-8 character at s[i] has, or 0 if it is not valid.
+size_t utf8_length(std::string_view s, size_t i);
+
+// Every byte that is not part of a valid character becomes a question mark.
+std::string valid_utf8(std::string_view s);
+
+// Visual Studio's compiler writes paths in the code page of the system, where a
+// letter such as U+011F turns into "g" or "?". True if written can be exact with
+// other characters in place of those outside of ASCII.
+bool same_except_letters(std::string_view written, std::string_view exact);
+
 bool contains(std::string_view s, std::string_view part);
 std::string replace_all(std::string s, std::string_view from, std::string_view to);
 std::string join(const std::vector<std::string>& v, std::string_view sep);

@@ -15,9 +15,11 @@ namespace {
 constexpr size_t kMaxEntries = 6;   // headers tried for one missing file
 constexpr size_t kMaxCommands = 6;  // targets tried for one header
 
-// MSVC does not always keep the case of a path.
+// MSVC does not always keep the case of a path, and not every letter. a is the
+// path in its message.
 bool same_file(const fs::path& a, const fs::path& b) {
-  return a == b || lower(a.generic_string()) == lower(b.generic_string());
+  const std::string x = lower(a.generic_string()), y = lower(b.generic_string());
+  return a == b || x == y || same_except_letters(x, y);
 }
 
 // Files the author has, by file name.
@@ -178,7 +180,7 @@ void check_includes(const Workspace& ws, const CompileCommands& commands, Report
 
     for (size_t i = 0; i < open.size(); ++i) {
       const MissingFile& m = ask(open[i]);
-      if (m.name != hole.include.name || !same_file(m.from, hole.header) || m.number != hole.include.line) continue;
+      if (!same_except_letters(m.name, hole.include.name) || !same_file(m.from, hole.header) || m.number != hole.include.line) continue;
       std::string entry = relative(open[i]).generic_string();
       if (have.empty() && elsewhere.empty()) {
         external[hole.include.name].insert(entry);

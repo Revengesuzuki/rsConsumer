@@ -100,16 +100,8 @@ std::string json(std::string_view s) {
     } else if (c < 0x80) {
       out += s[i];
     } else {
-      const size_t n = c >= 0xc2 && c < 0xe0 ? 2 : c >= 0xe0 && c < 0xf0 ? 3 : c >= 0xf0 && c < 0xf5 ? 4 : 0;
-      bool good = n && i + n <= s.size();
-      for (size_t k = 1; good && k < n; ++k) good = (static_cast<unsigned char>(s[i + k]) & 0xc0) == 0x80;
-      if (good && n > 2) {
-        // No overlong forms, surrogates or values above U+10FFFF.
-        const auto d = static_cast<unsigned char>(s[i + 1]);
-        good = !(c == 0xe0 && d < 0xa0) && !(c == 0xed && d >= 0xa0) && !(c == 0xf0 && d < 0x90) &&
-               !(c == 0xf4 && d >= 0x90);
-      }
-      if (good) {
+      const size_t n = utf8_length(s, i);
+      if (n) {
         out.append(s.substr(i, n));
         i += n - 1;
       } else {
