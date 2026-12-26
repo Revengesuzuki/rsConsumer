@@ -251,7 +251,7 @@ void check_headers_alone(const Workspace& ws, const CompileCommands& commands, R
       std::string error = first_error(output);
       Finding f{Level::Error, "header-not-standalone", "#include <" + rel.generic_string() + ">",
                 "does not compile as the only #include in a file.", {ws.pretty(error)}};
-      if (contains(error, "#error")) {
+      if (stops_itself(output)) {
         f.level = Level::Unchecked;
         f.message = "stops with its own #error when included directly.";
       } else if (!missing_file(output).name.empty()) {
@@ -328,14 +328,19 @@ void check_author_flags(const Workspace& ws, const CompileCommands& commands, Re
 
   std::map<std::string, std::vector<std::string>> needs;  // flags, headers
   std::map<std::string, std::string> error_of;
+  // Some headers say themselves that only the library may include them. If the
+  // message names the macro, it asks the user for it.
+  std::set<std::string> refused;
   for (const auto& [size, h] : starts) {
     if (interrupted()) return;
     std::string error;
-    bool ok = false;
+    bool ok = false, own_error = false;
     for (size_t i = 0; i < commands.size() && i < kMaxCommands && !ok; ++i) {
       auto r = cc.compile(commands[i], h, "c++");
       ok = r.ok();
-      if (error.empty()) error = first_error(r.output);
+      if (!error.empty() || ok) continue;
+      error = first_error(r.output);
+      own_error = stops_itself(r.output);
     }
     if (ok) continue;
     auto works = [&](const std::vector<std::string>& extra) {
@@ -352,6 +357,10 @@ void check_author_flags(const Workspace& ws, const CompileCommands& commands, Re
         fewer.erase(std::find(fewer.begin(), fewer.end(), f));
         if (works(fewer)) keep = fewer;
       }
+      if (own_error && contains(join(keep, " "), "-D") && std::none_of(keep.begin(), keep.end(), [&](const std::string& f) {
+            return f.starts_with("-D") && contains(error, f.substr(2, f.find('=') - 2));
+          }))
+        refused.insert(join(keep, " "));
       needs[join(keep, " ")].push_back(shortest_name(h, dirs).generic_string());
       error_of.try_emplace(join(keep, " "), error);
       break;
@@ -365,6 +374,10 @@ void check_author_flags(const Workspace& ws, const CompileCommands& commands, Re
     if (headers.size() > 1) f.message += " The same goes for " + std::to_string(headers.size() - 1) + " more.";
     // Consumers often choose a standard themselves, but not a macro.
     if (!contains(flags, "-D")) f.level = Level::Note;
+    if (refused.count(flags)) {
+      f.level = Level::Note;
+      f.message = "stops with its own #error for everybody who does not set " + flags + ". It may not be meant for users.";
+    }
     report.add(std::move(f));
   }
 }
