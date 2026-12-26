@@ -53,6 +53,7 @@ class Workspace {
 
   fs::path root() const { return root_; }
   fs::path prefix() const;                                   // where it is now
+  bool in_prefix(const fs::path& p) const;                   // also if a link leads there
   fs::path original_prefix() const { return prefix0_; }
   fs::path source() const { return src0_; }                  // the path the author used
   fs::path build() const { return build0_; }

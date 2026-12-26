@@ -145,6 +145,12 @@ void check_includes(const Workspace& ws, const CompileCommands& commands, Report
   std::map<std::string, std::set<std::string>> external;  // missing file, headers
   for (const auto& hole : holes) {
     std::string have = lookup(author, hole.include.name), elsewhere = lookup(installed, hole.include.name);
+    // Of several files with that name, show the one the author's build used.
+    if (!have.empty())
+      for (const auto& d : author_dirs)
+        for (const auto& [root, label] : roots)
+          if (const fs::path p = (d / hole.include.name).lexically_normal(); is_inside(p, root) && is_file(p))
+            if (const std::string used = label + p.lexically_relative(root).generic_string(); third_party(used) == third_party(have)) have = used;
     // <uv.h> can be the project's uv.h or somebody else's. It counts as the
     // project's only if the author's build would have found it.
     if (!hole.include.quoted && !contains(hole.include.name, "/") &&

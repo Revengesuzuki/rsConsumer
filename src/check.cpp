@@ -5,6 +5,7 @@
 #include <iostream>
 #include <map>
 #include <set>
+#include <tuple>
 
 #include "commands.h"
 #include "consumer.h"
@@ -96,6 +97,20 @@ class Checker {
       package(c);
     }
     ws_.arrange(Layout::Moved);
+    for (const auto& [name, file, other] : tried_) {
+      std::error_code ec;
+      if (std::any_of(tried_.begin(), tried_.end(), [&](const auto& t) {
+            return fs::equivalent(ws_.prefix() / std::get<2>(t), ws_.prefix() / file, ec);
+          }))
+        continue;
+      const std::string folder = "<prefix>/" + file.parent_path().generic_string();
+      report_.add({Level::Unchecked, "config-file", "<prefix>/" + file.generic_string(),
+                   "was not tried, because find_package(" + name + ") loads <prefix>/" + other.generic_string() + "." +
+                       (ws_.own_prefix() ? "" : " To try it, add -- -D" + name + "_DIR=" + folder), {}});
+    }
+    if (!configs.empty() && refused_ == configs.size())
+      report_.add({Level::Unchecked, "component-not-found", join(opt_.components, ","),
+                   "no package here knows components, so the check was made without.", {}});
     leaks();
     leftovers();
     headers();
@@ -169,12 +184,53 @@ class Checker {
     }, report_);
   }
 
-  void package(const PackageConfig& moved) {
+  // Every file made by configure_package_config_file has a macro that reads the
+  // components, used or not.
+  static std::string without_component_macro(std::string text) {
+    if (size_t from = text.find("macro(check_required_components"), to = text.find("endmacro()", from);
+        from != text.npos && to != text.npos)
+      text.erase(from, to - from);
+    return text;
+  }
+
+  static bool reads_components(const std::string& text) {
+    return contains(text, "FIND_COMPONENTS") || contains(text, "FIND_REQUIRED_");
+  }
+
+  // True if the package has nothing to do with components and refuses them all.
+  bool refuses_components(PackageConfig c) {
+    if (opt_.components.empty()) return false;
+    for (const auto& p : list_files(c.file.parent_path()))
+      if (p.extension() == ".cmake" && reads_components(without_component_macro(read_file(p)))) return false;
+    c.components = false;
+    return lab_.probe(c, names_, false).found || lab_.probe(c, names_, true).found;
+  }
+
+  // True if the names given with --components are the reason of the failure.
+  bool wrong_components(PackageConfig c, const RunResult& failed) {
+    if (opt_.components.empty() || !c.components) return false;
+    const std::string text = one_line(failed.output);
+    // With a second error, something is wrong inside of a component.
+    if (text.find("CMake Error") != text.rfind("CMake Error")) return false;
+    if (!contains(text, "it set " + c.name + "_FOUND to FALSE") &&
+        !(contains(text, "(message):") && contains(lower(text), "component")))
+      return false;
+    c.components = false;
+    Probe without = lab_.probe(c, names_, false);
+    return without.found || contains(lower(one_line(without.run.output)), "component");
+  }
+
+  void package(PackageConfig moved) {
     const fs::path rel = moved.file.lexically_relative(ws_.prefix());
     ws_.arrange(Layout::Moved);
     bool hint = false;
     Layout works = Layout::Moved;
     Probe p = lab_.probe(moved, names_, false);
+    if (!p.found && refuses_components(moved)) {
+      ++refused_;
+      moved.components = false;
+      p = lab_.probe(moved, names_, false);
+    }
     if (!p.found) {
       Probe hinted = lab_.probe(moved, names_, true);
       if (hinted.found) {
@@ -198,6 +254,7 @@ class Checker {
       }
     }
 
+    tried_.emplace_back(moved.name, rel, p.config);
     if (works == Layout::Moved) loaded_.emplace_back(moved, hint);
     // Where the package loads now decides where its targets are built.
     ws_.arrange(works);
@@ -268,15 +325,8 @@ class Checker {
 
   // The config file loads, but never includes the targets file next to it.
   bool forgets_targets(const PackageConfig& pkg, const std::set<std::string>& loaded) {
-    std::string text = read_file(pkg.file);
-    // Every file made by configure_package_config_file has this macro.
-    if (size_t from = text.find("macro(check_required_components"), to = text.find("endmacro()", from);
-        from != text.npos && to != text.npos)
-      text.erase(from, to - from);
     // A package that reads components may load its targets only on request.
-    if (!opt_.components.empty() || contains(text, "FIND_COMPONENTS") ||
-        contains(text, "FIND_REQUIRED_"))
-      return false;
+    if (!opt_.components.empty() || reads_components(without_component_macro(read_file(pkg.file)))) return false;
     const auto exported = exported_targets(pkg.file.parent_path());
     if (std::any_of(exported.begin(), exported.end(), [&](const auto& t) { return loaded.count(t.name) > 0; }))
       return false;
@@ -339,6 +389,11 @@ class Checker {
                        "pass its location after --.",
                        error_lines(ws_, failed.run, 4)});
       }
+      return false;
+    }
+    if (wrong_components(moved, failed.run)) {
+      report_.add({Level::Unchecked, "component-not-found", subject,
+                   "does not load with the components " + join(opt_.components, ",") + ".", error_lines(ws_, failed.run)});
       return false;
     }
     if (opt_.components.empty() && contains(lower(text), "component")) {
@@ -504,7 +559,7 @@ class Checker {
     std::vector<std::string> machine;
     for (const auto* list : {&t.links, &t.include_dirs})
       for (const auto& x : *list)
-        if (fs::path(x).is_absolute() && !is_inside(x, ws_.prefix()) && !is_inside(x, ws_.root())) machine.push_back(x);
+        if (fs::path(x).is_absolute() && !ws_.in_prefix(x) && !is_inside(x, ws_.root())) machine.push_back(x);
     if (!machine.empty())
       report_.add({Level::Note, "machine-path", "target " + t.name,
                    "names a full path outside the package. It works only where the dependency is at the same place.",
@@ -515,6 +570,9 @@ class Checker {
       return;
     }
     auto command = compile_flags(b.compile_command);
+    for (const auto& d : include_dirs(command))  // one way to write the prefix, if a link leads there
+      if (!is_inside(d, ws_.prefix()) && ws_.in_prefix(d))
+        for (auto& a : command) a = replace_all(a, d.generic_string(), real_path(d).generic_string());
     const std::string old = ws_.original_prefix().generic_string();
     // A config file can add folders by itself. CMake does not check those.
     if (layout == Layout::Moved && ws_.own_prefix() &&
@@ -629,6 +687,8 @@ class Checker {
   CompileCommands commands_;
   std::vector<std::string> names_;  // targets the installed files define
   std::vector<std::pair<PackageConfig, bool>> loaded_;  // and if they needed a hint
+  std::vector<std::tuple<std::string, fs::path, fs::path>> tried_;  // package, its config file, the file CMake took
+  size_t refused_ = 0;  // packages that were asked for without the components
   std::set<std::string> handled_, accepted_;
   std::vector<std::pair<std::string, std::string>> variables_;  // Foo_INCLUDE_DIR and a folder in it
   bool broken_ = false;

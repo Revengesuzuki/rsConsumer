@@ -10,7 +10,8 @@
 std::vector<std::vector<std::string>> build_commands(const fs::path& build, const fs::path& original,
                                                      const std::string& config);
 
-std::vector<std::vector<std::string>> read_compile_commands(const fs::path& p, const fs::path& build);
+std::vector<std::vector<std::string>> read_compile_commands(const fs::path& p, const fs::path& build,
+                                                           const std::string& config);
 
 // The commands in one .vcxproj file made by CMake.
 std::vector<std::vector<std::string>> read_vcxproj(std::string_view text, const std::string& compiler,

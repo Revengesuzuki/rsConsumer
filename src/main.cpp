@@ -18,11 +18,12 @@ options:
   --package NAME        check only this package (can be repeated)
   --components A,B      components to ask for in find_package
   --shared-and-static   check two builds, BUILD_SHARED_LIBS off and on
-  --json FILE           also write the result as JSON
+  --json FILE           also write the result as JSON (can be repeated)
   --annotations         also print GitHub Actions annotations
   --headers             also compile every public header alone (noisy)
   --allow-fixed-prefix  a package that breaks when moved is a note, not a finding
-  -G NAME               CMake generator: Makefiles, Ninja or Visual Studio
+  -G NAME               CMake generator: Makefiles, Ninja, Ninja Multi-Config
+                        or Visual Studio
   --jobs N              parallel build jobs for the library
   --timeout SECONDS     time limit for each step of the library build (1800)
   --keep                keep the temporary folder
@@ -49,7 +50,7 @@ int number(const std::string& flag, const std::string& s) {
 }
 
 struct Output {
-  std::string json;
+  std::vector<std::string> json;
   bool annotations = false;
 };
 
@@ -96,7 +97,7 @@ Options parse(const std::vector<std::string>& args, Output& output) {
     } else if (a == "--shared-and-static") {
       o.shared_and_static = true;
     } else if (a == "--json") {
-      output.json = fs::absolute(value()).generic_string();
+      output.json.push_back(fs::absolute(value()).generic_string());
     } else if (a == "--annotations") {
       output.annotations = true;
     } else if (a == "--headers") {
@@ -124,7 +125,7 @@ Options parse(const std::vector<std::string>& args, Output& output) {
   if (o.source.empty() == o.prefix.empty()) bad_usage("give a source folder or --prefix, not both");
   const fs::path& dir = o.source.empty() ? o.prefix : o.source;
   if (!fs::is_directory(dir)) bad_usage(dir.generic_string() + " is not a folder");
-  if (!o.generator.empty() && !contains(o.generator, "Makefiles") && o.generator != "Ninja" &&
+  if (!o.generator.empty() && !contains(o.generator, "Makefiles") && o.generator != "Ninja" && o.generator != "Ninja Multi-Config" &&
       !o.generator.starts_with("Visual Studio "))
     bad_usage("only the Makefiles, Ninja and Visual Studio generators are supported");
   o.cmake_args = plain_cmake_args(o.cmake_args, o.source);
@@ -179,7 +180,7 @@ int main(int argc, char** argv) {
     if (!output.json.empty()) {
       std::ostringstream s;
       print_json(s, reports);
-      write_file(output.json, s.str());
+      for (const auto& file : output.json) write_file(file, s.str());
     }
     return exit_code(reports);
   } catch (const std::exception& e) {

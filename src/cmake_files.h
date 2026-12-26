@@ -27,6 +27,7 @@ std::vector<ExportedTarget> exported_targets(const fs::path& prefix);
 struct PackageConfig {
   std::string name;
   fs::path file;
+  bool components = true;  // false if it refuses to be asked for components
 };
 
 // FooConfig.cmake and foo-config.cmake files below prefix.
@@ -38,6 +39,10 @@ std::vector<std::string> outside_destinations(const fs::path& build, const fs::p
 
 // The value of a cache variable, or an empty string.
 std::string cache_value(const fs::path& build, std::string_view name);
+
+// True for Visual Studio, Ninja Multi-Config and other generators that make one
+// build folder for several configurations.
+bool several_configs(const fs::path& build);
 
 // Cache options with INSTALL in the name that are switched off.
 std::vector<std::string> disabled_install_options(const fs::path& build);

@@ -16,6 +16,7 @@ struct ProbedTarget {
 struct Probe {
   RunResult run;
   bool found = false;       // the package was loaded from our prefix
+  fs::path config;          // the file CMake took, below the prefix
   std::vector<ProbedTarget> targets;
   // Foo_INCLUDE_DIRS and the like, for old style packages, and their folders.
   std::vector<std::pair<std::string, std::vector<std::string>>> include_variables;
@@ -55,6 +56,7 @@ class ConsumerLab {
   const Options& opt_;
   const Workspace& ws_;
   int count_ = 0;
+  bool several_configs_ = false;
   bool asked_msbuild_ = false;
   std::vector<std::string> msbuild_dirs_;
 };
