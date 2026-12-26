@@ -149,7 +149,8 @@ Probe ConsumerLab::probe(const PackageConfig& pkg, const std::vector<std::string
   if (upper != pkg.name) variables.insert(variables.end(), {upper + "_INCLUDE_DIRS", upper + "_INCLUDE_DIR"});
   for (const auto& v : variables)
     cm += "message(STATUS \"" + mark + "variable|" + v + "|${" + v + "}\")\n";
-  cm += "get_property(all DIRECTORY PROPERTY IMPORTED_TARGETS)\nset(known\n";
+  cm += "if(CMAKE_VERSION VERSION_LESS 3.21)\n  message(STATUS \"" + mark + "no-list\")\nendif()\n"
+        "get_property(all DIRECTORY PROPERTY IMPORTED_TARGETS)\nset(known\n";
   for (const auto& n : names) cm += "  \"" + n + "\"\n";
   cm += ")\nforeach(t IN LISTS known all)\n"
         "  if(NOT TARGET \"${t}\" OR DEFINED \"seen_${t}\")\n    continue()\n  endif()\n"
@@ -171,6 +172,13 @@ Probe ConsumerLab::probe(const PackageConfig& pkg, const std::vector<std::string
   if (!search.empty()) more.push_back("-DCMAKE_PREFIX_PATH=" + search.generic_string());
   p.run = configure(dir, &pkg, hint, more);
   if (!p.run.ok()) return p;
+  // CMake 3.20 has no IMPORTED_TARGETS. Its trace shows the names.
+  if (contains(p.run.output, mark + "no-list")) {
+    dir = new_project(replace_all(cm, "set(known\n", "set(all" + traced_targets(pkg, hint, more) + ")\nset(known\n"), 0);
+    p.run = configure(dir, &pkg, hint, more);
+    if (!p.run.ok()) return p;
+  }
+  std::vector<ProbedTarget> others;
   for (const auto& line : split_lines(p.run.output)) {
     size_t at = line.find(kMark);
     if (at == line.npos) continue;
@@ -201,11 +209,39 @@ Probe ConsumerLab::probe(const PackageConfig& pkg, const std::vector<std::string
       bool ours = f[0] == "1";
       // Targets made by a function have no readable name in the files. They
       // still belong to this package if they point into the prefix.
-      for (const auto& d : t.include_dirs) ours = ours || ws_.in_prefix(d);
-      if (ours) p.targets.push_back(std::move(t));
+      for (const auto* paths : {&t.include_dirs, &t.files})
+        for (const auto& d : *paths) ours = ours || ws_.in_prefix(d);
+      (ours ? p.targets : others).push_back(std::move(t));
+    }
+  }
+  // The same goes for a target that has nothing but links to one of them.
+  for (bool more_found = true; more_found;) {
+    more_found = false;
+    for (auto t = others.begin(); t != others.end();) {
+      const bool ours = std::any_of(p.targets.begin(), p.targets.end(), [&](const auto& x) { return std::find(t->links.begin(), t->links.end(), x.name) != t->links.end(); });
+      if (!ours) {
+        ++t;
+        continue;
+      }
+      p.targets.push_back(std::move(*t));
+      t = others.erase(t);
+      more_found = true;
     }
   }
   return p;
+}
+
+// The names that the package gave to add_library(<name> ... IMPORTED).
+std::string ConsumerLab::traced_targets(const PackageConfig& pkg, bool hint, std::vector<std::string> more) {
+  const fs::path dir = new_project(find_line(pkg), 0);
+  more.insert(more.end(), {"--trace-expand", "--trace-redirect=" + (dir / "trace.txt").generic_string()});
+  configure(dir, &pkg, hint, more);
+  std::string out;
+  for (const auto& line : split_lines(read_file(dir / "trace.txt")))
+    if (const size_t at = line.find("):  add_library("); at != line.npos)
+      if (const auto c = parse_cmake(std::string_view(line).substr(at + 4)); !c.empty() && !c[0].args.empty() && std::find(c[0].args.begin(), c[0].args.end(), "IMPORTED") != c[0].args.end())
+        out += " \"" + c[0].args[0] + "\"";
+  return out;
 }
 
 std::set<std::pair<std::string, int>> ConsumerLab::executed(const PackageConfig& pkg, bool hint) {
@@ -286,7 +322,24 @@ std::vector<TargetBuild> ConsumerLab::build(const PackageConfig& pkg, const std:
   return out;
 }
 
-LookupBuild ConsumerLab::build_with_lookups(const PackageConfig& pkg, const std::string& target, bool hint) {
+// Words that a function or a loop of these files can take for the name of a
+// package that defines one of the missing targets.
+static std::set<std::string> possible_names(const std::vector<CMakeCommand>& commands, const std::vector<std::string>& missing) {
+  std::set<std::string> functions, out;
+  for (const auto& c : commands)
+    if ((c.name == "function" || c.name == "macro") && !c.args.empty()) functions.insert(lower(c.args[0]));
+  for (const auto& c : commands) {
+    const size_t first = c.name == "list" ? 2 : c.name == "set" || c.name == "foreach" ? 1 : functions.count(c.name) ? 0 : c.args.size();
+    for (size_t i = first; i < c.args.size(); ++i)
+      for (const auto& word : split(c.args[i], ';'))
+        for (const auto& m : missing)
+          if (std::all_of(word.begin(), word.end(), [](char x) { return name_char(x) || x == '-' || x == '+' || x == '.'; }) && lower(word).starts_with(lower(m.substr(0, m.find("::")))))
+            out.insert(word);
+  }
+  return out;
+}
+
+LookupBuild ConsumerLab::build_with_lookups(const PackageConfig& pkg, const std::string& target, bool hint, const std::vector<std::string>& missing) {
   const std::string mark = std::string(kMark) + "lookup|";
   std::vector<std::string> calls;
   // The package may add the folder of its own modules under the same condition.
@@ -295,19 +348,35 @@ LookupBuild ConsumerLab::build_with_lookups(const PackageConfig& pkg, const std:
     if (p.extension() == ".cmake" && p.filename().generic_string().starts_with("Find")) modules.insert(p.parent_path().generic_string());
   std::string first;
   for (const auto& m : modules) first += "list(APPEND CMAKE_MODULE_PATH \"" + m + "\")\n";
-  for (const auto& p : list_files(pkg.file.parent_path())) {
-    if (p.extension() != ".cmake") continue;
-    for (const auto& c : parse_cmake(read_file(p))) {
-      const bool find = c.name == "find_package" || c.name == "find_dependency";
-      if (!find && c.name != "pkg_check_modules" && c.name != "pkg_search_module") continue;
-      if (c.args.empty() || contains(c.args[0], "$") || lower(c.args[0]) == lower(pkg.name)) continue;
-      std::string call = (find ? "find_package" : c.name) + "(";
-      for (const auto& a : c.args)
-        if (!contains(a, "$") && a != "REQUIRED" && a != "QUIET") call += "\"" + replace_all(replace_all(a, "\\", "\\\\"), "\"", "\\\"") + "\" ";
-      call = find ? call + "QUIET)\nmessage(STATUS \"" + mark + c.args[0] + "|${" + c.args[0] + "_FOUND}|\")\n"
-                  : "if(COMMAND " + c.name + ")\n  " + call + ")\nendif()\n";
-      if (std::find(calls.begin(), calls.end(), call) == calls.end()) calls.push_back(call);
+  std::vector<CMakeCommand> commands;
+  for (const auto& p : list_files(pkg.file.parent_path()))
+    if (p.extension() == ".cmake")
+      for (auto& c : parse_cmake(read_file(p))) commands.push_back(std::move(c));
+  auto add = [&](const CMakeCommand& c, const std::string& name) {
+    if (contains(name, "$") || lower(name) == lower(pkg.name)) return;
+    const bool find = c.name == "find_package" || c.name == "find_dependency";
+    std::string call = (find ? "find_package" : c.name) + "(\"" + name + "\" ", parts;
+    bool in_parts = false, open = false;  // open if a variable has the names of the components
+    for (size_t i = 1; i < c.args.size(); ++i) {
+      const std::string& a = c.args[i];
+      in_parts = in_parts || a == "COMPONENTS";
+      open = open || (in_parts && contains(a, "$"));
+      if (!contains(a, "$") && a != "REQUIRED" && a != "QUIET") call += "\"" + replace_all(replace_all(a, "\\", "\\\\"), "\"", "\\\"") + "\" ";
     }
+    if (open)
+      for (const auto& m : missing)
+        if (const size_t end = m.find("::"); end != m.npos && lower(m.substr(0, end)) == lower(name)) parts += "\"" + m.substr(end + 2) + "\" ";
+    if (!parts.empty()) call += "OPTIONAL_COMPONENTS " + parts;
+    call = find ? call + "QUIET)\nmessage(STATUS \"" + mark + name + "|${" + name + "_FOUND}|\")\n"
+                : "if(COMMAND " + c.name + ")\n  " + call + ")\nendif()\n";
+    if (std::find(calls.begin(), calls.end(), call) == calls.end()) calls.push_back(call);
+  };
+  for (const auto& c : commands) {
+    const bool find = c.name == "find_package" || c.name == "find_dependency";
+    if ((!find && c.name != "pkg_check_modules" && c.name != "pkg_search_module") || c.args.empty()) continue;
+    add(c, c.args[0]);
+    if (find && contains(c.args[0], "$"))
+      for (const auto& name : possible_names(commands, missing)) add(c, name);
   }
   if (calls.empty()) return {};
   LookupBuild out{true, build(pkg, {target}, hint, false, {}, {}, first + join(calls, "")).front(), {}};

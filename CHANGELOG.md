@@ -1,5 +1,27 @@
 # Changes
 
+## 0.3.10
+
+False alarms that are gone:
+
+- `forgotten-dependency` for a target of a component if the config file has the name of the dependency, or of the parts of it that it asks for, in a variable, a loop or an argument of a function. It is under "Not checked" now, as `needs-components`.
+- `targets-not-included` if the config file itself defines the target, but only under a condition.
+
+Problems that were missed:
+
+- A target that a function in the config file makes, if it has no include folder, or has nothing but links to other targets. The first gave no result, the second was left out.
+- Any target with a name that the config file puts together, if CMake is 3.20.
+
+New notes, both `headers-unreachable`:
+
+- An installed header below `include` that no target leads to.
+- A header that consumers find only by a name with a version in it, such as `<toy-1.0/toy/toy.h>`, if the source has no such folder. The target probably gives `include` and not `include/toy-1.0`.
+
+Also changed:
+
+- The `documented-header` note covers names with a folder that only the installed files have.
+- `find-module-not-installed` instead of `package-broken` if the config file looks for the module with `QUIET` in a function.
+
 ## 0.3.9
 
 False alarms that are gone. Most of them were about packages with components, if the check was made without `--components`:

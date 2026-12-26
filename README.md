@@ -72,7 +72,7 @@ To check a static and a shared build in one go, add `--shared-and-static`. It bu
 
 ```yaml
 - uses: actions/checkout@v5
-- uses: Revengesuzuki/rsConsumer@v0.3.9
+- uses: Revengesuzuki/rsConsumer@v0.3.10
   with:
     cmake-args: |
       -DTOY_INSTALL=ON
@@ -108,11 +108,11 @@ Use `--allow-fixed-prefix` if your package is not meant to be moved.
 
 If a target fails only because it links to a broken one, the finding is about the broken one and names the other.
 
-Notes never change the exit code. They cover broken headers in folders such as `detail` or `experimental`, full paths to libraries on your machine, paths of your source folder in comments, macros, conditions and messages, packages that give their include folder only in a variable such as `TOY_INCLUDE_DIR`, headers that need a newer C++ standard than the package asks for, or a flag such as `-mavx2` or a precompiled header that only your own build has, the old install path in a CMake file, headers that stop with their own `#error` for everybody but the library, targets in a file that no config file includes, headers that find another header only in the include folder of a target they do not link to, and libraries that lack symbols which the library of a component defines.
+Notes never change the exit code. They cover broken headers in folders such as `detail` or `experimental`, full paths to libraries on your machine, paths of your source folder in comments, macros, conditions and messages, packages that give their include folder only in a variable such as `TOY_INCLUDE_DIR`, headers that need a newer C++ standard than the package asks for, or a flag such as `-mavx2` or a precompiled header that only your own build has, the old install path in a CMake file, headers that stop with their own `#error` for everybody but the library, targets in a file that no config file includes, headers that find another header only in the include folder of a target they do not link to, headers below `include` that no target leads to, headers that consumers find only by a name with a version in it, such as `<toy-1.0/toy/toy.h>`, and libraries that lack symbols which the library of a component defines.
 
 Headers that may have been forgotten are notes too, because some are left out on purpose. You see one when your README, manual or examples include a header that was not installed or that consumers find only by another path, when nearly everything around it was, or when its source file was compiled into the library. The note says if no CMake file mentions the header.
 
-Under "Not checked" you find what could not be tried here, for example a header that needs a library you do not have, or a target that the package loads only for a component. The same goes for a target whose dependency the package looks for only then. `--components` names components to ask for. A package that has no components is asked without them, and a name that the package refuses is "not checked", not a finding.
+Under "Not checked" you find what could not be tried here, for example a header that needs a library you do not have, or a target that the package loads only for a component or in a function that you have to call. The same goes for a target whose dependency the package looks for only then. `--components` names components to ask for. A package that has no components is asked without them, and a name that the package refuses is "not checked", not a finding.
 
 Exit code 0 means nothing was found in the targets that were tried. Exit code 2 means there is no result: the library did not build, it installed nothing, or no target could be tried.
 
@@ -145,7 +145,7 @@ The others did not configure, build or install here, ran out of time, or needed 
 
 The first five samples showed four false alarms, and in two more projects a wrong finding stood next to real ones. The rules were changed each time and the table is from after that. The last two samples showed none. The table was made with version 0.3.0, always with a Release build.
 
-Version 0.3.1 fixes false alarms that the samples could not show, for example with `-DCMAKE_BUILD_TYPE=Debug`. It was compared with 0.3.0 on 36 well-known libraries. The output was the same for 34 of them. In the other two, a note about a header that has an installed namesake is gone. Ten of these libraries were also checked as Debug builds: 0.3.0 had wrong findings for all ten, 0.3.1 has one finding, and that one is real. Version 0.3.2 gave the same output as 0.3.1 in all 46 of these runs. Versions 0.3.3 to 0.3.9 were tried on about 750 small packages written for that purpose, and on no real library. Still, expect an occasional false alarm on a project with an unusual layout.
+Version 0.3.1 fixes false alarms that the samples could not show, for example with `-DCMAKE_BUILD_TYPE=Debug`. It was compared with 0.3.0 on 36 well-known libraries. The output was the same for 34 of them. In the other two, a note about a header that has an installed namesake is gone. Ten of these libraries were also checked as Debug builds: 0.3.0 had wrong findings for all ten, 0.3.1 has one finding, and that one is real. Version 0.3.2 gave the same output as 0.3.1 in all 46 of these runs. Versions 0.3.3 to 0.3.10 were tried on about 950 small packages written for that purpose, and on no real library. Still, expect an occasional false alarm on a project with an unusual layout.
 
 ### Systems
 

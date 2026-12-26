@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <algorithm>
+#include <cctype>
 #include <map>
 #include <set>
 
@@ -9,6 +10,13 @@
 namespace {
 
 bool public_folder(const fs::path& p) { return any_part(p, {"include", "includes", "inc", "api"}); }
+
+// True for toy-1.0, but not for toy1 or utf8.
+bool has_version(const std::string& folder) {
+  for (size_t i = 1; i + 1 < folder.size(); ++i)
+    if (folder[i] == '.' && std::isdigit(static_cast<unsigned char>(folder[i - 1])) && std::isdigit(static_cast<unsigned char>(folder[i + 1]))) return true;
+  return false;
+}
 
 struct Count {
   size_t found = 0, missing = 0;
@@ -191,9 +199,12 @@ void check_documented_headers(const Workspace& ws, const CompileCommands& comman
     });
     bool done = moved != all.headers.end();
     // <toy.h> can mean several files, but a folder in the name says which one.
-    if (done && kind != Example && contains(name, "/"))
+    // The folder can also be one that only the installed files have.
+    if (kind != Example && contains(name, "/"))
       for (const auto& p : list_files(ws.prefix()))
-        if (p.filename() == moved->first.filename() && read_file(p) == read_file(ws.source_now() / moved->first)) {
+        if (done ? p.filename() == moved->first.filename() && read_file(p) == read_file(ws.source_now() / moved->first)
+                 : header_like(p) && same_or_below(p.lexically_relative(ws.prefix()).generic_string(), name)) {
+          done = true;
           elsewhere.push_back({Level::Note, "documented-header", "#include <" + name + ">",
                                "is what <source>/" + place + " tells users to write. The file is installed as <prefix>/" +
                                    p.lexically_relative(ws.prefix()).generic_string() + ", and consumers do not find it by that name.", {}});
@@ -267,6 +278,45 @@ bool check_no_headers(const Workspace& ws, Report& report) {
               "contain no header at all, but the source has " + std::to_string(count) +
                   (in_public.empty() ? "." : " in a public folder."), have});
   return true;
+}
+
+void check_unreachable_headers(const Workspace& ws, const CompileCommands& commands, const std::vector<fs::path>& installed, Report& report) {
+  if (!ws.own_prefix()) return;
+  const auto dirs = prefix_dirs(ws, commands);
+  std::vector<fs::path> real, sources;
+  for (const auto& d : dirs)
+    if (fs::is_directory(d)) real.push_back(real_path(d));
+  std::vector<fs::path> lost, versioned;
+  for (const auto& p : installed) {
+    if (!main_header(p)) continue;
+    const fs::path file = real_path(p);
+    fs::path below;  // the shortest path after #include
+    for (const auto& d : real)
+      if (is_inside(file, d))
+        if (const fs::path rel = file.lexically_relative(d); below.empty() || rel.generic_string().size() < below.generic_string().size()) below = rel;
+    if (below.empty()) {
+      lost.push_back(p);
+      continue;
+    }
+    fs::path without;
+    for (const auto& part : below)
+      if (!has_version(part.generic_string()) || part == below.filename()) without /= part;
+    if (without == below || std::any_of(dirs.begin(), dirs.end(), [&](const auto& d) { return is_file(d / without); })) continue;
+    if (sources.empty())
+      for (const auto& s : list_files(ws.source_now())) sources.push_back(s.lexically_relative(ws.source_now()));
+    auto in_source = [&](const fs::path& name) {
+      return std::any_of(sources.begin(), sources.end(), [&](const auto& s) { return same_or_below(s.generic_string(), name.generic_string()); });
+    };
+    if (in_source(without) && !in_source(below)) versioned.push_back(below);
+  }
+  auto more = [](size_t n) { return n > 1 ? " The same goes for " + std::to_string(n - 1) + " more." : std::string(); };
+  if (!lost.empty())
+    report.add({Level::Note, "headers-unreachable", "<prefix>/" + lost[0].lexically_relative(ws.prefix()).generic_string(),
+                "is installed, but no target gives consumers a folder that leads to it." + more(lost.size()), {}});
+  if (!versioned.empty())
+    report.add({Level::Note, "headers-unreachable", "#include <" + versioned[0].generic_string() + ">",
+                "is the only name by which consumers find this header. It has a version in it, and the source does not. A target probably has to "
+                "give the folder with the version." + more(versioned.size()), {}});
 }
 
 void check_left_behind(const Workspace& ws, const CompileCommands& commands, Report& report) {
