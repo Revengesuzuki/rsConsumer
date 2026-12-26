@@ -54,7 +54,7 @@ class ConsumerLab {
 
   // The same for one target, but the consumer also looks for everything that the
   // CMake files of the package look for, under a condition or not.
-  LookupBuild build_with_lookups(const PackageConfig& pkg, const std::string& target, bool hint);
+  LookupBuild build_with_lookups(const PackageConfig& pkg, const std::string& target, bool hint, const std::vector<std::string>& missing);
 
  private:
   fs::path new_project(const std::string& cmake, size_t sources);
@@ -64,6 +64,7 @@ class ConsumerLab {
   void start_from_empty_project(const fs::path& dir);
   RunResult configure(const fs::path& dir, const PackageConfig* pkg, bool hint, const std::vector<std::string>& more = {});
   std::string find_line(const PackageConfig& pkg) const;
+  std::string traced_targets(const PackageConfig& pkg, bool hint, std::vector<std::string> more);
 
   const std::vector<std::string>& msbuild_include_dirs();
 

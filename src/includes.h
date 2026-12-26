@@ -39,6 +39,10 @@ bool check_no_headers(const Workspace& ws, Report& report);
 // Source folders where nearly every header was installed, but not all.
 void check_left_behind(const Workspace& ws, const CompileCommands& commands, Report& report);
 
+// Installed headers that consumers cannot include, or only by a path with a
+// version that the source does not have.
+void check_unreachable_headers(const Workspace& ws, const CompileCommands& commands, const std::vector<fs::path>& installed, Report& report);
+
 // Compiles every public installed header alone. Those that need only one of the
 // explained sets of flags are not reported again.
 void check_headers_alone(const Workspace& ws, const CompileCommands& commands,
