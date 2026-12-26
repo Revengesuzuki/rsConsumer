@@ -1,5 +1,25 @@
 # Changes
 
+## 0.3.3
+
+False alarms that are gone:
+
+- `--components` with a name that the package refuses was `package-broken`. It is reported as not checked. An error inside of a component is still a finding.
+- `--components` in a prefix or project with a second package that has no components: that package was `package-broken`. It is asked without them now.
+- `target-broken` with a configuration of your own, such as `-DCMAKE_CONFIGURATION_TYPES=Profile`, and `wrong-include-dir` if the include folder has the name of the configuration.
+- `package-broken` or `target-broken` if the path of the temporary folder has a character that CMake cannot handle, such as `[`. There is no result now, and the message says why.
+- A `machine-path` note, and headers that were not checked, if the installed files name the prefix by a symbolic link.
+
+Also fixed:
+
+- On Windows the program stopped at once if a path had letters outside of ASCII, for example `ğ` in the name of the user. With MinGW, its assembler still needs letters that belong to the language of Windows.
+- With several configurations in one build folder, `needs-author-flags` could name the macro of another configuration, and `missing-header` a file from its folder.
+- With CMake 3.20 and Ninja, a generated header that was not installed and is included as `<name.h>` was reported as not checked. It is a `missing-header` finding.
+- `--prefix` did not say that a second version of a package in the prefix was not checked.
+- `--json` twice wrote only the last file. In the action, that left the output `json` without a file.
+
+New: `-G "Ninja Multi-Config"`.
+
 ## 0.3.2
 
 - Faster: CMake examines the compiler once for all small projects of a check, and no longer once for each. On Linux a small library takes about half the time.

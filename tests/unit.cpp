@@ -108,9 +108,28 @@ int main() {
   write_file(moved / "sub/dirs.rsp", "-I/a -isystem \"/b c\"");
   write_file(moved / "compile_commands.json",
              "[{\n  \"directory\": \"/old/build/sub\",\n  \"command\": \"g++ -DX @dirs.rsp @none.rsp -c x.cpp\",\n}]\n");
-  CHECK((read_compile_commands(moved / "compile_commands.json", "/old/build") ==
+  CHECK((read_compile_commands(moved / "compile_commands.json", "/old/build", "Release") ==
          std::vector<V>{{"g++", "-DX", "-I/a", "-isystem", "/b c", "@none.rsp", "-c", "x.cpp"}}));
+  write_file(moved / "compile_commands.json",
+             "[{\n  \"command\": \"g++ -DCMAKE_INTDIR=\\\\\\\"Debug\\\\\\\" -c x.cpp\",\n},\n"
+             "{\n  \"command\": \"g++ -DCMAKE_INTDIR=\\\\\\\"Release\\\\\\\" -O3 -c x.cpp\",\n}]\n");
+  CHECK((read_compile_commands(moved / "compile_commands.json", "/old/build", "Release") ==
+         std::vector<V>{{"g++", "-DCMAKE_INTDIR=\"Release\"", "-O3", "-c", "x.cpp"}}));
+  // CMake 3.20 with Ninja writes them like this.
+  write_file(moved / "compile_commands.json",
+             "[{\n  \"directory\": \"/old/build\",\n  \"command\": \"g++ -Igen -isystem x/y -I/a -c x.cpp\",\n}]\n");
+  CHECK((read_compile_commands(moved / "compile_commands.json", "/old/build", "Release") ==
+         std::vector<V>{{"g++", "-I/old/build/gen", "-isystem", "/old/build/x/y", "-I/a", "-c", "x.cpp"}}));
   fs::remove_all(moved);
+
+  // What cl writes on a western Windows for a folder with Turkish letters.
+  CHECK(valid_utf8("a\xe7 \xc3\xa7\xff") == "a? \xc3\xa7?");
+  CHECK(same_except_letters("c:/?ig/toy.h", "c:/\xc3\xa7\xc4\xb1g/toy.h"));
+  CHECK(!same_except_letters("c:/?ig/toy.h", "c:/\xc3\xa7\xc4\xb1g/tox.h"));
+  CHECK(!same_except_letters("c:/ab/toy.h", "c:/ac/toy.h"));
+  CHECK(!same_except_letters("c:/ab", "c:/\xc3\xa7"));
+  const MissingFile garbled = missing_file(valid_utf8("c:\\\xe7ig\\toy.h(3): fatal error C1083: Cannot open include file: 'part.h': No such file or directory"));
+  CHECK(garbled.name == "part.h" && garbled.number == 3);
 
   CHECK((targets_not_found("  The link interface of target \"A::a\" contains:\n\n    B::b\n\n  but the target was not\n  found.") == V{"B::b"}));
 

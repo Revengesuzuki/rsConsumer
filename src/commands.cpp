@@ -108,7 +108,8 @@ std::string_view include_option(std::string_view arg, bool msvc) {
 
 }  // namespace
 
-std::vector<std::vector<std::string>> read_compile_commands(const fs::path& p, const fs::path& build) {
+std::vector<std::vector<std::string>> read_compile_commands(const fs::path& p, const fs::path& build,
+                                                           const std::string& config) {
   std::vector<std::vector<std::string>> out;
   std::string directory, command;
   for (const auto& line : split_lines(read_file(p))) {
@@ -127,6 +128,21 @@ std::vector<std::vector<std::string>> read_compile_commands(const fs::path& p, c
       }
       args.push_back(without_short_name(std::move(a)));
     }
+    // CMake 3.20 with Ninja writes folders inside of the build folder relative to it.
+    for (size_t i = 1; i < args.size(); ++i) {
+      const size_t option = include_option(args[i], msvc_style(args)).size();
+      if (!option) continue;
+      const bool joined = args[i].size() > option;
+      if (!joined && ++i == args.size()) break;
+      const std::string folder = joined ? args[i].substr(option) : args[i];
+      if (!fs::path(folder).is_absolute() && !directory.empty())
+        args[i].replace(joined ? option : 0, args[i].npos, (fs::path(directory) / folder).generic_string());
+    }
+    // Ninja Multi-Config lists every file once for each configuration.
+    if (std::any_of(args.begin(), args.end(), [&](const auto& a) {
+          return a.starts_with("-DCMAKE_INTDIR=") && a != "-DCMAKE_INTDIR=\"" + config + "\"";
+        }))
+      continue;
     out.push_back(std::move(args));
   }
   return out;
@@ -169,7 +185,7 @@ std::vector<std::vector<std::string>> read_vcxproj(std::string_view text, const 
 
 std::vector<std::vector<std::string>> build_commands(const fs::path& build, const fs::path& original,
                                                      const std::string& config) {
-  if (fs::path json = build / "compile_commands.json"; fs::exists(json)) return read_compile_commands(json, original);
+  if (fs::path json = build / "compile_commands.json"; fs::exists(json)) return read_compile_commands(json, original, config);
   std::vector<fs::path> projects;
   std::string compiler;
   for (const auto& p : list_files(build)) {

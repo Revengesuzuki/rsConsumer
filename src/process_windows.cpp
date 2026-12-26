@@ -152,5 +152,7 @@ RunResult run(const std::vector<std::string>& args, const fs::path& cwd, int tim
   }
   TerminateJobObject(job.h, 1);  // also ends children that still hold the pipe
   reader.join();
+  // Programs without UTF-8 write in the code page of the system.
+  result.output = valid_utf8(result.output);
   return result;
 }

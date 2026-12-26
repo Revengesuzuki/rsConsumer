@@ -56,7 +56,7 @@ void ConsumerLab::write_project(const fs::path& dir, const std::string& cmake, s
 
 std::string ConsumerLab::find_line(const PackageConfig& pkg) const {
   std::string s = "find_package(" + pkg.name + " CONFIG REQUIRED";
-  if (!opt_.components.empty()) s += " COMPONENTS " + join(opt_.components, " ");
+  if (pkg.components && !opt_.components.empty()) s += " COMPONENTS " + join(opt_.components, " ");
   return s + ")\n";
 }
 
@@ -94,6 +94,7 @@ void ConsumerLab::start_from_empty_project(const fs::path& dir) {
     for (auto& a : settings()) args.push_back(std::move(a));
     if (auto r = run(args, empty, kConsumerTimeout); !r.ok())
       throw CheckStopped("an empty project does not configure with these settings, so no consumer can be tried" + ws_.pretty(reason(r)));
+    several_configs_ = several_configs(empty / "build");
   }
   // The paths in the cache can differ in the case of the drive letter, so
   // compare them from the name of the temporary folder on.
@@ -116,6 +117,8 @@ RunResult ConsumerLab::configure(const fs::path& dir, const PackageConfig* pkg, 
     if (a.starts_with("-DCMAKE_PREFIX_PATH=") || a.starts_with("-DCMAKE_PREFIX_PATH:"))
       if (const size_t eq = a.find('='); eq != a.npos) search += ";" + a.substr(eq + 1);
   args.push_back("-DCMAKE_PREFIX_PATH=" + search);
+  // The library was built in one configuration, and CMake would complain about the others.
+  if (several_configs_) args.push_back("-DCMAKE_CONFIGURATION_TYPES=" + ws_.config());
   if (pkg && hint) args.push_back("-D" + pkg->name + "_DIR=" + pkg->file.parent_path().generic_string());
   args.insert(args.end(), more.begin(), more.end());
   return run(args, dir, kConsumerTimeout);
@@ -154,6 +157,7 @@ Probe ConsumerLab::probe(const PackageConfig& pkg, const std::vector<std::string
     if (at == line.npos) continue;
     std::string_view rest = std::string_view(line).substr(at + kMark.size());
     if (rest.starts_with("config|")) {
+      p.config = fs::path(rest.substr(7)).lexically_relative(ws_.prefix());
       p.found = is_inside(fs::path(rest.substr(7)), ws_.prefix());
     } else if (rest.starts_with("variable|")) {
       const size_t end = rest.find('|', 9);
@@ -178,7 +182,7 @@ Probe ConsumerLab::probe(const PackageConfig& pkg, const std::vector<std::string
       bool ours = f[0] == "1";
       // Targets made by a function have no readable name in the files. They
       // still belong to this package if they point into the prefix.
-      for (const auto& d : t.include_dirs) ours = ours || is_inside(d, ws_.prefix());
+      for (const auto& d : t.include_dirs) ours = ours || ws_.in_prefix(d);
       if (ours) p.targets.push_back(std::move(t));
     }
   }

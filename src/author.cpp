@@ -25,13 +25,6 @@ std::string tail(const std::string& output, size_t lines) {
   return out;
 }
 
-// The generator decides this. CMAKE_CONFIGURATION_TYPES does not tell, because
-// some projects set it for every generator.
-bool several_configs(const fs::path& build) {
-  const std::string name = cache_value(build, "CMAKE_GENERATOR");
-  return contains(name, "Visual Studio") || contains(name, "Multi-Config") || contains(name, "Xcode");
-}
-
 bool sets(const std::vector<std::string>& args, std::string_view name) {
   for (const auto& a : args)
     if (a.starts_with("-D" + std::string(name) + "=") || a.starts_with("-D" + std::string(name) + ":"))
@@ -67,6 +60,15 @@ Workspace::Workspace(const Options& opt) : opt_(opt) {
   if (!opt.source.empty() && is_inside(tmp, real_path(opt.source)))
     throw CheckStopped("the temporary folder " + tmp.generic_string() +
                        " is inside the source folder. Set TMPDIR to another place.");
+  // CMake takes these for patterns, lists, variables or escapes, also in files
+  // that it writes itself.
+  constexpr const char* special = "[];\"$\\|<>";
+  if (tmp.generic_string().find_first_of(special) != std::string::npos)
+    throw CheckStopped("CMake cannot work in the temporary folder " + tmp.generic_string() +
+                       ", because of a special character in its path. Set TMPDIR to another place.");
+  if (!opt.prefix.empty() && real_path(opt.prefix).generic_string().find_first_of(special) != std::string::npos)
+    throw CheckStopped("CMake cannot load packages from " + real_path(opt.prefix).generic_string() +
+                       ", because of a special character in the path.");
   root_ = make_temp_folder(tmp);
   // Compilers that are killed leave their temporary files behind. Keep those
   // in our folder too.
@@ -190,6 +192,11 @@ void Workspace::arrange(Layout layout) {
 std::string Workspace::config() const {
   const std::string type = build_type(opt_);
   return type.empty() ? "Release" : type;
+}
+bool Workspace::in_prefix(const fs::path& p) const {
+  if (is_inside(p, prefix())) return true;
+  std::error_code ec;
+  return !own_ && p.is_absolute() && fs::exists(p, ec) && is_inside(real_path(p), prefix());
 }
 fs::path Workspace::prefix() const { return own_ && layout_ == Layout::Moved ? moved_ : prefix0_; }
 fs::path Workspace::source_now() const { return layout_ == Layout::AuthorTree ? src0_ : hidden_ / "src"; }

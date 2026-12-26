@@ -59,6 +59,39 @@ std::string lower(std::string_view s) {
 
 bool contains(std::string_view s, std::string_view part) { return s.find(part) != s.npos; }
 
+size_t utf8_length(std::string_view s, size_t i) {
+  const auto c = static_cast<unsigned char>(s[i]);
+  if (c < 0x80) return 1;
+  const size_t n = c >= 0xc2 && c < 0xe0 ? 2 : c >= 0xe0 && c < 0xf0 ? 3 : c >= 0xf0 && c < 0xf5 ? 4 : 0;
+  if (!n || i + n > s.size()) return 0;
+  for (size_t k = 1; k < n; ++k)
+    if ((static_cast<unsigned char>(s[i + k]) & 0xc0) != 0x80) return 0;
+  // No overlong forms, surrogates or values above U+10FFFF.
+  const auto d = static_cast<unsigned char>(s[i + 1]);
+  return (c == 0xe0 && d < 0xa0) || (c == 0xed && d >= 0xa0) || (c == 0xf0 && d < 0x90) || (c == 0xf4 && d >= 0x90) ? 0 : n;
+}
+
+std::string valid_utf8(std::string_view s) {
+  std::string out;
+  for (size_t i = 0; i < s.size();) {
+    const size_t n = utf8_length(s, i);
+    out += n ? s.substr(i, n) : "?";
+    i += n ? n : 1;
+  }
+  return out;
+}
+
+bool same_except_letters(std::string_view written, std::string_view exact) {
+  size_t i = 0, k = 0;
+  while (i < written.size() && k < exact.size()) {
+    const size_t n = utf8_length(exact, k);
+    if (n < 2 && written[i] != exact[k]) return false;
+    i += std::max<size_t>(utf8_length(written, i), 1);
+    k += std::max<size_t>(n, 1);
+  }
+  return i == written.size() && k == exact.size();
+}
+
 std::string replace_all(std::string s, std::string_view from, std::string_view to) {
   if (from.empty()) return s;
   for (size_t at = 0; (at = s.find(from, at)) != s.npos; at += to.size())

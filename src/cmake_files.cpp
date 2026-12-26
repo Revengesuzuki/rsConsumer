@@ -197,6 +197,13 @@ std::string cache_value(const fs::path& build, std::string_view name) {
   return {};
 }
 
+// CMAKE_CONFIGURATION_TYPES does not tell, because some projects set it for
+// every generator.
+bool several_configs(const fs::path& build) {
+  const std::string name = cache_value(build, "CMAKE_GENERATOR");
+  return contains(name, "Visual Studio") || contains(name, "Multi-Config") || contains(name, "Xcode");
+}
+
 std::vector<std::string> disabled_install_options(const fs::path& build) {
   std::vector<std::string> out;
   for (const auto& line : split_lines(read_file(build / "CMakeCache.txt"))) {
