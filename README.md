@@ -27,7 +27,7 @@ rsConsumer is a command line tool for C++ libraries that install a CMake package
 3. For every package and every target it exports, a small project calls `find_package`, links the target and builds.
 4. If one of them fails, it is tried again at the old path, then with the source and build folders back. This separates a broken package from one that only works in its original place.
 5. The `#include` lines of the installed headers are followed. When a header asks for a file you have but did not install, the compiler has to confirm it before it is reported.
-6. Every object of a static library is linked, which shows symbols that a forgotten private dependency should define. On Linux every shared library is linked too, so that the linker looks for the libraries it needs.
+6. Every object of a static library is linked, which shows symbols that a forgotten private dependency should define. That includes library files that a target only names, by path or with `-L` and `-l`. On Linux every shared library is linked too, so that the linker looks for the libraries it needs.
 7. The headers users start from, at most 25 of them, are compiled with a consumer's flags. If one fails and your own `-D` or `-std` flags fix it, your package forgot to pass them on.
 
 Your source folder is only read. Building a project runs whatever its CMake files and install scripts contain, so check only code you would build anyway.
@@ -50,7 +50,7 @@ Options for the library go after `--`:
 rsconsumer check path/to/library -- -DTOY_INSTALL=ON -DCMAKE_PREFIX_PATH=/opt/deps
 ```
 
-The small projects get the same compiler, toolchain, build type and places to look for dependencies, but not the options of the library. A relative place in `CMAKE_PREFIX_PATH` or a `*_DIR` starts in the folder of the library, as in CMake. With `--prefix` it starts in the current folder.
+The small projects get the same compiler, toolchain, system, build type and places to look for dependencies, but not the options of the library. An option that your toolchain file mentions, such as the name of a board, reaches them too. A relative place in `CMAKE_PREFIX_PATH` or a `*_DIR` starts in the folder of the library, as in CMake. With `--prefix` it starts in the current folder.
 
 One build type is checked at a time. It is Release, or what you give as `-DCMAKE_BUILD_TYPE` after `--`, also with generators that keep several in one build folder.
 
@@ -74,7 +74,7 @@ To check a static and a shared build in one go, add `--shared-and-static`. It bu
 
 ```yaml
 - uses: actions/checkout@v5
-- uses: Revengesuzuki/rsConsumer@v0.3.10
+- uses: Revengesuzuki/rsConsumer@v0.3.11
   with:
     cmake-args: |
       -DTOY_INSTALL=ON
@@ -100,8 +100,8 @@ These make the exit code 1:
 | `find-module-not-installed` | The package needs the project's own `FindX.cmake`, which stayed behind |
 | `wrong-include-dir` | A target names an include folder that is not there |
 | `library-not-found` | A target, or on Linux a shared library, needs a library that is not there or that the linker cannot find |
-| `package-broken`, `target-broken` | It fails in some other way, with CMake's or the compiler's message |
-| `undefined-symbols` | A static library, or on Linux a shared one, uses functions that nothing in the package defines |
+| `package-broken`, `target-broken` | It fails in some other way, with CMake's or the compiler's message. Also if the file of an imported program is not there |
+| `undefined-symbols` | A static library, or on Linux a shared one, uses functions that nothing in the package defines. Also if a target names static libraries in an order in which GNU's linker does not find them |
 | `needs-author-flags` | A header compiles only with a macro from your own build |
 | `leaked-path` | An installed CMake or pkg-config file uses the path of your source or build folder, or an `#include` line does |
 | `fixed-prefix`, `needs-author-tree` | It works or finds its files only at the old path, or only beside your source and build folders |
@@ -110,7 +110,7 @@ Use `--allow-fixed-prefix` if your package is not meant to be moved.
 
 If a target fails only because it links to a broken one, the finding is about the broken one and names the other.
 
-Notes never change the exit code. They cover broken headers in folders such as `detail` or `experimental`, full paths to libraries on your machine, paths of your source folder in comments, macros, conditions and messages, packages that give their include folder only in a variable such as `TOY_INCLUDE_DIR`, headers that need a newer C++ standard than the package asks for, or a flag such as `-mavx2` or a precompiled header that only your own build has, the old install path in a CMake file, headers that stop with their own `#error` for everybody but the library, targets in a file that no config file includes, headers that find another header only in the include folder of a target they do not link to, headers below `include` that no target leads to, headers that consumers find only by a name with a version in it, such as `<toy-1.0/toy/toy.h>`, and libraries that lack symbols which the library of a component defines.
+Notes never change the exit code. They cover broken headers in folders such as `detail` or `experimental`, full paths to libraries on your machine, paths of your source folder in comments, macros, conditions and messages, packages that give their include folder only in a variable such as `TOY_INCLUDE_DIR`, headers that need a newer C++ standard than the package asks for, or a flag such as `-mavx2` or a precompiled header that only your own build has, the old install path in a CMake file, headers that stop with their own `#error` for everybody but the library, targets in a file that no config file includes, headers that find another header only in the include folder of a target they do not link to, headers below `include` that no target leads to, headers that consumers find only by a name with a version in it, such as `<toy-1.0/toy/toy.h>`, libraries that lack symbols which the library of a component defines, library files that need each other, so that no order is right for the linker, and libraries with Fortran in them, which need its runtime libraries.
 
 Headers that may have been forgotten are notes too, because some are left out on purpose. You see one when your README, manual or examples include a header that was not installed or that consumers find only by another path, when nearly everything around it was, or when its source file was compiled into the library. The note says if no CMake file mentions the header.
 
@@ -147,7 +147,7 @@ The others did not configure, build or install here, ran out of time, or needed 
 
 The first five samples showed four false alarms, and in two more projects a wrong finding stood next to real ones. The rules were changed each time and the table is from after that. The last two samples showed none. The table was made with version 0.3.0, always with a Release build.
 
-Version 0.3.1 fixes false alarms that the samples could not show, for example with `-DCMAKE_BUILD_TYPE=Debug`. It was compared with 0.3.0 on 36 well-known libraries. The output was the same for 34 of them. In the other two, a note about a header that has an installed namesake is gone. Ten of these libraries were also checked as Debug builds: 0.3.0 had wrong findings for all ten, 0.3.1 has one finding, and that one is real. Version 0.3.2 gave the same output as 0.3.1 in all 46 of these runs. Versions 0.3.3 to 0.3.10 were tried on about 950 small packages written for that purpose, and on no real library. Still, expect an occasional false alarm on a project with an unusual layout.
+Version 0.3.1 fixes false alarms that the samples could not show, for example with `-DCMAKE_BUILD_TYPE=Debug`. It was compared with 0.3.0 on 36 well-known libraries. The output was the same for 34 of them. In the other two, a note about a header that has an installed namesake is gone. Ten of these libraries were also checked as Debug builds: 0.3.0 had wrong findings for all ten, 0.3.1 has one finding, and that one is real. Version 0.3.2 gave the same output as 0.3.1 in all 46 of these runs. Versions 0.3.3 to 0.3.11 were tried on about 1250 small packages written for that purpose, and on no real library. Still, expect an occasional false alarm on a project with an unusual layout.
 
 ### Systems
 
@@ -201,7 +201,9 @@ CMake's own [VERIFY_INTERFACE_HEADER_SETS](https://cmake.org/cmake/help/latest/p
 - The symbols of a static library are checked only if the linker can read all of its objects. It cannot, for example, if Clang built it with link-time optimization and GNU's linker is used. That is reported as not checked.
 - What a shared library needs is checked only on Linux with GNU's linker. The other linkers that were tried, lld and gold, say nothing if a library is missing.
 - If the headers of a dependency are in a folder that the compiler searches by itself, such as `/usr/include`, every consumer here finds them. A dependency that should be `PUBLIC` is then not noticed.
-- Nothing is run. A library that builds and links but behaves differently for consumers looks fine here.
+- Nothing is run. A library that builds and links but behaves differently for consumers looks fine here. That goes for installed programs too, and for functions of the package that call a program which was not installed.
+- Library files that a target names are not looked at with Visual Studio, or if they are named only in `INTERFACE_LINK_OPTIONS`. With `--prefix` the name of the file has to contain the name of the package.
+- The small projects are written in C++. Headers of a C library that are no C++ are compiled as C. Fortran module files are not checked.
 - The dependencies of your library have to be installed. A dependency that is missing on this machine, or here only in a wrong version, is reported as not checked.
 - CMake cannot work in a folder with one of the characters `[ ] ; " $ \ | < >` in its path. If the temporary folder or the folder after `--prefix` is one, there is no result.
 - The install step is refused if one of CMake's install rules writes outside the temporary folder. Custom install scripts are not inspected.
