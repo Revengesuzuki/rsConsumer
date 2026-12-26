@@ -19,6 +19,13 @@ struct Case {
   std::function<bool(const fs::path&)> after;  // extra check, gets the source folder
 };
 
+// The assembler of MinGW only takes letters that the language of Windows has.
+#ifdef __MINGW32__
+const char* const kLetters = " \u00e7\u00f6\u00fc (\u00df)";
+#else
+const char* const kLetters = " \u00e7\u0131\u011f (\u0130\u015f)";
+#endif
+
 const std::string kHead = "cmake_minimum_required(VERSION 3.20)\nproject(toy VERSION 1.0 LANGUAGES CXX)\n";
 const std::string kInstall =
     "install(DIRECTORY include/ DESTINATION include)\n"
@@ -98,6 +105,14 @@ std::map<std::string, Case> cases() {
                                        kInstall + kInstallConfig},
                 {"include/toy/part.h", "#pragma once\n#include <toy/version.h>\n"}}),
       1, {"[missing-header]", "<build>/gen/toy/version.h"}, {}, {}, {}};
+
+  // <version.h> without a folder is the project's own only if its build found it.
+  c["generated_header_missing_by_name"] = {
+      toy_with({{"CMakeLists.txt", kHead + "file(WRITE ${CMAKE_BINARY_DIR}/gen/toyversion.h \"#define V 1\\n\")\n" + kStatic +
+                                       "target_include_directories(toy PUBLIC $<BUILD_INTERFACE:${CMAKE_BINARY_DIR}/gen>)\n" +
+                                       kInstall + kInstallConfig},
+                {"include/toy/part.h", "#pragma once\n#include <toyversion.h>\n"}}),
+      1, {"[missing-header]", "<build>/gen/toyversion.h"}, {}, {}, {}};
 
   // The author's build has one more include folder than the consumer gets.
   c["wrong_include_path"] = {
@@ -563,6 +578,59 @@ std::map<std::string, Case> cases() {
 
   c["components_not_given"] = {components, 2, {"[needs-components] find_package(toy)", "--components"}, {"Findings"}, {}, {}};
 
+  // A misspelled name on the command line is not the fault of the package.
+  Files strict = components;
+  strict["CMakeLists.txt"] = replace_all(strict["CMakeLists.txt"], "install(FILES toyConfig.cmake ",
+                                         "include(CMakePackageConfigHelpers)\n"
+                                         "configure_package_config_file(toyConfig.cmake gen/toyConfig.cmake INSTALL_DESTINATION lib/cmake/toy)\n"
+                                         "install(FILES ${CMAKE_BINARY_DIR}/gen/toyConfig.cmake ");
+  strict["toyConfig.cmake"] = "@PACKAGE_INIT@\nif(NOT toy_FIND_COMPONENTS)\n  set(toy_FIND_COMPONENTS core)\nendif()\n"
+                              "if(\"core\" IN_LIST toy_FIND_COMPONENTS)\n  " + kConfig + "  set(toy_core_FOUND 1)\nendif()\n"
+                              "if(\"broken\" IN_LIST toy_FIND_COMPONENTS)\n  include(\"${CMAKE_CURRENT_LIST_DIR}/toybrokenTargets.cmake\")\nendif()\n"
+                              "check_required_components(toy)\n";
+  c["component_named"] = {strict, 0, {"Nothing found in 1 target."}, {"Not checked"}, {"--components", "core"}, {}};
+  c["component_unknown"] = {strict, 2, {"[component-not-found] find_package(toy)", "core,nope", "No target could be tried"}, {"Findings"}, {"--components", "core,nope"}, {}};
+  c["component_unknown_no_default"] = {
+      toy_with({{"toyConfig.cmake", "if(NOT \"core\" IN_LIST toy_FIND_COMPONENTS)\n  set(toy_FOUND 0)\n"
+                                    "  set(toy_NOT_FOUND_MESSAGE \"the only component is core\")\n  return()\nendif()\n" + kConfig}}),
+      2, {"[component-not-found] find_package(toy)", "the only component is core"}, {"Findings"}, {"--components", "nope"}, {}};
+  c["component_broken"] = {strict, 1, {"[package-broken] find_package(toy)", "toybrokenTargets.cmake"}, {}, {"--components", "core,broken"}, {}};
+  // The second package knows no components and refuses all of them.
+  Files second = strict;
+  second["CMakeLists.txt"] += "configure_package_config_file(utilConfig.cmake gen/utilConfig.cmake INSTALL_DESTINATION lib/cmake/util)\n"
+                              "install(FILES ${CMAKE_BINARY_DIR}/gen/utilConfig.cmake DESTINATION lib/cmake/util)\n"
+                              "add_library(util INTERFACE)\ntarget_include_directories(util INTERFACE $<INSTALL_INTERFACE:include>)\n"
+                              "install(TARGETS util EXPORT utilTargets)\ninstall(EXPORT utilTargets NAMESPACE util:: DESTINATION lib/cmake/util)\n";
+  second["utilConfig.cmake"] = "@PACKAGE_INIT@\ninclude(\"${CMAKE_CURRENT_LIST_DIR}/utilTargets.cmake\")\ncheck_required_components(util)\n";
+  c["package_without_components"] = {second, 0, {"Nothing found in 2 targets."}, {"Not checked"}, {"--components", "core"}, {}};
+  c["nobody_knows_components"] = {second, 0, {"Nothing found in 1 target.", "[component-not-found]"}, {"Findings"},
+                                  {"--package", "util", "--components", "core"}, {}};
+
+  // Several configurations in one build folder, and only one of them counts.
+  const std::vector<std::string> multi{"-G", "Ninja Multi-Config"};
+  auto debug = multi;
+  debug.insert(debug.end(), {"--", "-DCMAKE_BUILD_TYPE=Debug"});
+  Files per_config = toy_with({{"CMakeLists.txt", kHead + kStatic + "target_compile_definitions(toy PRIVATE $<$<CONFIG:Release>:TOY_SIZE=4> $<$<CONFIG:Debug>:TOY_SIZE=8>)\n" +
+                                                      kInstall + kInstallConfig},
+                               {"include/toy/toy.h", "#pragma once\nstruct Toy { int x[TOY_SIZE]; };\nint toy();\n"}});
+  c["configs_macro_forgotten"] = {per_config, 1, {"[needs-author-flags] #include <toy/toy.h>", "compiles with -DTOY_SIZE=4,"}, {}, multi, {}};
+  c["configs_macro_forgotten_debug"] = {per_config, 1, {"[needs-author-flags] #include <toy/toy.h>", "compiles with -DTOY_SIZE=8,"}, {}, debug, {}};
+  per_config["CMakeLists.txt"] = replace_all(per_config["CMakeLists.txt"], "PRIVATE $", "PUBLIC $");
+  c["healthy_configs"] = {per_config, 0, {"Nothing found"}, {"Not checked", "Notes"}, multi, {}};
+  c["healthy_configs_debug"] = {per_config, 0, {"Nothing found"}, {"Not checked", "Notes"}, debug, {}};
+  c["healthy_own_config"] = {toy(), 0, {"Nothing found"}, {}, {"-G", "Ninja Multi-Config", "--", "-DCMAKE_CONFIGURATION_TYPES=Profile", "-DCMAKE_BUILD_TYPE=Profile"}, {}};
+  c["configs_header_missing"] = {
+      toy_with({{"CMakeLists.txt", kHead + "file(GENERATE OUTPUT ${CMAKE_BINARY_DIR}/$<CONFIG>/toy/version.h CONTENT \"#pragma once\\n\")\n" + kStatic +
+                                       "target_include_directories(toy PUBLIC $<BUILD_INTERFACE:${CMAKE_BINARY_DIR}/$<CONFIG>>)\n" + kInstall + kInstallConfig},
+                {"include/toy/part.h", "#pragma once\n#include <toy/version.h>\n"}}),
+      1, {"[missing-header]", "<build>/Release/toy/version.h"}, {"<build>/Debug"}, multi, {}};
+
+  // Only one configuration is installed here, and nobody asks for the others.
+  c["healthy_folder_per_config"] = {
+      toy_with({{"CMakeLists.txt", replace_all(replace_all(kHead + kStatic + kInstall + kInstallConfig, "INSTALL_INTERFACE:include", "INSTALL_INTERFACE:include/$<CONFIG>"),
+                                               "DESTINATION include)", "DESTINATION include/$<CONFIG>)")}}),
+      0, {"Nothing found"}, {"Not checked", "Notes"}, multi, {}};
+
   c["package_without_targets"] = {
       toy_with({{"CMakeLists.txt", kHead + "add_library(toy STATIC toy.cpp)\ntarget_include_directories(toy PRIVATE include)\ninstall(TARGETS toy)\n"
                                        "install(DIRECTORY include/ DESTINATION include)\n" + kInstallConfig},
@@ -585,9 +653,11 @@ std::map<std::string, Case> cases() {
       0, {"[config-file] <prefix>/lib/cmake/toy/partConfig.cmake"}, {"Findings"}, {}, {}};
 
   c["options"] = {c["missing_header"].files, 1, {"::error title=missing-header::", "[missing-header]"}, {"rsconsumer: building"},
-                  {"--quiet", "--jobs", "1", "--timeout", "250", "--package", "toy", "--annotations", "--json", "@SOURCE@/../out.json"},
+                  {"--quiet", "--jobs", "1", "--timeout", "250", "--package", "toy", "--annotations", "--json", "@SOURCE@/../out.json",
+                   "--json", "@SOURCE@/../second.json"},
                   [](const fs::path& src) {
                     const std::string json = read_file(src.parent_path() / "out.json");
+                    if (read_file(src.parent_path() / "second.json") != json) return false;  // the action adds one itself
                     return contains(json, "\"exit_code\": 1") && contains(json, "\"kind\": \"missing-header\"") &&
                            contains(json, "\"format\": 1") && contains(json, "\"no_result_because\": null");
                   }};
@@ -604,12 +674,30 @@ std::map<std::string, Case> cases() {
   c["closed_pipe"] = {toy(), 0, {}, {}, {}, {}};
 
   c["prefix_with_space"] = {toy(), 0, {"Nothing found"}, {}, {}, {}};
+  // CMake reads [1] as a pattern, and that is not the fault of the package.
+  c["odd_temp_folder"] = {toy(), 2, {"the temporary folder", "Set TMPDIR"}, {"Findings"}, {}, {}};
+  // Letters outside of ASCII.
+  c["healthy_letters"] = {toy(), 0, {"Nothing found"}, {"Not checked", "Notes"}, {}, {}};
+  c["letters_missing_header"] = {
+      toy_with({{"CMakeLists.txt", kHead + kStatic + "install(FILES include/toy/toy.h DESTINATION include/toy)\n"
+                                   "install(EXPORT toyTargets NAMESPACE toy:: DESTINATION lib/cmake/toy)\n" + kInstallConfig}}),
+      1, {"[missing-header] #include <toy/toy.h>", "<source>/include/toy/part.h"}, {}, {}, {}};
 
   c["source_untouched"] = {toy(), 0, {"Nothing found"}, {}, {}, [](const fs::path& src) {
                              return list_files(src).size() == toy().size();
                            }};
 
   c["prefix_mode"] = {toy(), 0, {}, {}, {}, {}};
+  // Debug and Release beside each other in one prefix.
+  c["prefix_two_builds"] = {toy_with({{"CMakeLists.txt", kHead + kStatic + "set_target_properties(toy PROPERTIES DEBUG_POSTFIX d)\n" + kInstall + kInstallConfig}}),
+                            0, {}, {}, {}, {}};
+  // find_package loads only one of them.
+  c["prefix_two_versions"] = {toy_with({{"CMakeLists.txt", replace_all(kHead + kStatic + kInstall + kInstallConfig, "lib/cmake/toy", "lib/cmake/toy-$ENV{TOY_VERSION}")}}),
+                              0, {}, {}, {}, {}};
+  // The files know the prefix by the name of a symbolic link.
+  c["prefix_by_link"] = {toy_with({{"CMakeLists.txt", replace_all(kHead + kStatic + kInstall + kInstallConfig, "INSTALL_INTERFACE:include",
+                                                                 "INSTALL_INTERFACE:${CMAKE_INSTALL_PREFIX}/include")}}),
+                         0, {}, {}, {}, {}};
   return c;
 }
 
@@ -629,9 +717,9 @@ int main(int argc, char** argv) {
   const Case& c = it->second;
 
   fs::path dir = make_temp_folder(fs::canonical(fs::temp_directory_path()));
-  if (name == "prefix_with_space") {
-    fs::rename(dir, dir.string() + " with space");
-    dir += " with space";
+  if (std::string more = name == "prefix_with_space" ? " with space" : name == "odd_temp_folder" ? " [1]" : contains(name, "letters") ? kLetters : ""; !more.empty()) {
+    fs::rename(dir, dir.string() + more);
+    dir += more;
   }
   const fs::path src = dir / "toy", tmp = dir / "tmp";
   fs::create_directories(tmp);
@@ -643,7 +731,51 @@ int main(int argc, char** argv) {
   if (name == "healthy") fs::permissions(src / "toy.cpp", fs::perms::owner_read | fs::perms::group_read | fs::perms::others_read);
 
   std::vector<std::string> args{tool, "check", src.string()};
-  if (name == "prefix_mode") {
+  // Installs the library in p, without rsconsumer.
+  auto install = [&](const fs::path& p, const std::string& type) {
+    set_env("DESTDIR", "");
+    const std::string b = (dir / ("b" + type)).string();
+    RunResult r = run({"cmake", "-S", src.string(), "-B", b, "-DCMAKE_INSTALL_PREFIX=" + p.string(), "-DCMAKE_BUILD_TYPE=" + type}, dir, 100);
+    if (r.ok()) r = run({"cmake", "--build", b, "--config", type}, dir, 100);
+    if (r.ok()) r = run({"cmake", "--install", b, "--config", type}, dir, 100);
+    return r;
+  };
+  if (name == "prefix_two_builds") {
+    const fs::path p = dir / "installed";
+    for (const char* type : {"Debug", "Release"})
+      if (auto r = install(p, type); !r.ok()) return fail("the toy library does not install", r.output);
+    for (const char* type : {"Debug", "Release"}) {
+      RunResult r = run({tool, "check", "--prefix", p.string(), "--", std::string("-DCMAKE_BUILD_TYPE=") + type}, dir, 200);
+      if (r.code != 0 || !contains(r.output, "Nothing found in 1 target.") || contains(r.output, "not checked")) return fail(std::string("healthy prefix, ") + type, r.output);
+    }
+    for (const auto& f : list_files(p / "lib"))
+      if (f.stem().string().ends_with("toyd")) fs::remove(f);
+    RunResult r = run({tool, "check", "--prefix", p.string()}, dir, 200);
+    if (r.code != 1 || !contains(r.output, "[package-broken] find_package(toy)")) return fail("the Debug library is gone", r.output);
+  } else if (name == "prefix_two_versions") {
+    const fs::path p = fs::canonical(dir) / "installed";
+    for (const char* version : {"1.0", "2.0"}) {
+      set_env("TOY_VERSION", version);
+      if (auto r = install(p, "Release"); !r.ok()) return fail("the toy library does not install", r.output);
+    }
+    RunResult r = run({tool, "check", "--prefix", p.string()}, dir, 200);
+    if (r.code != 0 || !contains(r.output, "Nothing found in 1 target. 1 thing not checked.") || !contains(r.output, "[config-file] <prefix>/lib/cmake/toy-"))
+      return fail("two versions", r.output);
+    for (const std::string version : {"1.0", "2.0"}) {
+      fs::remove(p / ("lib/cmake/toy-" + version) / "toyTargets.cmake");
+      r = run({tool, "check", "--prefix", p.string(), "--", "-Dtoy_DIR=" + (p / ("lib/cmake/toy-" + version)).generic_string()}, dir, 200);
+      if (r.code != 1 || !contains(r.output, "[package-broken] find_package(toy)")) return fail("broken version " + version, r.output);
+    }
+  } else if (name == "prefix_by_link") {
+    fs::create_directory(dir / "toy-1.0");
+    fs::create_directory_symlink("toy-1.0", dir / "toy-link");
+    if (auto r = install(dir / "toy-link", "Release"); !r.ok()) return fail("the toy library does not install", r.output);
+    fs::rename(dir / "toy-1.0/lib", dir / "toy-1.0/lib64");
+    fs::create_directory_symlink("lib64", dir / "toy-1.0/lib");
+    RunResult r = run({tool, "check", "--prefix", (dir / "toy-link").string()}, dir, 200);
+    if (r.code != 0 || !contains(r.output, "followed the #include lines of 2") || !contains(r.output, "Nothing found in 1 target.") || contains(r.output, "not checked") || contains(r.output, "Notes"))
+      return fail("healthy prefix behind a link", r.output);
+  } else if (name == "prefix_mode") {
     fs::path p = dir / "installed";
     set_env("DESTDIR", "");
     RunResult r = run({"cmake", "-S", src.string(), "-B", (dir / "b").string(), "-DCMAKE_INSTALL_PREFIX=" + p.string()}, dir, 100);

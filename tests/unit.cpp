@@ -108,8 +108,18 @@ int main() {
   write_file(moved / "sub/dirs.rsp", "-I/a -isystem \"/b c\"");
   write_file(moved / "compile_commands.json",
              "[{\n  \"directory\": \"/old/build/sub\",\n  \"command\": \"g++ -DX @dirs.rsp @none.rsp -c x.cpp\",\n}]\n");
-  CHECK((read_compile_commands(moved / "compile_commands.json", "/old/build") ==
+  CHECK((read_compile_commands(moved / "compile_commands.json", "/old/build", "Release") ==
          std::vector<V>{{"g++", "-DX", "-I/a", "-isystem", "/b c", "@none.rsp", "-c", "x.cpp"}}));
+  write_file(moved / "compile_commands.json",
+             "[{\n  \"command\": \"g++ -DCMAKE_INTDIR=\\\\\\\"Debug\\\\\\\" -c x.cpp\",\n},\n"
+             "{\n  \"command\": \"g++ -DCMAKE_INTDIR=\\\\\\\"Release\\\\\\\" -O3 -c x.cpp\",\n}]\n");
+  CHECK((read_compile_commands(moved / "compile_commands.json", "/old/build", "Release") ==
+         std::vector<V>{{"g++", "-DCMAKE_INTDIR=\"Release\"", "-O3", "-c", "x.cpp"}}));
+  // CMake 3.20 with Ninja writes them like this.
+  write_file(moved / "compile_commands.json",
+             "[{\n  \"directory\": \"/old/build\",\n  \"command\": \"g++ -Igen -isystem x/y -I/a -c x.cpp\",\n}]\n");
+  CHECK((read_compile_commands(moved / "compile_commands.json", "/old/build", "Release") ==
+         std::vector<V>{{"g++", "-I/old/build/gen", "-isystem", "/old/build/x/y", "-I/a", "-c", "x.cpp"}}));
   fs::remove_all(moved);
 
   CHECK((targets_not_found("  The link interface of target \"A::a\" contains:\n\n    B::b\n\n  but the target was not\n  found.") == V{"B::b"}));
