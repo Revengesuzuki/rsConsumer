@@ -189,9 +189,12 @@ void check_includes(const Workspace& ws, const CompileCommands& commands, Report
       // A folder that the user has named is not the package's to pass on.
       bool named = false;
       for (const char* flags : {"CMAKE_CXX_FLAGS", "CMAKE_C_FLAGS"}) {
-        auto given = shell_split(cache_value(ws.build_now(), flags));
+        auto given = split_flags(cache_value(ws.build_now(), flags));
         given.insert(given.begin(), c.front());
-        for (const auto& d : include_dirs(given)) named = named || d.lexically_normal() == outside;
+        for (const auto& d : include_dirs(given)) {
+          std::error_code ec;  // the same folder can have two names, for example a short one on Windows
+          named = named || fs::equivalent(d, outside, ec);
+        }
       }
       if (named) continue;
       std::vector<fs::path> files{now(fs::path(c.back()).lexically_normal())};

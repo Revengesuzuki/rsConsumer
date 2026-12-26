@@ -17,6 +17,9 @@ std::vector<std::vector<std::string>> read_compile_commands(const fs::path& p, c
 std::vector<std::vector<std::string>> read_vcxproj(std::string_view text, const std::string& compiler,
                                                    const std::string& config);
 
+// Splits options such as those in CMAKE_CXX_FLAGS in the way of this system.
+std::vector<std::string> split_flags(std::string_view flags);
+
 // True for cl and clang-cl.
 bool msvc_style(const std::vector<std::string>& command);
 
