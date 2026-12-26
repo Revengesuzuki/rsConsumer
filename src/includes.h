@@ -44,6 +44,7 @@ void check_left_behind(const Workspace& ws, const CompileCommands& commands, Rep
 void check_unreachable_headers(const Workspace& ws, const CompileCommands& commands, const std::vector<fs::path>& installed, Report& report);
 
 // Compiles every public installed header alone. Those that need only one of the
-// explained sets of flags are not reported again.
-void check_headers_alone(const Workspace& ws, const CompileCommands& commands,
-                         const std::vector<std::vector<std::string>>& explained, Report& report);
+// explained sets of flags are not reported again. If packages has names, only
+// headers with such a name, or in a folder with it, surely belong to them.
+void check_headers_alone(const Workspace& ws, const CompileCommands& commands, const std::vector<std::vector<std::string>>& explained,
+                         const std::vector<std::string>& packages, Report& report);

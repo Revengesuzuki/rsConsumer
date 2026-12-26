@@ -346,9 +346,14 @@ void check_other_targets_headers(const Workspace& ws, const CompileCommands& com
   report.add(std::move(f));
 }
 
-void check_headers_alone(const Workspace& ws, const CompileCommands& commands,
-                         const std::vector<std::vector<std::string>>& explained, Report& report) {
+void check_headers_alone(const Workspace& ws, const CompileCommands& commands, const std::vector<std::vector<std::string>>& explained,
+                         const std::vector<std::string>& packages, Report& report) {
   const Compiler cc{ws};
+  auto somebody_elses = [&](const fs::path& rel) {
+    const std::string first = lower((rel.has_parent_path() ? *rel.begin() : rel.stem()).generic_string());
+    return !packages.empty() && std::none_of(packages.begin(), packages.end(), [&](const auto& p) { return lower(p) == first; });
+  };
+  std::vector<std::string> unclear;
   std::set<fs::path> done;
   for (const auto& d : prefix_dirs(ws, commands))
     for (const auto& h : list_files(d)) {
@@ -386,8 +391,19 @@ void check_headers_alone(const Workspace& ws, const CompileCommands& commands,
       } else if (!missing_file(output).name.empty()) {
         continue;  // check_includes has already dealt with it
       }
-      report.add(std::move(f));
+      if (somebody_elses(rel))
+        unclear.push_back(f.subject);
+      else
+        report.add(std::move(f));
     }
+  if (unclear.empty()) return;
+  const size_t count = unclear.size();
+  if (count > 8) {
+    unclear.resize(8);
+    unclear.push_back("and " + std::to_string(count - 8) + " more");
+  }
+  report.add({Level::Unchecked, "header-not-standalone", std::to_string(count) + (count == 1 ? " header" : " headers"),
+              std::string(count == 1 ? "does" : "do") + " not compile alone, but may belong to another package in this prefix.", unclear});
 }
 
 namespace {
