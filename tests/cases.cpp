@@ -1111,6 +1111,17 @@ std::map<std::string, Case> cases() {
                                "install(FILES netConfig.cmake DESTINATION lib/cmake/net)\n";
   two_sets["toyConfig.cmake"] = kConfig;
   two_sets["netConfig.cmake"] = "include(\"${CMAKE_CURRENT_LIST_DIR}/netTargets.cmake\")\n";
+  c["prefix_one_of_two_packages"] = {two_sets, 0, {}, {}, {}, {}};
+  c["prefix_one_of_two_packages"].files["include/net/list.h"] = "#pragma once\nstd::vector<int> list();\n";
+  c["prefix_one_of_two_packages"].files["netConfig.cmake"] = "include(CMakeFindDependencyMacro)\nfind_dependency(toy)\n" + two_sets["netConfig.cmake"];
+  c["other_package_forgotten"] = {two_sets, 1, {"[forgotten-dependency] target net::net", "Package Dep defines it, so a find_dependency(Dep) call"}, {}, {}, {}};
+  c["other_package_forgotten"].files = toy_with({{"CMakeLists.txt", kHead + "find_package(Dep REQUIRED PATHS ${CMAKE_SOURCE_DIR}/deps)\n" + kStatic + "add_library(net STATIC net.cpp)\ntarget_link_libraries(net PUBLIC Dep::dep)\ninstall(TARGETS net EXPORT netTargets)\n"
+                                                             "install(EXPORT netTargets NAMESPACE net:: DESTINATION lib/cmake/net)\ninstall(FILES netConfig.cmake DESTINATION lib/cmake/net)\ninstall(FILES deps/DepConfig.cmake DESTINATION lib/cmake/Dep)\n" + kInstall + kInstallConfig},
+                                                 {"deps/DepConfig.cmake", "add_library(Dep::dep INTERFACE IMPORTED)\n"}, {"net.cpp", "int net() { return 3; }\n"},
+                                                 {"netConfig.cmake", two_sets["netConfig.cmake"]}});
+  c["version_file_refuses"] = {toy_with({{"CMakeLists.txt", kHead + kStatic + kInstall + kInstallConfig + "install(FILES toyConfigVersion.cmake DESTINATION lib/cmake/toy)\n"},
+                                         {"toyConfigVersion.cmake", "set(PACKAGE_VERSION 1.0)\nset(PACKAGE_VERSION_UNSUITABLE TRUE)\n"}}),
+                               1, {"[package-broken] find_package(toy)", "its version file refuses"}, {"fails while loading"}, {}, {}};
   c["other_package_not_looked_for"] = {two_sets, 1, {"[forgotten-dependency] find_package(net)", "a find_dependency(toy) call is probably missing"}, {}, {}, {}};
 
   two_sets["netConfig.cmake"] = "include(\"${CMAKE_CURRENT_LIST_DIR}/../toyy/toyConfig.cmake\")\ninclude(\"${CMAKE_CURRENT_LIST_DIR}/netTargets.cmake\")\n";
@@ -1147,6 +1158,9 @@ std::map<std::string, Case> cases() {
   const std::string no_export = replace_all(kStatic, " EXPORT toyTargets", "") + "install(DIRECTORY include/ DESTINATION include)\n" + kInstallConfig;
   Files made = toy_with({{"CMakeLists.txt", kHead + no_export}, {"toyConfig.cmake", by_function(" INTERFACE_INCLUDE_DIRECTORIES \"${root}/include\"")}});
   c["healthy_target_by_function"] = {made, 0, {"Nothing found in 1 target."}, {"Not checked", "Notes"}, {"--headers"}, {}};
+  c["library_of_unknown_type"] = {made, 1, {"[undefined-symbols] target toy::toy", "is a static library", "1 finding."}, {}, {}, {}};
+  c["library_of_unknown_type"].files["toyConfig.cmake"] = replace_all(made["toyConfig.cmake"], "STATIC IMPORTED", "UNKNOWN IMPORTED");
+  c["library_of_unknown_type"].files["toy.cpp"] = "int gone();\nint toy() { return gone(); }\n";
   made["toyConfig.cmake"] = by_function("");
   c["target_by_function_without_folder"] = {made, 1, {"[headers-unreachable]", "no target gives consumers an include folder"}, {"no-targets"}, {}, {}};
   made["toyConfig.cmake"] = "if(TOY_STATIC)\n  add_library(toy::toy STATIC IMPORTED)\nendif()\n";
@@ -1281,6 +1295,13 @@ static int run_case(int argc, char** argv) {
     set_env("CMAKE_PREFIX_PATH", "");
     RunResult r = run({tool, "check", "--prefix", "installed", "--", "-DCMAKE_PREFIX_PATH=deps", "-DCMAKE_TOOLCHAIN_FILE=toy/chain.cmake"}, dir, 200);
     if (r.code != 0 || !contains(r.output, "Nothing found in 1 target.") || contains(r.output, "not checked")) return fail("relative paths", r.output);
+  } else if (name == "prefix_one_of_two_packages") {
+    const std::string p = (dir / "installed").string();
+    if (auto r = install(p, "Release"); !r.ok()) return fail("the toy library does not install", r.output);
+    RunResult r = run({tool, "check", "--prefix", p, "--package", "toy", "--headers"}, dir, 200);
+    if (r.code != 0 || !contains(r.output, "Nothing found in 1 target.") || !contains(r.output, "may belong to another package")) return fail("a header of the other package", r.output);
+    r = run({tool, "check", "--prefix", p, "--package", "net", "--headers"}, dir, 200);
+    if (r.code != 1 || !contains(r.output, "[header-not-standalone] #include <net/list.h>") || contains(r.output, "toy::toy (package")) return fail("a header of the package", r.output);
   } else if (name == "prefix_inner_folder") {
     const fs::path p = fs::canonical(dir) / "installed";
     if (auto r = install(p, "Release"); !r.ok()) return fail("the toy library does not install", r.output);
