@@ -110,11 +110,25 @@ Decisions from this round:
 - A header of the library that is also in a system folder is not enough. An older copy of the library may be installed there.
 - Tests on Windows run three times: MSVC with Ninja, MSVC with project files (11 tests, because each takes a minute), MinGW with Ninja. That is 18 minutes. The workflow can be started for one system.
 
+## State on 26 December 2026, version 0.3.1
+
+Done: the audit of the code and the README. Each mistake got a test that failed with 0.3.0 first. The changelog lists them.
+
+Decisions from this round:
+
+- A package that gives its include folder only in `Foo_INCLUDE_DIR` gets a note, `headers-unreachable`. It works for consumers who read its manual, so it is no finding. The name in capitals counts too. The headers are then checked with that folder. If the folder does not exist, it stays a finding, and the evidence shows the value.
+- `--config` goes to `cmake --install` only for generators with several configurations. With the others CMake knows what it built, and a wrong name silently leaves out files. All samples were Release builds, so none of them showed this.
+- The consumers get only settings that everything in a program has to share: compiler, toolchain, system, build type, sanitizers, `-stdlib`. Other flags stay with the library, otherwise a forgotten macro would not show.
+- A dependency in the wrong version says something about this machine, not about the package. It is reported as not checked.
+- A `$<LINK_ONLY:...>` in the links of a static library is a real link.
+- If an installed header has the name that the README asks for, nothing is said about another header of that name.
+- Four more tests run with Visual Studio's project files, so 15. The workflow now takes 24 minutes on Windows and 3 on macOS.
+- `-G` accepts Makefiles, Ninja and Visual Studio. The README said that Xcode works with fewer checks, and nobody had tried it.
+
 Next, in this order:
 
-1. A library whose package sets only `Foo_INCLUDE_DIR` and whose targets give no include folder is accepted. Decide if that should be a note.
-2. An audit of the whole code and of every sentence in the README.
-3. From 21 January only checks and bug fixes, last release on 23 January.
+1. Until 20 January: another random sample with 0.3.1, half of it as Debug builds, to see if the new rules give false alarms.
+2. From 21 January only checks and bug fixes, last release on 23 January.
 
 ## Build and layout
 

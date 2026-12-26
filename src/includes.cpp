@@ -69,9 +69,9 @@ HeaderGraph read_graph(const Workspace& ws, const CompileCommands& commands) {
   for (const auto& h : g.headers)
     for (const auto& inc : include_lines(read_file(h))) {
       fs::path target;
-      if (inc.quoted && fs::exists(h.parent_path() / inc.name)) target = h.parent_path() / inc.name;
+      if (inc.quoted && is_file(h.parent_path() / inc.name)) target = h.parent_path() / inc.name;
       for (const auto& d : all_dirs)
-        if (target.empty() && fs::exists(d / inc.name)) target = d / inc.name;
+        if (target.empty() && is_file(d / inc.name)) target = d / inc.name;
       if (target.empty()) {
         g.holes.push_back({h, inc});
       } else {
@@ -106,7 +106,7 @@ void check_includes(const Workspace& ws, const CompileCommands& commands, Report
   const auto& included_by = graph.included_by;
   std::vector<HeaderGraph::Hole> holes;
   for (const auto& hole : graph.holes)
-    if (std::none_of(system.begin(), system.end(), [&](const fs::path& d) { return fs::exists(d / hole.include.name); }))
+    if (std::none_of(system.begin(), system.end(), [&](const fs::path& d) { return is_file(d / hole.include.name); }))
       holes.push_back(hole);
   if (holes.empty()) return;
 
@@ -144,7 +144,7 @@ void check_includes(const Workspace& ws, const CompileCommands& commands, Report
     // project's only if the author's build would have found it.
     if (!hole.include.quoted && !contains(hole.include.name, "/") &&
         std::none_of(author_dirs.begin(), author_dirs.end(),
-                     [&](const fs::path& d) { return fs::exists(d / hole.include.name); })) {
+                     [&](const fs::path& d) { return is_file(d / hole.include.name); })) {
       have.clear();
       elsewhere.clear();
     }
@@ -250,18 +250,20 @@ void check_headers_alone(const Workspace& ws, const CompileCommands& commands, R
 
 namespace {
 
-// The -std and -D flags of the author's own C++ files, most common set first.
+// The -std and -D flags of the author's own files, most common set first. The
+// headers are compiled as C++, so C files give only their macros.
 std::vector<std::vector<std::string>> author_flags(const Workspace& ws) {
   std::map<std::vector<std::string>, int> sets;
-  for (const auto& c : build_commands(ws.build_now(), ws.build())) {
-    if (c.empty() || lower(fs::path(c.back()).extension().generic_string()) == ".c") continue;
+  for (const auto& c : build_commands(ws.build_now(), ws.build(), ws.config())) {
+    if (c.empty()) continue;
+    const bool c_file = lower(fs::path(c.back()).extension().generic_string()) == ".c";
     std::set<std::string> flags;
     const bool msvc = msvc_style(c);
     for (size_t i = 0; i < c.size(); ++i) {
-      if (c[i].starts_with("-std=") || (c[i].starts_with("-D") && c[i].size() > 2)) flags.insert(c[i]);
+      if ((c[i].starts_with("-std=") && !c_file) || (c[i].starts_with("-D") && c[i].size() > 2)) flags.insert(c[i]);
       if (c[i] == "-D" && i + 1 < c.size()) flags.insert("-D" + c[i + 1]);
       if (msvc && c[i].starts_with("/D") && c[i].size() > 2) flags.insert("-D" + c[i].substr(2));
-      if (msvc && c[i].size() > 1 && (c[i][0] == '/' || c[i][0] == '-'))
+      if (msvc && !c_file && c[i].size() > 1 && (c[i][0] == '/' || c[i][0] == '-'))
         for (std::string_view name : {"std:", "Zc:", "permissive-", "utf-8"})
           if (std::string_view(c[i]).substr(1).starts_with(name)) flags.insert("/" + c[i].substr(1));
     }

@@ -12,6 +12,8 @@ Findings
       > CMake Error at <prefix>/lib/cmake/toy/toyTargets.cmake:61 (set_target_properties):
       >   The link interface of target "toy::toy" contains:
       >     Threads::Threads
+[...]
+1 finding. 1 thing not checked.
 ```
 
 That library compiled and installed without a warning. The first person to write `find_package(toy)` gets the error above, because the author's own build had already found Threads and nobody else's has.
@@ -26,7 +28,7 @@ rsConsumer is a command line tool for C++ libraries that install a CMake package
 4. If one of them fails, it is tried again at the old path, then with the source and build folders back. This separates a broken package from one that only works in its original place.
 5. The `#include` lines of the installed headers are followed. When a header asks for a file you have but did not install, the compiler has to confirm it before it is reported.
 6. Every object of a static library is linked, which shows symbols that a forgotten private dependency should define.
-7. The headers users start from are compiled with a consumer's flags. If one fails and your own `-D` or `-std` flags fix it, your package forgot to pass them on.
+7. The headers users start from, at most 25 of them, are compiled with a consumer's flags. If one fails and your own `-D` or `-std` flags fix it, your package forgot to pass them on.
 
 Your source folder is only read. Building a project runs whatever its CMake files and install scripts contain, so check only code you would build anyway.
 
@@ -48,6 +50,8 @@ Options for the library go after `--`:
 rsconsumer check path/to/library -- -DTOY_INSTALL=ON -DCMAKE_PREFIX_PATH=/opt/deps
 ```
 
+The small projects get the same compiler, toolchain, build type and places to look for dependencies, but not the options of the library.
+
 A library that is already installed can be checked where it is. It is not moved, and without the source a missing header cannot be told apart from somebody else's, so this finds less:
 
 ```sh
@@ -64,7 +68,7 @@ To check a static and a shared build in one go, add `--shared-and-static`. It bu
 
 ```yaml
 - uses: actions/checkout@v5
-- uses: Revengesuzuki/rsConsumer@v0.3.0
+- uses: Revengesuzuki/rsConsumer@v0.3.1
   with:
     cmake-args: |
       -DTOY_INSTALL=ON
@@ -72,7 +76,7 @@ To check a static and a shared build in one go, add `--shared-and-static`. It bu
       --shared-and-static
 ```
 
-Both inputs take one argument per line. Findings appear as annotations on the run and fail the job. Set `fail: false` to only show them. Install the library's own dependencies in an earlier step. The outputs `exit-code` and `json` are there for later steps.
+Both inputs take one argument per line. Findings appear as annotations on the run and fail the job. Set `fail: false` to only show them. The job still fails if there is no result. Install the library's own dependencies in an earlier step. The outputs `exit-code` and `json` are there for later steps.
 
 ## What it reports
 
@@ -83,7 +87,7 @@ These make the exit code 1:
 | `forgotten-dependency` | A target links to another target that the package never looks for |
 | `missing-header` | An installed header includes a file that was not installed, or is at another path |
 | `headers-unreachable` | Headers are installed, but linking to the library does not give their folder |
-| `no-headers` | Nothing that looks like a header was installed, and the source has public ones |
+| `no-headers` | No header and no C++20 module was installed, and the source has public headers |
 | `documented-header` | Your README tells users to include a header that was not installed, and no CMake file mentions it |
 | `config-not-found` | `find_package` does not look where the config file is, or does not accept its name |
 | `no-config-file`, `targets-not-included` | The targets are exported, but nothing loads them |
@@ -92,12 +96,12 @@ These make the exit code 1:
 | `package-broken`, `target-broken` | It fails in some other way, with CMake's or the compiler's message |
 | `undefined-symbols` | A static library uses functions that nothing in the package defines |
 | `needs-author-flags` | A header compiles only with a macro from your own build |
-| `leaked-path` | An installed file contains the path of your source or build folder |
+| `leaked-path` | An installed CMake or pkg-config file uses the path of your source or build folder, or an `#include` line does |
 | `fixed-prefix`, `needs-author-tree` | It works or finds its files only at the old path, or only beside your source and build folders |
 
 Use `--allow-fixed-prefix` if your package is not meant to be moved.
 
-Notes never change the exit code. They cover broken headers in folders such as `detail` or `experimental`, full paths to libraries on your machine, and headers that need a newer C++ standard than the package asks for.
+Notes never change the exit code. They cover broken headers in folders such as `detail` or `experimental`, full paths to libraries on your machine, paths of your source folder in comments and macros, packages that give their include folder only in a variable such as `TOY_INCLUDE_DIR`, and headers that need a newer C++ standard than the package asks for.
 
 Headers that may have been forgotten are notes too, because some are left out on purpose. You see one when your README, manual or examples include a header that was not installed, when nearly everything around it was, or when its source file was compiled into the library. The note says if no CMake file mentions the header.
 
@@ -105,7 +109,7 @@ Under "Not checked" you find what could not be tried here, for example a header 
 
 Exit code 0 means nothing was found in the targets that were tried. Exit code 2 means there is no result: the library did not build, it installed nothing, or no target could be tried.
 
-`--headers` also compiles every public header alone. It is off because many good libraries have headers that are not meant to be used that way.
+`--headers` also compiles every public header alone, and reports `header-not-standalone` for those that fail. It is off because many good libraries have headers that are not meant to be used that way.
 
 ## Tried on real projects
 
@@ -119,15 +123,17 @@ Seven random samples of C++ projects were checked on Linux with GCC 13. The firs
 
 The others did not configure, build or install here, ran out of time, or needed a dependency that was missing. The findings of all 82 projects were looked at by hand and the problem was real in each one. In 64 of them a separate consumer, which rsConsumer did not write, failed as well.
 
-The first five samples showed four false alarms, and in two more projects a wrong finding stood next to real ones. The rules were changed each time and the table is from after that. The last two samples showed none. Still, expect an occasional false alarm on a project with an unusual layout.
+The first five samples showed four false alarms, and in two more projects a wrong finding stood next to real ones. The rules were changed each time and the table is from after that. The last two samples showed none. The table was made with version 0.3.0, always with a Release build.
+
+Version 0.3.1 fixes false alarms that the samples could not show, for example with `-DCMAKE_BUILD_TYPE=Debug`. It was compared with 0.3.0 on 36 well-known libraries. The output was the same for 34 of them. In the other two, a note about a header that has an installed namesake is gone. Ten of these libraries were also checked as Debug builds: 0.3.0 had wrong findings for all ten, 0.3.1 has one finding, and that one is real. Still, expect an occasional false alarm on a project with an unusual layout.
 
 ### Systems
 
 | System | What was run |
 |---|---|
-| Linux, GCC 13 and Clang 18, CMake 3.20, 3.28 and 4.2 | The tests, and the samples above with GCC 13 and CMake 3.28 or 3.31 |
+| Linux, GCC 13 and Clang 18, CMake 3.20, 3.28 and 4.5 | The tests, and the samples above with GCC 13 and CMake 3.28 or 3.31 |
 | macOS 15, Apple Clang 17 | The tests |
-| Windows Server 2025, Visual Studio 2026 (MSVC 19.52) | The tests with Ninja, 11 of them also with Visual Studio's own project files |
+| Windows Server 2025, Visual Studio 2026 (MSVC 19.52) | The tests with Ninja, 15 of them also with Visual Studio's own project files |
 | Windows Server 2025, MinGW GCC 15 | The tests with Ninja, one healthy library with Makefiles |
 
 The GitHub Action was run on `ubuntu-24.04`, `macos-15` and `windows-2025`, on a healthy library and on one without its header.
@@ -161,13 +167,15 @@ Dropping a compile feature or a macro from the package was tried 43 times and ne
 
 ## Other tools
 
-If you can add a check to your own CMake files, look at KDE's [ECMInstalledLibraryCheck](https://api.kde.org/ecm/module/ECMInstalledLibraryCheck.html) first. You list the public headers, and it builds a consumer with one source file for each. It can also test version macros and compile definitions, which rsConsumer does not. It does not move the prefix, so it can miss a path that still exists on your machine.
+If you can add a check to your own CMake files, look at KDE's [ECMInstalledLibraryCheck](https://api.kde.org/ecm/module/ECMInstalledLibraryCheck.html) first. You list the public headers, and it builds a consumer with one source file for each. It can also test version macros and compile definitions, which rsConsumer does not. Its manual says nothing about moving the installed files, so it can miss a path that still exists on your machine.
 
-CMake's own [VERIFY_INTERFACE_HEADER_SETS](https://cmake.org/cmake/help/latest/prop_tgt/VERIFY_INTERFACE_HEADER_SETS.html) compiles the headers in your header sets alone, before anything is installed.
+CMake's own [VERIFY_INTERFACE_HEADER_SETS](https://cmake.org/cmake/help/latest/prop_tgt/VERIFY_INTERFACE_HEADER_SETS.html) compiles each header in your header sets alone. It works in the build folder and looks at no installed file.
 
 ## Limits
 
-- Headers are checked with GCC, Clang and Visual Studio's compiler, and with the Makefiles, Ninja and Visual Studio generators. With another generator, such as Xcode, steps 5 and 7 are left out and reported as not checked. NMake and clang-cl have not been tried.
+- Headers are checked with GCC, Clang and Visual Studio's compiler, and with the Makefiles, Ninja and Visual Studio generators. `-G` accepts no other generator. NMake and clang-cl have not been tried.
+- Only the folder you name is copied. A library that needs files from outside of it, for example through a symbolic link, does not build here, and there is no result.
+- C++20 modules are not checked. A library that installs only modules is linked, and nothing more.
 - Nothing is run. A library that builds and links but behaves differently for consumers looks fine here.
 - The dependencies of your library have to be installed. A dependency that is missing on this machine is reported as not checked.
 - The install step is refused if one of CMake's install rules writes outside the temporary folder. Custom install scripts are not inspected.

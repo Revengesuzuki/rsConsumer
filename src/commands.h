@@ -8,7 +8,7 @@
 // files if CMake wrote them for Visual Studio. original is the path the folder
 // had when CMake ran.
 std::vector<std::vector<std::string>> build_commands(const fs::path& build, const fs::path& original,
-                                                     const std::string& config = "Release");
+                                                     const std::string& config);
 
 std::vector<std::vector<std::string>> read_compile_commands(const fs::path& p, const fs::path& build);
 

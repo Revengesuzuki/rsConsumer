@@ -18,6 +18,11 @@ bool main_header(const fs::path& p) {
   return e == ".h" || e == ".hh" || e == ".hpp" || e == ".hxx" || e == ".h++";
 }
 
+bool module_file(const fs::path& p) {
+  std::string e = lower(p.extension().generic_string());
+  return e == ".cppm" || e == ".ixx" || e == ".ccm" || e == ".cxxm" || e == ".c++m" || e == ".mxx" || e == ".mpp";
+}
+
 bool header_like(const fs::path& p) {
   std::string e = lower(p.extension().generic_string());
   return main_header(p) || e == ".inl" || e == ".ipp" || e == ".tpp" || e == ".tcc" || e == ".txx" ||
@@ -51,17 +56,26 @@ std::vector<IncludeLine> include_lines(std::string_view text) {
   int number = 0;
   for (const auto& line : split_lines(text)) {
     ++number;
-    // Remove block comments. Strings do not matter, an #include line has none.
+    // Remove comments, but not what looks like one in a string or in <a//b.h>.
     std::string s;
-    for (size_t i = 0; i < line.size(); ++i) {
+    char close = 0;
+    for (size_t i = number == 1 && line.starts_with("\xef\xbb\xbf") ? 3 : 0; i < line.size(); ++i) {
       if (comment) {
         if (line.compare(i, 2, "*/") == 0) comment = false, ++i;
+      } else if (close) {
+        s += line[i];
+        if (line[i] == close)
+          close = 0;
+        else if (line[i] == '\\' && close == '"' && i + 1 < line.size())
+          s += line[++i];
       } else if (line.compare(i, 2, "/*") == 0) {
         comment = true;
         ++i;
-      } else if (line.compare(i, 2, "//") == 0 && !contains(s, "<") && !contains(s, "\"")) {
+      } else if (line.compare(i, 2, "//") == 0) {
         break;
       } else {
+        if (line[i] == '"') close = '"';
+        if (line[i] == '<' && trim(s).starts_with("#")) close = '>';
         s += line[i];
       }
     }
@@ -98,7 +112,7 @@ std::set<fs::path> prefix_dirs(const Workspace& ws, const CompileCommands& comma
 std::set<fs::path> author_include_dirs(const Workspace& ws) {
   std::set<fs::path> out;
   if (!ws.own_prefix()) return out;
-  for (const auto& c : build_commands(ws.build_now(), ws.build()))
+  for (const auto& c : build_commands(ws.build_now(), ws.build(), ws.config()))
     for (const auto& d : include_dirs(c)) {
       if (is_inside(d, ws.build())) out.insert(ws.build_now() / d.lexically_relative(ws.build()));
       if (is_inside(d, ws.source())) out.insert(ws.source_now() / d.lexically_relative(ws.source()));

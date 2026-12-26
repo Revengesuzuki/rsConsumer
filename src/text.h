@@ -29,5 +29,8 @@ bool mentions_path(std::string_view text, std::string_view path);
 // Lexical check, no symlinks are followed.
 bool is_inside(const fs::path& child, const fs::path& parent);
 
+// False for a folder, unlike fs::exists.
+bool is_file(const fs::path& p);
+
 // All regular files below root, sorted. Symlinked directories are not entered.
 std::vector<fs::path> list_files(const fs::path& root);

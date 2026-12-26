@@ -12,6 +12,9 @@ struct CMakeCommand {
 // Reads commands without evaluating them. Variables stay as ${NAME}.
 std::vector<CMakeCommand> parse_cmake(std::string_view text);
 
+// The text without its comments. Lines keep their numbers.
+std::string cmake_code(std::string_view text);
+
 struct ExportedTarget {
   std::string name;
   fs::path file;

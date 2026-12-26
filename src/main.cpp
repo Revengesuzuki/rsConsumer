@@ -30,8 +30,8 @@ options:
   --version
   --help
 
-CMAKE_ARGS go to the library. Compiler, toolchain and *_ROOT, *_DIR and
-CMAKE_PREFIX_PATH settings also go to the consumers.
+CMAKE_ARGS go to the library. The consumers get the settings for the compiler,
+the toolchain and the build type, and CMAKE_PREFIX_PATH, *_ROOT and *_DIR.
 
 exit code: 0 nothing found, 1 findings, 2 no result
 )";
@@ -52,6 +52,29 @@ struct Output {
   std::string json;
   bool annotations = false;
 };
+
+// Writes the arguments one way: "-D X=1" as "-DX=1" and --toolchain as a
+// variable. The consumers are in other folders, so they need the full path of
+// the toolchain file.
+std::vector<std::string> plain_cmake_args(const std::vector<std::string>& args, const fs::path& source) {
+  constexpr std::string_view chain = "-DCMAKE_TOOLCHAIN_FILE";
+  std::vector<std::string> out;
+  for (size_t i = 0; i < args.size(); ++i) {
+    std::string a = args[i];
+    const bool more = i + 1 < args.size();
+    if (more && (a == "-D" || a == "-A" || a == "-T"))
+      a += args[++i];
+    else if (more && a == "--toolchain")
+      a = std::string(chain) + "=" + fs::absolute(args[++i]).generic_string();
+    else if (a.starts_with("--toolchain="))
+      a = std::string(chain) + "=" + fs::absolute(a.substr(12)).generic_string();
+    if (const size_t eq = a.find('='); eq != a.npos && (a.starts_with(std::string(chain) + "=") || a.starts_with(std::string(chain) + ":")))
+      if (const fs::path file = source / a.substr(eq + 1); !source.empty() && is_file(file))
+        a = std::string(chain) + "=" + fs::absolute(file).generic_string();
+    out.push_back(std::move(a));
+  }
+  return out;
+}
 
 Options parse(const std::vector<std::string>& args, Output& output) {
   Options o;
@@ -104,6 +127,7 @@ Options parse(const std::vector<std::string>& args, Output& output) {
   if (!o.generator.empty() && !contains(o.generator, "Makefiles") && o.generator != "Ninja" &&
       !o.generator.starts_with("Visual Studio "))
     bad_usage("only the Makefiles, Ninja and Visual Studio generators are supported");
+  o.cmake_args = plain_cmake_args(o.cmake_args, o.source);
   for (const auto& a : o.cmake_args)
     for (std::string_view no : {"-S", "-B", "-G", "--preset", "--install-prefix", "-DCMAKE_INSTALL_PREFIX", "-DCMAKE_STAGING_PREFIX"})
       if (a.starts_with(no)) bad_usage(a + " cannot be passed on, rsconsumer chooses the folders and -G goes before --");

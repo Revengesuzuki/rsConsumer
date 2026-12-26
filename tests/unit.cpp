@@ -47,6 +47,9 @@ int main() {
   CHECK(inc.size() == 3 && inc[1].name == "b/c.h" && inc[1].quoted && inc[1].line == 2);
   CHECK(inc.size() == 3 && inc[2].name == "d.h" && inc[2].line == 5);
 
+  inc = include_lines("\xef\xbb\xbf#include <a.h> // see src/*.h\nconst char* glob = \"/*.h\";\n#include <b//c.h> /* x */\n");
+  CHECK(inc.size() == 2 && inc[0].name == "a.h" && inc[1].name == "b//c.h" && inc[1].line == 3);
+
   V command{"g++", "-DX", "-I/a", "-isystem", "/b", "-o", "x.o", "-c", "x.cpp"};
   CHECK((compile_flags(command) == V{"g++", "-DX", "-I/a", "-isystem", "/b"}));
   CHECK((include_dirs(command) == std::vector<fs::path>{"/a", "/b"}));

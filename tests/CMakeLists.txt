@@ -6,14 +6,29 @@ add_test(NAME unit COMMAND unit)
 # the exit code and the kinds of findings.
 add_executable(cases cases.cpp)
 target_link_libraries(cases PRIVATE rsconsumer_core)
-set(linux_only)
+set(some_systems)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   # Elsewhere the file system usually ignores case and the package is found.
-  set(linux_only wrong_config_name)
+  list(APPEND some_systems wrong_config_name)
 endif()
-foreach(name IN ITEMS ${linux_only}
+if(NOT WIN32)
+  list(APPEND some_systems closed_pipe)
+endif()
+if(CMAKE_GENERATOR MATCHES "Visual Studio")
+  list(APPEND some_systems healthy_platform)
+endif()
+include(CheckCXXSourceCompiles)
+set(CMAKE_REQUIRED_FLAGS -fsanitize=address)
+check_cxx_source_compiles("int main() { return 0; }" have_sanitizer)
+unset(CMAKE_REQUIRED_FLAGS)
+if(have_sanitizer AND NOT MSVC)
+  list(APPEND some_systems healthy_sanitizer)
+endif()
+foreach(name IN ITEMS ${some_systems}
     healthy healthy_static_dependency healthy_header_only healthy_components
     healthy_overwrites_dir healthy_install_code healthy_unreached_umbrella
+    healthy_destdir healthy_separate_option healthy_debug healthy_no_build_type healthy_own_build_type
+    healthy_toolchain healthy_toolchain_option healthy_module
     missing_header generated_header_missing wrong_include_path private_header_missing
     forgotten_dependency find_module_not_installed dependency_not_here
     build_path_leak leak_in_skipped_branch source_header_leak fixed_prefix fixed_prefix_allowed fixed_prefix_in_config
@@ -22,9 +37,12 @@ foreach(name IN ITEMS ${linux_only}
     private_library_forgotten hook_for_the_user sibling_library_forgotten
     split_library other_export_set_forgotten header_of_a_source_left_behind
     no_header_installed only_header_not_installed
-    documented_header_missing documented_header_forgotten macro_forgotten standard_forgotten header_left_behind
+    documented_header_missing documented_header_has_namesake documented_header_forgotten macro_forgotten standard_forgotten header_left_behind
     folder_left_behind sandbox_is_private generated_header_documented
     static_build_only build_type_ignored
+    path_in_comment path_in_macro split_library_private comment_after_include folder_named_like_header
+    dependency_too_old macro_forgotten_in_c
+    include_dir_in_variable variable_and_missing_header variable_with_old_prefix
     external_header adapter_same_name absolute_destination install_option_off no_package broken_build
     headers_alone prefix_mode prefix_with_space source_untouched)
   add_test(NAME case.${name} COMMAND cases $<TARGET_FILE:rsconsumer> ${name})

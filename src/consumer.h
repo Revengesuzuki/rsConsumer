@@ -17,7 +17,8 @@ struct Probe {
   RunResult run;
   bool found = false;       // the package was loaded from our prefix
   std::vector<ProbedTarget> targets;
-  std::vector<std::string> include_variables;  // Foo_INCLUDE_DIRS, old style packages
+  // Foo_INCLUDE_DIRS and the like, for old style packages, and their folders.
+  std::vector<std::pair<std::string, std::vector<std::string>>> include_variables;
 };
 
 struct TargetBuild {
@@ -44,7 +45,6 @@ class ConsumerLab {
  private:
   fs::path new_project(const std::string& cmake, size_t sources);
   std::vector<std::string> configure_args(const PackageConfig& pkg, const fs::path& dir, bool hint) const;
-  std::string build_type() const;
   std::string find_line(const PackageConfig& pkg) const;
 
   const std::vector<std::string>& msbuild_include_dirs();
