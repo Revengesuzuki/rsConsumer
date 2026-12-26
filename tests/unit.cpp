@@ -133,6 +133,8 @@ int main() {
 
   CHECK((targets_not_found("  The link interface of target \"A::a\" contains:\n\n    B::b\n\n  but the target was not\n  found.") == V{"B::b"}));
 
+  CHECK((targets_not_found("  Error evaluating generator expression:\n\n    $<TARGET_PROPERTY:A::a,TYPE>\n\n  Target \"A::a\" not found.\n") == V{"A::a"}));
+
   Report r;
   r.usable = {"a::a"};
   r.add({Level::Error, "k", "s\"\\", "50%\nline", {"bad \xff\xc3 byte \xc3\xa7", "\x01"}});
@@ -154,6 +156,16 @@ int main() {
   CHECK((undefined_symbols("toy.lib(toy.obj) : error LNK2019: unresolved external symbol \"int __cdecl foo(int)\" (?foo@@YAHH@Z) "
                            "referenced in function \"int __cdecl toy(void)\"\nx.obj : error LNK2001: unresolved external symbol bar\n") ==
          V{"bar", "int __cdecl foo(int)"}));
+  CHECK((missing_libraries("/usr/bin/ld: cannot find -lfoo: No such file or directory\n/usr/bin/ld: cannot find -lbar\n") == V{"-lbar", "-lfoo"}));
+  CHECK((missing_libraries("ld.lld: error: unable to find library -lfoo\nld: library not found for -lbar\nld: library 'baz' not found\n") ==
+         V{"-lbar", "-lbaz", "-lfoo"}));
+  CHECK((missing_libraries("LINK : fatal error LNK1181: cannot open input file 'foo.lib'\n") == V{"foo.lib"}));
+  CHECK((missing_libraries("gmake[2]: *** No rule to make target '/a b/lib/libfoo.a', needed by 'use0'.  Stop.\n"
+                           "ninja: error: '/a/libbar.so.2', needed by 'use0', missing and no known rule to make it\n") == V{"/a b/lib/libfoo.a", "/a/libbar.so.2"}));
+  CHECK(missing_libraries("ninja: error: '/a/x.map', needed by 'use0', missing and no known rule to make it\n"
+                          "/usr/bin/ld: warning: cannot find entry symbol _start\nCMake Error: cannot find it\n").empty());
+  const auto needed = needed_libraries("/usr/bin/ld: warning: libb.so.3, needed by /a/lib/liba.so, not found (try using -rpath or -rpath-link)\n");
+  CHECK(needed.size() == 1 && needed[0].name == "libb.so.3" && needed[0].by == "/a/lib/liba.so");
   CHECK(plain_name("a::b<int, x::y>::foo(int, z::w)") == "foo");
   CHECK(plain_name("int __cdecl foo<int>(int)") == "foo");
   CHECK(plain_name("bar") == "bar");

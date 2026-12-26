@@ -28,13 +28,18 @@ std::vector<std::string> error_lines(const Workspace& ws, const RunResult& r, si
   for (const auto& l : split_lines(r.output)) {
     if (!in && (l.starts_with("CMake Error") || contains(l, "error:") || contains(l, "undefined reference") ||
                 contains(l, "cannot find") || l.starts_with("ld: ") || l.starts_with("Undefined symbols") ||
-                contains(l, " error C") || contains(l, " error LNK")))
+                contains(l, " error C") || contains(l, " error LNK") || contains(l, "No rule to make target")))
       in = true;
     if (!in || trim(l).empty()) continue;
     if (l.starts_with("Call Stack") || contains(l, "Possible reasons") || l.starts_with("-- ")) break;
     out.push_back(ws.pretty(l));
     if (out.size() == limit) break;
   }
+  if (!out.empty() || r.ok()) return out;
+  // Something else went wrong. The end of the log is better than nothing.
+  for (const auto& l : split_lines(r.output))
+    if (!trim(l).empty()) out.push_back(ws.pretty(l));
+  if (out.size() > limit) out.erase(out.begin(), out.end() - static_cast<std::ptrdiff_t>(limit));
   return out;
 }
 
@@ -103,6 +108,18 @@ std::vector<std::string> packages_not_found(const std::string& output, const std
   return {names.begin(), names.end()};
 }
 
+// The folders in 'Imported target "a::a" includes non-existent path "x"'.
+std::set<std::string> missing_folders(const std::string& output) {
+  std::set<std::string> out;
+  const std::string s = one_line(output);
+  constexpr std::string_view key = "includes non-existent path \"";
+  for (size_t at = 0; (at = s.find(key, at)) != s.npos;) {
+    at += key.size();
+    out.insert(s.substr(at, s.find('"', at) - at));
+  }
+  return out;
+}
+
 // "The following imported targets are referenced, but are missing: A::a B::b"
 std::string referenced_targets(const std::string& text) {
   constexpr std::string_view key = "imported targets are referenced, but are missing: ";
@@ -136,6 +153,13 @@ std::vector<std::string> packages_asked_for(const fs::path& config, bool gave_up
   return out;
 }
 
+// Only the ELF systems let a shared library go with symbols that nobody defines.
+#if defined(_WIN32) || defined(__APPLE__)
+constexpr bool kSharedToo = false;
+#else
+constexpr bool kSharedToo = true;
+#endif
+
 const char* searched_places =
     "find_package looks in <prefix>/{lib,lib64,share}/cmake/<name>*/, <prefix>/{lib,lib64,share}/<name>*/ and a "
     "few more folders named after the package.";
@@ -152,6 +176,10 @@ class Checker {
       if (interrupted()) break;
       package(c);
     }
+    for (const auto& [name, m] : mistakes_)
+      if (!m.followers.empty())
+        report_.findings[m.finding].message += " " + join(m.followers, ", ") + (m.followers.size() == 1 ? " links to it and does" : " link to it and do") +
+                                               " not work either.";
     ws_.arrange(Layout::Moved);
     for (const auto& [name, file, other] : tried_) {
       std::error_code ec;
@@ -168,6 +196,7 @@ class Checker {
       report_.add({Level::Unchecked, "component-not-found", join(opt_.components, ","),
                    "no package here knows components, so the check was made without.", {}});
     leaks();
+    thin_archives();
     old_prefix_in_files();
     leftovers();
     headers();
@@ -239,6 +268,15 @@ class Checker {
         if (c.line <= line) start = c.line;
       return ran.count({file, start}) > 0;
     }, report_);
+  }
+
+  // GNU's linker says nothing if such an archive has lost its objects.
+  void thin_archives() {
+    if (!ws_.own_prefix()) return;
+    for (const auto& p : list_files(ws_.prefix()))
+      if (p.extension() == ".a" && read_file(p).starts_with("!<thin>\n"))
+        report_.add({Level::Error, "needs-author-tree", relative(ws_, p),
+                     "is a thin archive. It has only the names of object files in the build folder and none of their code.", {}});
   }
 
   // Nothing here has needed the old path, but somebody who reads the variable or
@@ -314,6 +352,8 @@ class Checker {
           report_.add({Level::Note, "nested-prefix", "package " + moved.name,
                        "is in a prefix of its own, <prefix>/" + inner + ". Consumers have to add that folder to "
                        "CMAKE_PREFIX_PATH.", {}});
+        else if (const fs::path outer = outer_prefix(moved); !outer.empty())
+          throw CheckStopped(ws_.prefix().generic_string() + " is a folder inside of an install. Use --prefix " + outer.generic_string());
         else
           report_.add({Level::Error, "config-not-found", "find_package(" + moved.name + ")",
                      relative(ws_, moved.file) + " is not where find_package looks for \"" + moved.name +
@@ -354,22 +394,58 @@ class Checker {
       return;
     }
 
+    seen_.insert(seen_.end(), targets.begin(), targets.end());
     auto together = lab_.build(pkg, usable, hint);
     if (together.front().run.ok()) {
       for (size_t i = 0; i < usable.size(); ++i) accept(moved.name, targets[i], together[i], works);
-      whole_library(pkg, targets, hint);
+      whole_library(pkg, targets, hint, works);
       return;
     }
-    for (size_t i = 0; i < usable.size() && !interrupted(); ++i) {
+    // Those that others link to first, because their mistakes come back in the others.
+    std::vector<std::set<std::string>> linked;
+    std::vector<size_t> order;
+    for (const auto& t : targets) {
+      linked.push_back(links_to(t));
+      order.push_back(order.size());
+    }
+    std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return linked[a].size() < linked[b].size(); });
+    for (size_t i : order) {
+      if (interrupted()) break;
       ws_.arrange(works);
       auto one = lab_.build(here(moved, rel), {usable[i]}, hint).front();
       if (one.run.ok())
         accept(moved.name, targets[i], one, works);
       else
-        target_failed(moved, rel, targets[i], one, hint, works);
+        target_failed(moved, rel, targets[i], linked[i], one, hint, works);
     }
     ws_.arrange(works);
-    whole_library(pkg, targets, hint);
+    whole_library(pkg, targets, hint, works);
+  }
+
+  // The folder that the user probably meant, if --prefix is a folder in it such as lib.
+  fs::path outer_prefix(const PackageConfig& pkg) {
+    if (ws_.own_prefix()) return {};
+    fs::path dir = ws_.prefix();
+    for (int i = 0; i < 3 && dir.has_relative_path(); ++i) {
+      const std::string name = dir.filename().generic_string();
+      dir = dir.parent_path();
+      if (!name.starts_with("lib") && name != "share" && name != "cmake" && i == 0) return {};
+      if (lab_.probe(pkg, names_, false, dir).found) return dir;
+    }
+    return {};
+  }
+
+  // Every target that t links to, also by way of others.
+  std::set<std::string> links_to(const ProbedTarget& t) const {
+    std::set<std::string> out;
+    std::vector<std::string> todo = t.links;
+    while (!todo.empty()) {
+      const std::string name = std::move(todo.back());
+      todo.pop_back();
+      for (const auto& other : seen_)
+        if (other.name == name && name != t.name && out.insert(name).second) todo.insert(todo.end(), other.links.begin(), other.links.end());
+    }
+    return out;
   }
 
   // For a/b/lib/cmake/foo/fooConfig.cmake this is a/b, and that is on purpose.
@@ -531,18 +607,23 @@ class Checker {
 
   // An empty program takes nothing out of a static library, so its undefined
   // symbols stay hidden. This links every object of the library.
-  void whole_library(const PackageConfig& pkg, const std::vector<ProbedTarget>& targets, bool hint) {
+  void whole_library(const PackageConfig& pkg, const std::vector<ProbedTarget>& targets, bool hint, Layout works) {
     std::vector<std::string> names;
     for (const auto& t : targets)
-      if (t.type == "STATIC_LIBRARY" && accepted_.count(t.name)) names.push_back(t.name);
+      if ((t.type == "STATIC_LIBRARY" || (kSharedToo && t.type == "SHARED_LIBRARY")) && accepted_.count(t.name)) names.push_back(t.name);
     if (names.empty()) return;
     auto all = lab_.build(pkg, names, hint, true);
     if (all.front().run.ok()) return;
     for (const auto& n : names) {
       if (interrupted()) return;
       const RunResult one = names.size() == 1 ? all.front().run : lab_.build(pkg, {n}, hint, true).front().run;
-      auto symbols = undefined_symbols(one.output);
+      const auto self = std::find_if(targets.begin(), targets.end(), [&](const auto& t) { return t.name == n; });
+      const bool shared = self->type == "SHARED_LIBRARY";
+      const auto own = shared ? self->files : std::vector<std::string>();
+      needed_by_shared(one, pkg, n, hint, works);
+      auto symbols = undefined_symbols(without_other_libraries(one.output, own));
       if (symbols.empty()) {
+        if (shared || !undefined_symbols(one.output).empty()) continue;
         // A library with its own main() is no reason to say something.
         if (!one.ok() && !contains(one.output, "multiple definition") && !contains(one.output, "duplicate symbol") && !contains(one.output, "LNK2005"))
           report_.add({Level::Unchecked, "undefined-symbols", "target " + n,
@@ -566,7 +647,7 @@ class Checker {
       for (const auto& whole_too : {std::vector<std::string>{}, outer_static}) {
         if (outer.empty() || symbols.empty()) break;
         auto together = lab_.build(pkg, {n}, hint, true, outer, whole_too).front().run;
-        auto left = undefined_symbols(together.output);
+        auto left = undefined_symbols(without_other_libraries(together.output, own));
         const bool clear = together.ok() || !left.empty();  // otherwise the link failed for another reason
         std::erase_if(symbols, [&](const std::string& s) {
           if (!clear || std::find(left.begin(), left.end(), s) != left.end()) return false;
@@ -592,7 +673,7 @@ class Checker {
       if (!hooks.empty()) {
         // Another library in the same prefix may define them after all.
         auto together = lab_.build(pkg, {n}, hint, true, installed_libraries()).front().run;
-        auto left = undefined_symbols(together.output);
+        auto left = undefined_symbols(without_other_libraries(together.output, own));
         const bool clear = together.ok() || !left.empty();
         std::erase_if(hooks, [&](const std::string& s) {
           if (!clear || std::find(left.begin(), left.end(), s) != left.end()) return false;
@@ -607,11 +688,67 @@ class Checker {
       const size_t count = symbols.size();
       if (count > 5) symbols.resize(5);
       report_.add({Level::Error, "undefined-symbols", "target " + n,
-                   "is a static library that uses " + std::to_string(count) + (count == 1 ? " symbol" : " symbols") +
-                       " neither it nor the libraries it links to define. A private dependency is probably missing "
-                       "from the package.",
+                   std::string(shared ? "is a shared library that uses " : "is a static library that uses ") + std::to_string(count) + (count == 1 ? " symbol" : " symbols") +
+                       " neither it nor the libraries it links to define. " +
+                       (shared ? "It was probably not linked to a library that it needs." : "A private dependency is probably missing from the package."),
                    symbols});
     }
+  }
+
+  // The linker follows what a shared library needs, and it does not always know
+  // where that is.
+  void needed_by_shared(const RunResult& r, const PackageConfig& pkg, const std::string& target, bool hint, Layout works) {
+    std::vector<NeededLibrary> still;  // not found at the old path either
+    bool tried = false;
+    const fs::path rel = pkg.file.lexically_relative(ws_.prefix());
+    for (const auto& n : needed_libraries(r.output)) {
+      if (!ws_.in_prefix(n.by)) continue;  // a dependency's own
+      const std::string subject = relative(ws_, is_inside(n.by, ws_.prefix()) ? fs::path(n.by) : real_path(n.by));
+      auto find = [&](const fs::path& root) {
+        for (const auto& p : list_files(root))
+          if (p.filename() == n.name) return p.lexically_relative(root).generic_string();
+        return std::string();
+      };
+      const std::string here = find(ws_.prefix());
+      if (!here.empty() && ws_.own_prefix() && works == Layout::Moved && !tried) {
+        tried = true;
+        ws_.arrange(Layout::OldPrefix);
+        still = needed_libraries(lab_.build(this->here(pkg, rel), {target}, hint, true).front().run.output);
+        ws_.arrange(works);
+      }
+      if (tried && !here.empty() && std::none_of(still.begin(), still.end(), [&](const auto& s) { return s.name == n.name; }))
+        report_.add({opt_.allow_fixed_prefix ? Level::Note : Level::Error, "fixed-prefix", subject,
+                     "finds " + n.name + " only while the prefix stays at the path given when the library was configured. An INSTALL_RPATH "
+                     "with $ORIGIN would not need it.", {ws_.pretty(n.line)}});
+      else if (!here.empty())
+        report_.add({Level::Error, "library-not-found", subject,
+                     "needs " + n.name + ", which is installed as <prefix>/" + here + ", and nothing tells the linker to look there. An "
+                     "INSTALL_RPATH with $ORIGIN would.", {ws_.pretty(n.line)}});
+      else if (!ws_.own_prefix())
+        report_.add({Level::Unchecked, "library-not-found", subject, "needs " + n.name + ", which is not in this prefix, and the linker does not find it.", {ws_.pretty(n.line)}});
+      else if (!find(ws_.build_now()).empty() || !find(ws_.source_now()).empty())
+        report_.add({Level::Error, "library-not-found", subject, "needs " + n.name + ", which the library's build made but which was not installed.", {ws_.pretty(n.line)}});
+    }
+  }
+
+  // Without the symbols that a shared library lacks, unless it is this one. A
+  // library that needs another one the linker did not find does not count too.
+  static std::string without_other_libraries(const std::string& output, const std::vector<std::string>& own) {
+    const auto needed = needed_libraries(output);
+    std::string out;
+    for (const auto& l : split_lines(output)) {  // "/usr/bin/ld: <folder>/libtoy.so: undefined reference to `foo()'"
+      const size_t end = l.find(": undefined reference to "), start = l.find("ld: ");
+      if (end != l.npos && start < end) {
+        const fs::path file = l.substr(start + 4, end - start - 4);
+        std::error_code ec;
+        if ((file.extension() == ".so" || contains(file.filename().string(), ".so.")) &&
+            (std::none_of(own.begin(), own.end(), [&](const auto& f) { return fs::equivalent(file, f, ec); }) ||
+             std::any_of(needed.begin(), needed.end(), [&](const auto& n) { return n.by == file; })))
+          continue;
+      }
+      out += l + "\n";
+    }
+    return out;
   }
 
   std::vector<std::string> linker_lines(const RunResult& r) const {
@@ -641,8 +778,25 @@ class Checker {
     return {};
   }
 
-  void target_failed(const PackageConfig& moved, const fs::path& rel, const ProbedTarget& t, const TargetBuild& first,
-                     bool hint, Layout from) {
+  // True if what is missing for this target is missing for one that it links to,
+  // and that one has been reported.
+  bool explained(const std::string& name, const std::set<std::string>& linked, const std::set<std::string>& missing) {
+    std::set<std::string> left = missing;
+    Mistake* first = nullptr;
+    for (auto& [other, m] : mistakes_) {
+      if (!linked.count(other)) continue;
+      if (std::erase_if(left, [&](const auto& x) { return m.missing.count(x) > 0; }) && !first) first = &m;
+    }
+    if (!first || !left.empty()) {
+      mistakes_[name] = {missing, {}, report_.findings.size()};
+      return false;
+    }
+    first->followers.push_back(name);
+    return true;
+  }
+
+  void target_failed(const PackageConfig& moved, const fs::path& rel, const ProbedTarget& t, const std::set<std::string>& linked,
+                     const TargetBuild& first, bool hint, Layout from) {
     if (ws_.own_prefix()) {
       for (Layout l : {Layout::OldPrefix, Layout::AuthorTree}) {
         if (l <= from) continue;
@@ -658,10 +812,10 @@ class Checker {
     report_.unusable.push_back(t.name + " (package " + moved.name + ")");
     broken_ = true;
     const std::string subject = "target " + t.name;
-    const std::string text = one_line(first.run.output);
     if (auto missing = targets_not_found(first.run.output); !missing.empty()) {
+      if (explained(t.name, linked, {missing.begin(), missing.end()})) return;
       report_.add({Level::Error, "forgotten-dependency", subject,
-                   "links to " + join(missing, ", ") + ", and the package config never finds it. A find_dependency() "
+                   (contains(first.run.output, "Error evaluating generator expression") ? "needs " : "links to ") + join(missing, ", ") + ", and the package config never finds it. A find_dependency() "
                    "call is probably missing.",
                    error_lines(ws_, about(first.run, missing.front()))});
     } else if (const MissingFile m = missing_file(first.run.output); !in_source(m).empty()) {
@@ -669,14 +823,14 @@ class Checker {
       report_.add({Level::Error, "missing-header", relative(ws_, m.from),
                    relative(ws_, m.from) + ":" + std::to_string(m.number) + " asks for \"" + m.name + "\". It exists as <source>/" +
                        in_source(m) + " but was not installed.", error_lines(ws_, first.run)});
-    } else if (contains(text, "includes non-existent path")) {
+    } else if (auto folders = missing_folders(first.run.output); !folders.empty()) {
+      if (explained(t.name, linked, folders)) return;
       report_.add({Level::Error, "wrong-include-dir", subject, "names an include folder that was not installed.",
                    error_lines(ws_, first.run)});
-    } else if (contains(text, "cannot find -l") || contains(text, "unable to find library -l") ||
-               contains(text, "ld: library not found for -l") || contains(text, "ld: library '") ||
-               contains(text, "error LNK1181") || contains(text, "error LNK1104")) {
-      report_.add({Level::Error, "library-not-found", subject,
-                   "links to a library by bare name, and the linker cannot find it.", error_lines(ws_, first.run)});
+    } else if (auto libraries = missing_libraries(first.run.output); !libraries.empty()) {
+      if (explained(t.name, linked, {libraries.begin(), libraries.end()})) return;
+      report_.add({Level::Error, "library-not-found", subject, "links to a library that is not there, or not where the linker looks for it.",
+                   error_lines(ws_, first.run)});
     } else {
       report_.add({Level::Error, "target-broken", subject, "an empty program that links to it does not build.",
                    error_lines(ws_, first.run)});
@@ -736,11 +890,21 @@ class Checker {
       for (auto& c : commands_) c.push_back((msvc_style(c) ? "/I" : "-I") + fs::path(dir).lexically_normal().generic_string());
       if (!any && !broken_)
         report_.add({Level::Note, "headers-unreachable", name,
-                     "is the only way to the headers. No target gives consumers an include folder, so linking to the "
+                     "is the only way to the headers. No target gives consumers that folder, so linking to the "
                      "library is not enough.", {}});
       any = true;
     }
     return any;
+  }
+
+  static bool has_headers(const fs::path& dir) {
+    std::error_code ec;
+    for (fs::recursive_directory_iterator it(dir, fs::directory_options::follow_directory_symlink | fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec))
+      if (it.depth() > 8)
+        it.pop(ec);
+      else if (std::error_code no; it->is_regular_file(no) && header_like(it->path()))
+        return true;
+    return false;
   }
 
   std::string module_in_prefix(const std::string& package) const {
@@ -793,12 +957,23 @@ class Checker {
     if (!broken_ && check_no_headers(ws_, report_)) return;
     std::vector<fs::path> installed;
     if (fs::path inc = ws_.prefix() / "include"; fs::exists(inc)) installed = list_files(inc);
-    bool reachable = false;
+    std::set<fs::path> dirs;
     for (const auto& c : commands_)
-      for (const auto& d : include_dirs(c)) reachable = reachable || is_inside(d, ws_.prefix());
+      for (const auto& d : include_dirs(c))
+        if (is_inside(d, ws_.prefix())) dirs.insert(d);
+    std::erase_if(installed, [](const fs::path& p) { return !header_like(p); });
+    // A folder without headers does not count if there are headers elsewhere.
+    bool wrong = !dirs.empty() && std::none_of(dirs.begin(), dirs.end(), has_headers);
+    if (wrong && installed.empty())  // lib/toy/include and the like
+      for (const auto& p : list_files(ws_.prefix()))
+        if (const fs::path rel = p.lexically_relative(ws_.prefix()); main_header(p) && std::any_of(rel.begin(), rel.end(), [](const auto& part) { return part.string().starts_with("include"); }))
+          installed.push_back(p);
+    wrong = wrong && !installed.empty();
+    bool reachable = !dirs.empty() && !wrong;
     if (!reachable && !ws_.own_prefix()) {
       report_.add({Level::Unchecked, "headers", "installed headers",
-                   "no target names an include folder of this prefix, so no header was tried.", {}});
+                   wrong ? "the include folders that the targets give hold no header, so none was tried."
+                         : "no target names an include folder of this prefix, so no header was tried.", {}});
       return;
     }
     if (!reachable) reachable = use_variables();
@@ -807,7 +982,7 @@ class Checker {
       if (installed.empty()) return;
       Finding f{broken_ ? Level::Unchecked : Level::Error, "headers-unreachable", relative(ws_, installed.front()),
                 "", {}};
-      f.message = "is installed, but no target gives consumers an include folder" +
+      f.message = std::string("is installed, but ") + (wrong ? "the include folders that the targets give consumers hold no header" : "no target gives consumers an include folder") +
                   std::string(broken_ ? ". Other targets failed, so this may be a side effect."
                                       : ". Linking to the library does not make its headers available.");
       for (const auto& [name, dir] : variables_)
@@ -832,6 +1007,13 @@ class Checker {
     }
   }
 
+  // What a target lacks, and the targets that fail only because they link to it.
+  struct Mistake {
+    std::set<std::string> missing;
+    std::vector<std::string> followers;
+    size_t finding = 0;
+  };
+
   const Options& opt_;
   Workspace& ws_;
   ConsumerLab lab_;
@@ -840,6 +1022,8 @@ class Checker {
   std::vector<std::string> names_;  // targets the installed files define
   std::vector<std::pair<PackageConfig, bool>> loaded_;  // and if they needed a hint
   std::vector<std::tuple<std::string, fs::path, fs::path>> tried_;  // package, its config file, the file CMake took
+  std::map<std::string, Mistake> mistakes_;  // by target
+  std::vector<ProbedTarget> seen_;  // every target that was tried
   size_t refused_ = 0;  // packages that were asked for without the components
   std::set<std::string> handled_, accepted_;
   std::vector<std::pair<std::string, std::string>> variables_;  // Foo_INCLUDE_DIR and a folder in it
@@ -858,6 +1042,11 @@ std::vector<std::string> targets_not_found(const std::string& output) {
     // Older CMake versions put the name in quotes.
     names.insert(replace_all(s.substr(start + 1, at - start - 1), "\"", ""));
   }
+  // 'Target "Foo::bar" not found.' inside of a generator expression.
+  constexpr std::string_view gone = "\" not found.";
+  for (size_t at = 0; (at = s.find(gone, at)) != s.npos; at += gone.size())
+    if (const size_t start = s.rfind('"', at - 1); start != s.npos && start >= 7 && s.substr(start - 7, 7) == "Target ")
+      if (const std::string name = s.substr(start + 1, at - start - 1); contains(name, "::")) names.insert(name);
   return {names.begin(), names.end()};
 }
 
@@ -882,6 +1071,48 @@ std::vector<std::string> undefined_symbols(const std::string& output) {
     }
   }
   return {names.begin(), names.end()};
+}
+
+std::vector<std::string> missing_libraries(const std::string& output) {
+  std::set<std::string> names;
+  auto quoted = [](const std::string& l, size_t at) { return l.substr(at, l.find('\'', at) - at); };
+  for (const auto& l : split_lines(output)) {
+    if (size_t at = l.find("cannot find "); at != l.npos && contains(l.substr(0, at), "ld") && !contains(l, "warning")) {  // GNU ld
+      const std::string name = l.substr(at + 12);
+      names.insert(name.substr(0, name.find(": ")));
+    } else if (at = l.find("unable to find library -l"); at != l.npos) {  // lld
+      names.insert(l.substr(at + 23));
+    } else if (at = l.find("ld: library not found for -l"); at != l.npos) {  // Apple's linker
+      names.insert(l.substr(at + 26));
+    } else if (at = l.find("ld: library '"); at != l.npos) {
+      names.insert("-l" + quoted(l, at + 13));
+    } else if (contains(l, "error LNK1181") || contains(l, "error LNK1104")) {  // MSVC
+      at = l.find('\'');
+      names.insert(at == l.npos ? l : quoted(l, at + 1));
+    } else if (at = l.find("No rule to make target "); at != l.npos) {  // GNU make, which writes `x' or 'x'
+      names.insert(quoted(l, at + 24));
+    } else if (at = l.find("ninja: error: '"); at != l.npos && contains(l, "no known rule to make it")) {
+      names.insert(quoted(l, at + 15));
+    }
+  }
+  // The build tools can also miss other files.
+  std::erase_if(names, [](const std::string& n) {
+    if (n.find_first_of("/\\") == n.npos) return n.empty();
+    const std::string e = lower(fs::path(n).extension().string());
+    return e != ".a" && e != ".lib" && e != ".so" && e != ".dylib" && e != ".tbd" && !contains(n, ".so.");
+  });
+  return {names.begin(), names.end()};
+}
+
+std::vector<NeededLibrary> needed_libraries(const std::string& output) {
+  std::vector<NeededLibrary> out;
+  constexpr std::string_view key = ", needed by ";
+  for (const auto& l : split_lines(output)) {
+    const size_t end = l.find(", not found (try using -rpath"), by = l.find(key), start = l.find("warning: ");
+    if (end == l.npos || by == l.npos || start == l.npos || by > end || start > by) continue;
+    out.push_back({l.substr(start + 9, by - start - 9), l.substr(by + key.size(), end - by - key.size()), l});
+  }
+  return out;
 }
 
 // Many config files ask if they are still in the build folder. That does no

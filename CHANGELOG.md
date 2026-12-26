@@ -1,5 +1,29 @@
 # Changes
 
+## 0.3.7
+
+False alarms that are gone:
+
+- `undefined-symbols` for a static library that links to a shared library of somebody else, if that one needs another library that the linker does not find.
+- `target-broken` in the same situation with compilers that do not leave out unneeded shared libraries by themselves, such as Clang on Ubuntu.
+- `config-not-found` if `--prefix` names a folder inside of an install, such as `lib`. There is no result now, and the message names the right folder.
+- `dependency-not-here` for a dependency in a relative `CMAKE_PREFIX_PATH` or `*_DIR` after `--`, also with `--prefix`. A relative toolchain file works with `--prefix` too.
+
+Problems that were missed, the first three only on Linux:
+
+- `library-not-found` if a shared library needs another one that was not installed, or that is installed in a folder the linker does not search.
+- `undefined-symbols` for shared libraries.
+- `fixed-prefix` if a shared library finds another one only by the old install path.
+- `forgotten-dependency` for a target that the package names only in a generator expression such as `$<TARGET_PROPERTY:dep::dep,...>`. It was `target-broken`.
+- `headers-unreachable` if the include folder of the targets exists but has no header in it, and the headers are in another one.
+- `needs-author-tree` for a thin archive, which has only the names of the object files in the build folder.
+
+Also changed:
+
+- `library-not-found` instead of `target-broken` if a target names the full path of a library that is not there.
+- Several targets that fail because they link to the same broken one give one finding, which names the others. Before, each had its own, with the same mistake.
+- A finding about a target that does not build always shows the end of the build output, if no error in it was recognized. Before, a missing file gave a finding without any explanation.
+
 ## 0.3.6
 
 Problems that were missed:
