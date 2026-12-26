@@ -1,5 +1,25 @@
 # Changes
 
+## 0.3.1
+
+False alarms that are gone:
+
+- With `-DCMAKE_BUILD_TYPE=Debug`, or if the project sets another build type than Release itself, files were left out of the install and healthy packages were reported as broken.
+- A toolchain file with a relative path was not found by the consumers. `-D NAME=value` in two words, `--toolchain`, `-A` and `-T` now reach them too, and so do sanitizer flags and `-stdlib`.
+- `leaked-path` for a path in a comment behind a command, in a block comment, or in a macro. These are notes.
+- `undefined-symbols` for a library that is split on purpose, if the outer part links to the inner one with `PRIVATE`.
+- `no-headers` for libraries that install C++20 modules.
+- `headers-unreachable` if the package sets `TOY_INCLUDE_DIR` in capitals. This is a note now, and the headers are checked with that folder. Before, a package with `toy_INCLUDE_DIR` was accepted without a word and without looking at its headers.
+- A dependency that is here in the wrong version is reported as not checked, like one that is missing.
+- `documented-header` could name another file than the one the README means.
+
+Problems that were missed:
+
+- `missing-header` after a line such as `#include <vector> // see src/*.h`, in the first line of a file with a byte order mark, and if a folder has the name of the header.
+- `needs-author-flags` for macros of a library written in C.
+
+Also fixed: install code with `$ENV{DESTDIR}` was refused, and `rsconsumer check . | head` could leave the temporary folder behind.
+
 ## 0.3.0
 
 - The headers are now checked with Visual Studio's compiler too, with Ninja and with Visual Studio's own project files.
