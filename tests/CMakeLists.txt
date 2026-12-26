@@ -97,6 +97,11 @@ foreach(name IN ITEMS ${some_systems}
     dependency_of_a_component_named dependency_under_a_condition headers_of_a_broken_target
     export_sets_in_wrong_order healthy_two_export_sets other_package_not_looked_for dependency_forgets_its_own
     header_of_another_target healthy_folder_for_each_target
+    healthy_target_by_function target_by_function_without_folder target_under_a_condition target_of_targets_by_function
+    dependency_in_a_list dependency_in_a_list_named dependency_not_in_the_list dependency_components_in_a_list
+    header_of_a_target_by_function header_of_a_target_by_function_named find_module_not_installed_in_function
+    healthy_version_folder version_folder_not_given documented_header_with_version header_that_no_target_gives
+    headers_alone_component headers_alone_component_named headers_alone_component_fails
     options c_compiler_missing short_timeout unknown_generator keep
     headers_alone prefix_mode prefix_with_space source_untouched)
   add_test(NAME case.${name} COMMAND cases $<TARGET_FILE:rsconsumer> ${name})

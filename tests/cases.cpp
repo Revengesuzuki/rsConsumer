@@ -1138,6 +1138,72 @@ std::map<std::string, Case> cases() {
   c["header_of_another_target"] = {folders, 0, {"Notes", "[missing-header] #include <toy2/b.h>", "Only another target gives consumers that folder"}, {"Findings"}, {}, {}};
   folders["CMakeLists.txt"] += "target_link_libraries(b INTERFACE a)\n";
   c["healthy_folder_for_each_target"] = {folders, 0, {"Nothing found in 2 targets."}, {"Notes"}, {}, {}};
+
+  // The config file makes its target in a function, from a name and a file.
+  auto by_function = [](const std::string& properties) {
+    return "function(toy_make name)\n  get_filename_component(root \"${CMAKE_CURRENT_LIST_DIR}/../../..\" ABSOLUTE)\n  add_library(toy::${name} STATIC IMPORTED)\n"
+           "  set_target_properties(toy::${name} PROPERTIES IMPORTED_LOCATION \"${root}/lib/${CMAKE_STATIC_LIBRARY_PREFIX}${name}${CMAKE_STATIC_LIBRARY_SUFFIX}\"" + properties + ")\nendfunction()\ntoy_make(toy)\n";
+  };
+  const std::string no_export = replace_all(kStatic, " EXPORT toyTargets", "") + "install(DIRECTORY include/ DESTINATION include)\n" + kInstallConfig;
+  Files made = toy_with({{"CMakeLists.txt", kHead + no_export}, {"toyConfig.cmake", by_function(" INTERFACE_INCLUDE_DIRECTORIES \"${root}/include\"")}});
+  c["healthy_target_by_function"] = {made, 0, {"Nothing found in 1 target."}, {"Not checked", "Notes"}, {"--headers"}, {}};
+  made["toyConfig.cmake"] = by_function("");
+  c["target_by_function_without_folder"] = {made, 1, {"[headers-unreachable]", "no target gives consumers an include folder"}, {"no-targets"}, {}, {}};
+  made["toyConfig.cmake"] = "if(TOY_STATIC)\n  add_library(toy::toy STATIC IMPORTED)\nendif()\n";
+  c["target_under_a_condition"] = {made, 2, {"[no-targets]", "[targets-not-loaded] toy::toy"}, {"never includes it", "Findings"}, {}, {}};
+  c["target_of_targets_by_function"] = {
+      toy_with({{"toyConfig.cmake", kConfig + "function(toy_all space)\n  add_library(${space}::all INTERFACE IMPORTED)\n"
+                                              "  set_target_properties(${space}::all PROPERTIES INTERFACE_LINK_LIBRARIES \"toy::toy;toy::tooy\")\nendfunction()\ntoy_all(toy)\n"}}),
+      1, {"target toy::all", "toy::tooy"}, {}, {}, {}};
+
+  // Nobody can read from the file that toy::net gives this folder.
+  c["header_of_a_target_by_function"] = {
+      toy_with({{"CMakeLists.txt", kHead + replace_all(no_export, "DESTINATION include)", "DESTINATION include/toy-1.0)") + "add_library(net STATIC net.cpp)\ninstall(TARGETS net)\ninstall(FILES plug.h DESTINATION include/net-1.0)\n"},
+                {"net.cpp", "int net() { return 3; }\n"}, {"plug.h", "#pragma once\n"},
+                {"toyConfig.cmake", by_function(" INTERFACE_INCLUDE_DIRECTORIES \"${root}/include/${name}-1.0\"") + "foreach(part IN LISTS toy_FIND_COMPONENTS)\n  toy_make(${part})\nendforeach()\n"}}),
+      0, {"Nothing found in 1 target."}, {"Notes"}, {}, {}};
+  c["header_of_a_target_by_function_named"] = {c["header_of_a_target_by_function"].files, 0, {"Nothing found in 2 targets."}, {"Notes", "Not checked"}, {"--components", "net"}, {}};
+
+  // The name of the package that toy::net needs is in a list, and a function reads it.
+  Files listed = net_headers;
+  listed.insert({{"CMakeLists.txt", net_needs},
+                 {"toyConfig.cmake", "include(CMakeFindDependencyMacro)\nset(toy_net_needs Threads)\nfunction(toy_look part)\n  foreach(name IN LISTS toy_${part}_needs)\n"
+                                     "    find_dependency(${name})\n  endforeach()\nendfunction()\nforeach(part IN LISTS toy_FIND_COMPONENTS)\n  toy_look(${part})\nendforeach()\n" + kConfig}});
+  c["dependency_in_a_list"] = {toy_with(listed), 0, {"[needs-components] target toy::net", "needs Threads::Threads"}, {"Findings"}, {}, {}};
+  c["dependency_in_a_list_named"] = {toy_with(listed), 0, {"Nothing found in 2 targets."}, {"Not checked"}, {"--components", "net"}, {}};
+  listed["toyConfig.cmake"] = replace_all(listed["toyConfig.cmake"], "needs Threads", "needs Other");
+  c["dependency_not_in_the_list"] = {toy_with(listed), 1, {"[forgotten-dependency] target toy::net", "1 finding."}, {"needs-components"}, {}, {}};
+  // The components of the other package are in a variable too.
+  listed["CMakeLists.txt"] = replace_all(net_needs, "find_package(Threads REQUIRED)", "find_package(Big REQUIRED COMPONENTS io)");
+  listed["CMakeLists.txt"] = replace_all(listed["CMakeLists.txt"], "Threads::Threads", "Big::io");
+  listed["deps/lib/cmake/Big/BigConfig.cmake"] = "foreach(part IN LISTS Big_FIND_COMPONENTS)\n  add_library(Big::${part} INTERFACE IMPORTED)\nendforeach()\n";
+  listed["toyConfig.cmake"] = "include(CMakeFindDependencyMacro)\nif(\"net\" IN_LIST toy_FIND_COMPONENTS)\n  set(parts io)\n  find_dependency(Big COMPONENTS ${parts})\nendif()\n" + kConfig;
+  c["dependency_components_in_a_list"] = {toy_with(listed), 0, {"[needs-components] target toy::net", "needs Big::io"}, {"Findings"}, {"--", "-DCMAKE_PREFIX_PATH=@SOURCE@/deps"}, {}};
+  c["find_module_not_installed_in_function"] = {with_module, 1, {"[find-module-not-installed]", "cmake/FindOdd.cmake"}, {"package-broken"}, {}, {}};
+  c["find_module_not_installed_in_function"].files["toyConfig.cmake"] =
+      "function(toy_look)\n  find_package(Odd QUIET)\n  if(NOT Odd_FOUND)\n    set(toy_FOUND FALSE PARENT_SCOPE)\n    set(toy_NOT_FOUND_MESSAGE \"install it first\" PARENT_SCOPE)\n  endif()\n"
+      "endfunction()\ntoy_look()\n" + kConfig;
+
+  // Include folders with a version in their name.
+  auto with_version = [&](const std::string& given, const std::string& more) {
+    return toy_with({{"CMakeLists.txt", kHead + replace_all(kStatic, "INTERFACE:include>", "INTERFACE:" + given + ">") + replace_all(kInstall, "DESTINATION include)", "DESTINATION include/toy-1.0)") + kInstallConfig + more}});
+  };
+  c["healthy_version_folder"] = {with_version("include/toy-1.0", ""), 0, {"Nothing found in 1 target."}, {"Notes", "Not checked"}, {"--headers"}, {}};
+  c["version_folder_not_given"] = {with_version("include", ""), 0, {"Notes", "[headers-unreachable] #include <toy-1.0/toy/part.h>"}, {"Findings"}, {}, {}};
+  c["documented_header_with_version"] = {with_version("include/toy-1.0", ""), 0, {"Notes", "[documented-header] #include <toy-1.0/toy/toy.h>"}, {"Findings"}, {}, {}};
+  c["documented_header_with_version"].files["README.md"] = "    #include <toy-1.0/toy/toy.h>\n";
+  c["header_that_no_target_gives"] = {with_version("include/toy-1.0", "install(FILES plug.h DESTINATION include/toy-plugins)\n"), 0,
+                                      {"Notes", "[headers-unreachable] <prefix>/include/toy-plugins/plug.h"}, {"Findings"}, {}, {}};
+  c["header_that_no_target_gives"].files["plug.h"] = "#pragma once\n";
+
+  // --headers and a component with a macro and an include folder of its own.
+  Files alone = with_net;
+  alone["CMakeLists.txt"] = replace_all(alone["CMakeLists.txt"], "net PRIVATE $<$<COMPILE", "net PUBLIC $<$<COMPILE");
+  c["headers_alone_component"] = {toy_with(alone), 0, {"[targets-not-loaded] toy::net"}, {"Findings", "header-not-standalone"}, {"--headers"}, {}};
+  c["headers_alone_component_named"] = {toy_with(alone), 0, {"Nothing found in 2 targets."}, {"Not checked", "Notes"}, {"--headers", "--components", "net"}, {}};
+  alone["include/toy/net.h"] += "std::vector<int> nets();\n";
+  alone["net.cpp"] = "#include <vector>\n" + alone["net.cpp"];
+  c["headers_alone_component_fails"] = {toy_with(alone), 1, {"[header-not-standalone] #include <toy/net.h>", "1 finding."}, {}, {"--headers"}, {}};
   return c;
 }
 
