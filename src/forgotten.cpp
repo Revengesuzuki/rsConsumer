@@ -294,8 +294,15 @@ void check_left_behind(const Workspace& ws, const CompileCommands& commands, Rep
   // include/ is for users. If nothing in it was installed, but other headers
   // were, somebody may have forgotten it.
   const bool whole_folder = !all.installed_below("include") && all.installed_below({});
+  // A finding about an #include line has already named some of them.
+  auto reported = [&](const fs::path& header) {
+    const std::string text = "It exists as <source>/" + header.generic_string() + " ";
+    return std::any_of(report.findings.begin(), report.findings.end(), [&](const Finding& f) {
+      return f.level == Level::Error && f.kind == "missing-header" && contains(f.message, text);
+    });
+  };
   for (const auto& [header, found] : all.headers) {
-    if (found) continue;
+    if (found || reported(header)) continue;
     const fs::path folder = header.parent_path();
     const Count near = all.folders.at(folder);
     if (near.found >= 4 && near.missing * 4 <= near.found)

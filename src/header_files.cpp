@@ -113,7 +113,7 @@ std::set<fs::path> prefix_dirs(const Workspace& ws, const CompileCommands& comma
   return out;
 }
 
-std::set<fs::path> library_sources(const Workspace& ws) {
+std::set<fs::path> library_sources(const Workspace& ws, const std::set<std::string>* only) {
   // CMake's file API writes one JSON file for each target.
   struct Target {
     std::string id, text;
@@ -138,6 +138,9 @@ std::set<fs::path> library_sources(const Workspace& ws) {
   for (auto& t : targets) t.counts = contains(t.text, "\n\t\"install\" :");
   if (std::none_of(targets.begin(), targets.end(), [](const auto& t) { return t.counts; }))
     for (auto& t : targets) t.counts = true;
+  if (only)
+    for (auto& t : targets)
+      if (const auto file = values(t.text, "\"nameOnDisk\" : \""); !file.empty() && !only->count(file.front())) t.counts = false;
   for (bool more = true; more;) {
     more = false;
     for (const auto& t : targets)

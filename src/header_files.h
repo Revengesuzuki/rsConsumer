@@ -36,8 +36,9 @@ std::string without_dots(std::string name);  // no leading ../
 std::set<fs::path> prefix_dirs(const Workspace& ws, const CompileCommands& commands);
 
 // The files that the author's build compiles into the installed libraries, and
-// not only into tests or tools, with the paths they had then.
-std::set<fs::path> library_sources(const Workspace& ws);
+// not only into tests or tools, with the paths they had then. With only, those of
+// the libraries with these file names.
+std::set<fs::path> library_sources(const Workspace& ws, const std::set<std::string>* only = nullptr);
 
 // Folders the author's own build searched, where they are now.
 std::set<fs::path> author_include_dirs(const Workspace& ws);
