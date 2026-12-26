@@ -72,7 +72,7 @@ To check a static and a shared build in one go, add `--shared-and-static`. It bu
 
 ```yaml
 - uses: actions/checkout@v5
-- uses: Revengesuzuki/rsConsumer@v0.3.4
+- uses: Revengesuzuki/rsConsumer@v0.3.5
   with:
     cmake-args: |
       -DTOY_INSTALL=ON
@@ -105,9 +105,9 @@ These make the exit code 1:
 
 Use `--allow-fixed-prefix` if your package is not meant to be moved.
 
-Notes never change the exit code. They cover broken headers in folders such as `detail` or `experimental`, full paths to libraries on your machine, paths of your source folder in comments and macros, packages that give their include folder only in a variable such as `TOY_INCLUDE_DIR`, headers that need a newer C++ standard than the package asks for, headers that stop with their own `#error` for everybody but the library, and targets in a file that no config file includes.
+Notes never change the exit code. They cover broken headers in folders such as `detail` or `experimental`, full paths to libraries on your machine, paths of your source folder in comments, macros, conditions and messages, packages that give their include folder only in a variable such as `TOY_INCLUDE_DIR`, headers that need a newer C++ standard than the package asks for, headers that stop with their own `#error` for everybody but the library, and targets in a file that no config file includes.
 
-Headers that may have been forgotten are notes too, because some are left out on purpose. You see one when your README, manual or examples include a header that was not installed, when nearly everything around it was, or when its source file was compiled into the library. The note says if no CMake file mentions the header.
+Headers that may have been forgotten are notes too, because some are left out on purpose. You see one when your README, manual or examples include a header that was not installed or that consumers find only by another path, when nearly everything around it was, or when its source file was compiled into the library. The note says if no CMake file mentions the header.
 
 Under "Not checked" you find what could not be tried here, for example a header that needs a library you do not have, or a target that the package loads only for a component. `--components` names components to ask for. A package that has no components is asked without them, and a name that the package refuses is "not checked", not a finding.
 
@@ -142,7 +142,7 @@ The others did not configure, build or install here, ran out of time, or needed 
 
 The first five samples showed four false alarms, and in two more projects a wrong finding stood next to real ones. The rules were changed each time and the table is from after that. The last two samples showed none. The table was made with version 0.3.0, always with a Release build.
 
-Version 0.3.1 fixes false alarms that the samples could not show, for example with `-DCMAKE_BUILD_TYPE=Debug`. It was compared with 0.3.0 on 36 well-known libraries. The output was the same for 34 of them. In the other two, a note about a header that has an installed namesake is gone. Ten of these libraries were also checked as Debug builds: 0.3.0 had wrong findings for all ten, 0.3.1 has one finding, and that one is real. Version 0.3.2 gave the same output as 0.3.1 in all 46 of these runs. Versions 0.3.3 and 0.3.4 were tried on about 160 small packages written for that purpose, and on no real library. Still, expect an occasional false alarm on a project with an unusual layout.
+Version 0.3.1 fixes false alarms that the samples could not show, for example with `-DCMAKE_BUILD_TYPE=Debug`. It was compared with 0.3.0 on 36 well-known libraries. The output was the same for 34 of them. In the other two, a note about a header that has an installed namesake is gone. Ten of these libraries were also checked as Debug builds: 0.3.0 had wrong findings for all ten, 0.3.1 has one finding, and that one is real. Version 0.3.2 gave the same output as 0.3.1 in all 46 of these runs. Versions 0.3.3 to 0.3.5 were tried on about 270 small packages written for that purpose, and on no real library. Still, expect an occasional false alarm on a project with an unusual layout.
 
 ### Systems
 
@@ -192,7 +192,8 @@ CMake's own [VERIFY_INTERFACE_HEADER_SETS](https://cmake.org/cmake/help/latest/p
 
 - Headers are checked with GCC, Clang and Visual Studio's compiler, and with the Makefiles, Ninja, Ninja Multi-Config and Visual Studio generators. `-G` accepts no other generator. NMake and clang-cl have not been tried.
 - Only the folder you name is copied. A library that needs files from outside of it, for example through a symbolic link, does not build here, and there is no result.
-- Of a C++20 module, only the `#include` lines of the installed module file are followed. No small project imports a module.
+- No small project imports a C++20 module. CMake compiles the module files of a target that exports them in a `FILE_SET`. Of other installed module files, only the `#include` lines are followed. A module file that was left out of the install is not noticed.
+- The symbols of a static library are checked only if the linker can read all of its objects. It cannot, for example, if Clang built it with link-time optimization and GNU's linker is used. That is reported as not checked.
 - Nothing is run. A library that builds and links but behaves differently for consumers looks fine here.
 - The dependencies of your library have to be installed. A dependency that is missing on this machine, or here only in a wrong version, is reported as not checked.
 - CMake cannot work in a folder with one of the characters `[ ] ; " $ \ | < >` in its path. If the temporary folder or the folder after `--prefix` is one, there is no result.

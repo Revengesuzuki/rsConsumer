@@ -1,5 +1,27 @@
 # Changes
 
+## 0.3.5
+
+False alarms that are gone:
+
+- `documented-header` for a header of an option that is off, if CMake builds its name in a loop or installs its whole folder.
+- `leaked-path` for a path in a condition or a message of a config file, and in a comment at the end of a line in a pkg-config file. The first two are notes.
+- `leaked-path` for the private include folders that CMake writes down for a C++20 module. This is a note. A header that the module needs from there is still a finding.
+- `undefined-symbols` for a function that the program has to define, if it returns a `std::string` and GCC built the library.
+- `undefined-symbols` if the library that defines the rest links to this one only by way of a third.
+- `no-headers` for a library that installs its module in a `.cpp` file.
+- A `left-behind` note for a header that is installed under another name.
+
+Problems that were missed:
+
+- `undefined-symbols` was only a note if the headers have a function or an operator of the same name in another namespace.
+- `undefined-symbols` in a library that GCC built with link-time optimization. If the linker cannot read the objects, that is reported as not checked now.
+- `documented-header` if a CMake file mentions a header with a longer name, such as `score.h` for `core.h`, and for `# include` with a space.
+- `leaked-path` for `#include` lines in module files and in files such as `.ipp`.
+- `missing-header` in a module file with the extension `.cpp`. For a module in a `FILE_SET`, the finding was `target-broken` and did not name the header in the source.
+
+New: a `documented-header` note if the README asks for `<toy/toy.h>` and consumers get the same file only as `<toy.h>`.
+
 ## 0.3.4
 
 - No false `needs-author-flags` for a header that stops with its own `#error` for everybody but the library. It is a note, unless the message names the macro.
