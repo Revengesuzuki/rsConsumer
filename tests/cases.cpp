@@ -1075,7 +1075,7 @@ static int run_case(int argc, char** argv) {
     const fs::path p = fs::canonical(dir) / "installed";
     if (auto r = install(p, "Release"); !r.ok()) return fail("the toy library does not install", r.output);
     RunResult r = run({tool, "check", "--prefix", (p / "lib").string()}, dir, 200);
-    if (r.code != 2 || !contains(r.output, "Use --prefix " + p.generic_string())) return fail("the lib folder of a prefix", r.output);
+    if (r.code != 2 || !contains(r.output, "Use --prefix " + real_path(p).generic_string())) return fail("the lib folder of a prefix", r.output);
   } else if (name == "prefix_by_link") {
     fs::create_directory(dir / "toy-1.0");
     fs::create_directory_symlink("toy-1.0", dir / "toy-link");
