@@ -7,8 +7,14 @@
 
 // Follows the #include lines of the installed headers. A header that asks for
 // a file the author has but did not install is reported once the compiler
-// confirms it.
-void check_includes(const Workspace& ws, const CompileCommands& commands, Report& report);
+// confirms it. libraries has the names of those that consumers could link
+// to, or is null if that is all of them. The others show nothing about what the
+// package gives to consumers.
+void check_includes(const Workspace& ws, const CompileCommands& commands, const std::set<std::string>* libraries, Report& report);
+
+// Headers of one target that include a header from a folder which only another
+// target gives. Takes the commands of targets that were tried.
+void check_other_targets_headers(const Workspace& ws, const CompileCommands& commands, Report& report);
 
 // Compiles the headers users start from, with the flags a consumer gets. If one
 // fails and the author's own -std and -D flags fix it, the package forgot them.

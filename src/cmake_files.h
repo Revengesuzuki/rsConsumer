@@ -19,6 +19,9 @@ struct ExportedTarget {
   std::string name;
   fs::path file;
   int line = 0;
+  // What it gives to those that link to it, as far as that can be told without
+  // running CMake. A macro that depends on something is taken as given.
+  std::vector<std::string> include_dirs, definitions, features;
 };
 
 // Targets that the .cmake files below prefix define with add_library(... IMPORTED).

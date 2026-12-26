@@ -117,7 +117,7 @@ fs::path shortest_name(const fs::path& header, const std::set<fs::path>& dirs) {
 
 }  // namespace
 
-void check_includes(const Workspace& ws, const CompileCommands& commands, Report& report) {
+void check_includes(const Workspace& ws, const CompileCommands& commands, const std::set<std::string>* libraries, Report& report) {
   if (commands.empty()) return;
   const std::set<fs::path> dirs = prefix_dirs(ws, commands);
   const Compiler cc{ws};
@@ -170,7 +170,7 @@ void check_includes(const Workspace& ws, const CompileCommands& commands, Report
     return is_inside(p, ws.build()) ? ws.build_now() / p.lexically_relative(ws.build()) : p;
   };
   auto found_by_library = [&](const HeaderGraph::Hole& hole) -> fs::path {
-    if (sources.empty() && !author_commands.empty()) sources = library_sources(ws);
+    if (sources.empty() && !author_commands.empty()) sources = library_sources(ws, libraries);
     std::vector<fs::path> reach{hole.header};
     for (size_t i = 0; i < reach.size(); ++i)
       if (auto up = included_by.find(reach[i]); up != included_by.end())
@@ -295,6 +295,55 @@ void check_includes(const Workspace& ws, const CompileCommands& commands, Report
                 " this file, and the compiler does not find it here: " + *users.begin() + (users.size() > 1 ? ", ..." : "");
     report.add(std::move(f));
   }
+}
+
+void check_other_targets_headers(const Workspace& ws, const CompileCommands& commands, Report& report) {
+  if (commands.size() < 2) return;
+  constexpr size_t kMaxTries = 25;
+  const std::set<fs::path> all = prefix_dirs(ws, commands);
+  const Compiler cc{ws};
+  std::vector<fs::path> system = cc.system_dirs(commands.front());
+  std::erase_if(system, [&](const fs::path& d) { return is_inside(d, ws.prefix()); });  // those of the command itself
+  auto in = [](const auto& dirs, const std::string& name) {
+    return std::any_of(dirs.begin(), dirs.end(), [&](const fs::path& d) { return is_file(d / name); });
+  };
+  size_t tries = 0, count = 0;
+  Finding f{Level::Note, "missing-header", "", "", {}};
+  std::set<fs::path> done;
+  for (const auto& dir : all)
+    for (const auto& h : list_files(dir)) {
+      if (!main_header(h) || private_header(h.lexically_relative(dir)) || !done.insert(h.lexically_normal()).second) continue;
+      CompileCommands own;  // of the targets that give the folder of this header
+      for (const auto& c : commands) {
+        const auto dirs = include_dirs(c);
+        if (std::any_of(dirs.begin(), dirs.end(), [&](const fs::path& d) { return is_inside(h, d); })) own.push_back(c);
+      }
+      if (own.size() == commands.size()) continue;
+      for (const auto& inc : include_lines(read_file(h))) {
+        if ((inc.quoted && is_file(h.parent_path() / inc.name)) || in(system, inc.name) || !in(all, inc.name)) continue;
+        if (std::any_of(own.begin(), own.end(), [&](const auto& c) { return in(include_dirs(c), inc.name); })) continue;
+        if (++tries > kMaxTries || interrupted()) break;
+        std::string line;
+        const bool fails = std::all_of(own.begin(), own.end(), [&](const auto& c) {
+          const auto r = cc.preprocess(c, h);
+          const MissingFile m = r.ok() ? MissingFile() : missing_file(r.output);
+          line = m.line;
+          return same_except_letters(m.name, inc.name) && same_file(m.from, h);
+        });
+        if (!fails) continue;
+        if (count++) break;
+        const auto there = std::find_if(all.begin(), all.end(), [&](const fs::path& d) { return is_file(d / inc.name); });
+        f.subject = "#include <" + shortest_name(h, all).generic_string() + ">";
+        f.message = "<prefix>/" + h.lexically_relative(ws.prefix()).generic_string() + ":" + std::to_string(inc.line) + " asks for \"" + inc.name +
+                    "\", which is in <prefix>/" + there->lexically_relative(ws.prefix()).generic_string() +
+                    ". Only another target gives consumers that folder, and the target of this header does not link to it.";
+        f.evidence = {ws.pretty(line)};
+        break;
+      }
+    }
+  if (!count) return;
+  if (count > 1) f.message += " The same goes for " + std::to_string(count - 1) + (count == 2 ? " more header." : " more headers.");
+  report.add(std::move(f));
 }
 
 void check_headers_alone(const Workspace& ws, const CompileCommands& commands,

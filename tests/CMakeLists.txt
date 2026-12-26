@@ -91,6 +91,12 @@ foreach(name IN ITEMS ${some_systems}
     adapter_in_a_test_library dependency_in_user_flags private_dependency_in_unity_build
     dependency_in_expression headers_in_another_include_dir
     include_dir_without_headers relative_prefix_path relative_package_dir prefix_relative prefix_inner_folder
+    other_package_misspelled private_dependency_with_component pkg_config_module_not_here pkg_config_module_not_here_3_20 pkg_config_target_forgotten
+    header_left_behind_and_needed module_of_a_component component_with_dependency component_with_macro component_with_macro_named component_forgets_macro
+    component_gives_headers component_has_other_half components_with_one_macro dependency_of_a_component
+    dependency_of_a_component_named dependency_under_a_condition headers_of_a_broken_target
+    export_sets_in_wrong_order healthy_two_export_sets other_package_not_looked_for dependency_forgets_its_own
+    header_of_another_target healthy_folder_for_each_target
     options c_compiler_missing short_timeout unknown_generator keep
     headers_alone prefix_mode prefix_with_space source_untouched)
   add_test(NAME case.${name} COMMAND cases $<TARGET_FILE:rsconsumer> ${name})

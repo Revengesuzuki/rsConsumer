@@ -2,6 +2,7 @@
 #include "check.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <iostream>
 #include <map>
 #include <set>
@@ -105,6 +106,16 @@ std::vector<std::string> packages_not_found(const std::string& output, const std
       std::string n = s.substr(at, end - at);
       if (lower(n) != lower(pkg)) names.insert(n);
     }
+  // pkg-config: "The following required packages were not found: - a - b>=2"
+  constexpr std::string_view listed = "required packages were not found:";
+  if (const size_t at = s.find(listed); at != s.npos) {
+    std::istringstream words(s.substr(at + listed.size()));
+    for (std::string dash, n; words >> dash >> n && dash == "-";) names.insert(n.substr(0, n.find_first_of("<>=")));
+  }
+  // CMake 3.20 does not name it in the error, only before: "-- Checking for module 'a>=2'"
+  if (const size_t at = output.rfind("-- Checking for module"); at != output.npos && contains(s, "A required package was not found"))
+    if (const size_t start = output.find('\'', at), end = output.find_first_of("'<>=", start + 1); start != output.npos && end != output.npos)
+      names.insert(output.substr(start + 1, end - start - 1));
   return {names.begin(), names.end()};
 }
 
@@ -121,7 +132,7 @@ std::set<std::string> missing_folders(const std::string& output) {
 }
 
 // "The following imported targets are referenced, but are missing: A::a B::b"
-std::string referenced_targets(const std::string& text) {
+std::vector<std::string> referenced_targets(const std::string& text) {
   constexpr std::string_view key = "imported targets are referenced, but are missing: ";
   size_t at = text.find(key);
   if (at == text.npos) return {};
@@ -134,7 +145,31 @@ std::string referenced_targets(const std::string& text) {
     names.push_back(word);
     at = end + 1;
   }
-  return join(names, ", ");
+  return names;
+}
+
+// The targets of other packages by way of which the missing ones are needed:
+// 'The link interface of target "b::b" contains: c::c but the target was not found.'
+std::vector<std::string> targets_between(const std::string& output, const std::string& missing) {
+  std::vector<std::string> out;
+  const std::string s = one_line(output);
+  constexpr std::string_view key = "interface of target \"";
+  for (size_t at = 0; (at = s.find(key, at)) != s.npos;) {
+    at += key.size();
+    const std::string name = s.substr(at, s.find('"', at) - at), tail = "\" contains: " + missing + " ";
+    if (s.compare(at + name.size(), tail.size(), tail) == 0 && std::find(out.begin(), out.end(), name) == out.end()) out.push_back(name);
+  }
+  return out;
+}
+
+// dep for dep::dep
+std::string name_space(const std::string& target) { return lower(target.substr(0, target.find("::"))); }
+
+// What the author has to add to the config file.
+std::string advice(const std::string& target) {
+  constexpr std::string_view pkg = "PkgConfig::";
+  if (!target.starts_with(pkg)) return "A find_dependency() call is probably missing.";
+  return "find_dependency(PkgConfig) and pkg_check_modules(" + target.substr(pkg.size()) + " REQUIRED IMPORTED_TARGET ...) are probably missing.";
 }
 
 // The packages that a config file always looks for. Those inside of an if() may
@@ -180,6 +215,10 @@ class Checker {
       if (!m.followers.empty())
         report_.findings[m.finding].message += " " + join(m.followers, ", ") + (m.followers.size() == 1 ? " links to it and does" : " link to it and do") +
                                                " not work either.";
+    for (const auto& [missing, names] : on_request_)
+      report_.add({Level::Unchecked, "needs-components", "target " + join(names, ", "),
+                   (names.size() == 1 ? "needs " : "need ") + missing + ", and the package looks for that only if a component is asked for. "
+                   "Name it with --components.", {}});
     ws_.arrange(Layout::Moved);
     for (const auto& [name, file, other] : tried_) {
       std::error_code ec;
@@ -310,11 +349,16 @@ class Checker {
     return contains(text, "FIND_COMPONENTS") || contains(text, "FIND_REQUIRED_");
   }
 
+  // True if the config file, or another CMake file in its folder, does.
+  static bool folder_reads_components(const PackageConfig& c) {
+    for (const auto& p : list_files(c.file.parent_path()))
+      if (p.extension() == ".cmake" && reads_components(without_component_macro(read_file(p)))) return true;
+    return false;
+  }
+
   // True if the package has nothing to do with components and refuses them all.
   bool refuses_components(PackageConfig c) {
-    if (opt_.components.empty()) return false;
-    for (const auto& p : list_files(c.file.parent_path()))
-      if (p.extension() == ".cmake" && reads_components(without_component_macro(read_file(p)))) return false;
+    if (opt_.components.empty() || folder_reads_components(c)) return false;
     c.components = false;
     return lab_.probe(c, names_, false).found || lab_.probe(c, names_, true).found;
   }
@@ -578,10 +622,12 @@ class Checker {
                    error_lines(ws_, failed.run, 4)});
       return false;
     }
-    if (std::string targets = referenced_targets(text); !targets.empty()) {
+    // If something else went wrong first, a missing target can be what follows from it.
+    const std::string errors = one_line(errors_only(failed.run.output)), first = errors.substr(0, errors.find("CMake Error", 1));
+    const bool only_targets = contains(first, "_FOUND to FALSE") || !referenced_targets(first).empty();
+    if (const auto targets = referenced_targets(text); !targets.empty() && only_targets) {
       report_.add({Level::Error, "forgotten-dependency", subject,
-                   "fails, because its targets need " + targets + ", and the package config never finds that. A "
-                   "find_dependency() call is probably missing.",
+                   "fails, because its targets need " + join(targets, ", ") + where_defined(targets.front(), ws_.prefix() / rel),
                    error_lines(ws_, failed.run)});
       return false;
     }
@@ -590,11 +636,33 @@ class Checker {
     return false;
   }
 
+  // The end of a message about a target that was missing when a targets file was loaded.
+  std::string where_defined(const std::string& target, const fs::path& config) const {
+    for (const auto& t : exported_targets(ws_.prefix())) {
+      if (t.name != target) continue;
+      if (t.file.parent_path() != config.parent_path())
+        for (const auto& c : package_configs(t.file.parent_path()))
+          if (c.file.parent_path() == t.file.parent_path())
+            return ". Package " + c.name + " defines it, so a find_dependency(" + c.name + ") call is probably missing.";
+      return ". " + relative(ws_, t.file) + " defines it, and the config file has to include that file first.";
+    }
+    return ", and the package config never finds that. " + advice(target);
+  }
+
   // True if CMake refused the same copy of the dependency that the library found.
   bool built_with(const std::string& dependency, const std::string& output) const {
     if (!ws_.own_prefix()) return false;
     const std::string dir = cache_value(ws_.build_now(), dependency + "_DIR");
     return !dir.empty() && !dir.ends_with("-NOTFOUND") && mentions_path(output, dir);
+  }
+
+  // Targets in the package's folder that it did not load.
+  std::vector<std::string> not_loaded(const PackageConfig& pkg) const {
+    std::vector<std::string> out;
+    if (!folder_reads_components(pkg)) return out;
+    for (const auto& t : exported_targets(pkg.file.parent_path()))
+      if (!handled_.count(t.name)) out.push_back(t.name);
+    return out;
   }
 
   std::vector<std::string> installed_libraries() const {
@@ -662,6 +730,23 @@ class Checker {
         report_.add({Level::Note, "undefined-symbols", "target " + n,
                      "does not link alone, but works together with " + join(outer, ", ") +
                          (outer.size() == 1 ? ", which links to it." : ", which link to it."), split});
+      }
+      // The library of a component that was not loaded can be the other half.
+      if (!symbols.empty() && !not_loaded(pkg).empty()) {
+        auto together = lab_.build(pkg, {n}, hint, true, installed_libraries()).front().run;
+        auto left = undefined_symbols(without_other_libraries(together.output, own));
+        std::vector<std::string> found;
+        if (together.ok() || !left.empty())
+          std::erase_if(symbols, [&](const std::string& s) {
+            if (std::find(left.begin(), left.end(), s) != left.end()) return false;
+            found.push_back(s);
+            return true;
+          });
+        if (found.size() > 5) found.resize(5);
+        if (!found.empty())
+          report_.add({Level::Note, "undefined-symbols", "target " + n,
+                       "does not link alone. Another installed library defines what it lacks, and the package gives " +
+                           join(not_loaded(pkg), ", ") + " only on request.", found});
       }
       // A symbol the public headers declare is more likely a hook that the user
       // has to write.
@@ -796,6 +881,85 @@ class Checker {
     return true;
   }
 
+  // Builds a consumer that looks for everything the package looks for under some
+  // condition, and returns the missing targets that turn up then. If the
+  // condition can be a component, they are taken out of missing.
+  std::vector<std::string> found_by_lookups(const PackageConfig& pkg, const ProbedTarget& t, bool hint, Layout layout,
+                                            std::vector<std::string>& missing, RunResult& failed) {
+    const LookupBuild with = lab_.build_with_lookups(pkg, t.name, hint);
+    const auto still = targets_not_found(with.build.run.output);
+    if (!with.tried || (!with.build.run.ok() && still.empty())) return {};  // or another error
+    const bool components = folder_reads_components(pkg);
+    auto not_here = [&](const std::string& target) {
+      return components && std::any_of(with.absent.begin(), with.absent.end(), [&](const auto& a) { return lower(a) == name_space(target); });
+    };
+    std::vector<std::string> found;
+    for (const auto& m : missing)
+      if (not_here(m) || std::find(still.begin(), still.end(), m) == still.end()) found.push_back(m);
+    if (!components || found.empty()) return found;
+    on_request_[join(found, ", ")].push_back(t.name);
+    missing = still;
+    std::erase_if(missing, not_here);
+    if (!missing.empty()) failed = with.build.run;
+    if (with.build.run.ok() && !with.build.compile_command.empty()) {
+      auto command = compile_flags(with.build.compile_command);
+      for (auto& a : command) a = after_move(a, layout);
+      add_command(t, command);
+    }
+    return {};
+  }
+
+  void add_command(const ProbedTarget& t, const std::vector<std::string>& command) {
+    if (std::find(commands_.begin(), commands_.end(), command) == commands_.end()) commands_.push_back(command);
+    with_command_.insert(t.name);
+    for (const auto& f : t.files) files_.insert(library_name(f));
+  }
+
+  // Headers can belong to a target that was not tried, for example because it is
+  // for a component. What the package would give to its consumers is in the
+  // exported file. The headers are also tried with that, so that nobody is blamed
+  // for it. Returns false if there is no such target.
+  bool add_other_targets() {
+    std::vector<ExportedTarget> others = exported_targets(ws_.prefix());
+    std::erase_if(others, [&](const auto& t) {
+      if (with_command_.count(t.name)) return true;
+      return !ws_.own_prefix() && std::none_of(tried_.begin(), tried_.end(), [&](const auto& x) {
+        return (ws_.prefix() / std::get<1>(x)).parent_path() == t.file.parent_path();
+      });
+    });
+    if (others.empty()) return false;
+    std::erase_if(others, [&](const auto& t) { return not_included_.count(t.name) > 0; });
+    const auto base = *std::max_element(commands_.begin(), commands_.end(), [](const auto& a, const auto& b) {
+      return include_dirs(a).size() < include_dirs(b).size();
+    });
+    const bool msvc = msvc_style(base);
+    CompileCommands more;
+    for (const auto& t : others) {
+      std::vector<std::string> flags;
+      for (const auto& d : t.include_dirs)
+        if (fs::is_directory(d)) flags.push_back((msvc ? "/I" : "-I") + fs::path(d).lexically_normal().generic_string());
+      for (const auto& d : t.definitions) flags.push_back((msvc ? "/D" : "-D") + d);
+      for (const auto& f : t.features)
+        if (const int year = f.starts_with("cxx_std_") ? std::atoi(f.c_str() + 8) : 0; msvc && year >= 17)
+          flags.push_back("/std:c++" + (year > 20 ? "latest" : std::to_string(year)));
+        else if (!msvc && year > 17)  // the default of the compilers is 17
+          flags.push_back("-std=c++" + std::to_string(year));
+      // Two components can give the same macro two values.
+      auto command = std::find_if(more.begin(), more.end(), [&](const auto& c) {
+        return std::none_of(t.definitions.begin(), t.definitions.end(), [&](const std::string& d) {
+          const std::string name = d.substr(0, d.find('='));
+          return std::any_of(c.begin(), c.end(), [&](const auto& a) { return a.size() > 2 && a[1] == 'D' && a.substr(2, a.find('=') - 2) == name && a.substr(2) != d; });
+        });
+      });
+      if (command == more.end()) command = more.insert(more.end(), base);
+      for (const auto& f : flags)
+        if (std::find(command->begin(), command->end(), f) == command->end()) command->push_back(f);
+    }
+    for (const auto& c : more)
+      if (std::find(commands_.begin(), commands_.end(), c) == commands_.end()) commands_.push_back(c);
+    return true;
+  }
+
   void target_failed(const PackageConfig& moved, const fs::path& rel, const ProbedTarget& t, const std::set<std::string>& linked,
                      const TargetBuild& first, bool hint, Layout from) {
     if (ws_.own_prefix()) {
@@ -810,15 +974,31 @@ class Checker {
       }
       ws_.arrange(from);
     }
+    RunResult failed = first.run;
+    auto missing = targets_not_found(failed.output);
+    std::vector<std::string> conditional;  // the package looks for these, but not now
+    if (!missing.empty()) {
+      conditional = found_by_lookups(here(moved, rel), t, hint, from, missing, failed);
+      if (missing.empty()) return;
+    }
     report_.unusable.push_back(t.name + " (package " + moved.name + ")");
     broken_ = true;
     const std::string subject = "target " + t.name;
-    if (auto missing = targets_not_found(first.run.output); !missing.empty()) {
+    if (!missing.empty()) {
       if (explained(t.name, linked, {missing.begin(), missing.end()})) return;
+      std::vector<std::string> between = targets_between(failed.output, missing.front());
+      std::erase_if(between, [&](const std::string& n) { return n == t.name || std::find(names_.begin(), names_.end(), n) != names_.end(); });
+      // CMake 3.20 does not say who needs it.
+      const bool expression = contains(failed.output, "Error evaluating generator expression");
+      const bool direct = expression || std::any_of(seen_.begin(), seen_.end(), [&](const auto& x) {
+        return (x.name == t.name || linked.count(x.name)) && contains(join(x.links, ";"), missing.front());
+      });
       report_.add({Level::Error, "forgotten-dependency", subject,
-                   (contains(first.run.output, "Error evaluating generator expression") ? "needs " : "links to ") + join(missing, ", ") + ", and the package config never finds it. A find_dependency() "
-                   "call is probably missing.",
-                   error_lines(ws_, about(first.run, missing.front()))});
+                   (expression ? "needs " : "links to ") + join(missing, ", ") +
+                       (!between.empty() ? " by way of " + between.front() : direct ? "" : " by way of a dependency") + ", and the package config " +
+                       (conditional.empty() ? "never finds it. " + advice(missing.front())
+                                            : std::string("looks for that only under a condition that is not met here.")),
+                   error_lines(ws_, about(failed, missing.front()))});
     } else if (const MissingFile m = missing_file(first.run.output); !in_source(m).empty()) {
       // Linking to a target with C++20 modules compiles its module files.
       report_.add({Level::Error, "missing-header", relative(ws_, m.from),
@@ -870,7 +1050,7 @@ class Checker {
       layout = Layout::OldPrefix;
     }
     for (auto& a : command) a = after_move(a, layout);
-    if (std::find(commands_.begin(), commands_.end(), command) == commands_.end()) commands_.push_back(command);
+    add_command(t, command);
   }
 
   // The header checks run with the prefix moved.
@@ -936,9 +1116,11 @@ class Checker {
       const std::string file = t.file.filename().generic_string();
       if (on_request || std::any_of(configs.begin(), configs.end(), [&](const auto& c) { return c.file == t.file || can_include(c, file); }))
         missed.push_back(t.name);
-      else
+      else {
+        not_included_.insert(t.name);
         report_.add({Level::Note, "targets-not-included", t.name,
                      "is defined in " + relative(ws_, t.file) + ", but no config file includes that file. find_package does not give it to anybody.", {}});
+      }
     }
     if (!missed.empty())
       report_.add({Level::Unchecked, "targets-not-loaded", join(missed, ", "),
@@ -955,6 +1137,8 @@ class Checker {
       return;
     }
     if (!broken_ && check_no_headers(ws_, report_)) return;
+    const CompileCommands tried = commands_;
+    const std::set<std::string>* libraries = add_other_targets() ? &files_ : nullptr;
     std::vector<fs::path> installed;
     if (fs::path inc = ws_.prefix() / "include"; fs::exists(inc)) installed = list_files(inc);
     std::set<fs::path> dirs;
@@ -978,7 +1162,7 @@ class Checker {
     }
     if (!reachable) reachable = use_variables();
     if (!reachable) {
-      check_includes(ws_, commands_, report_);  // of module files, they need no include folder
+      check_includes(ws_, commands_, libraries, report_);  // of module files, they need no include folder
       if (installed.empty()) return;
       Finding f{broken_ ? Level::Unchecked : Level::Error, "headers-unreachable", relative(ws_, installed.front()),
                 "", {}};
@@ -994,7 +1178,8 @@ class Checker {
     std::stable_sort(commands_.begin(), commands_.end(), [](const auto& a, const auto& b) {
       return include_dirs(a).size() > include_dirs(b).size();
     });
-    check_includes(ws_, commands_, report_);
+    check_includes(ws_, commands_, libraries, report_);
+    check_other_targets_headers(ws_, tried, report_);
     const auto needed = check_author_flags(ws_, commands_, report_);
     check_documented_headers(ws_, commands_, report_);
     check_left_behind(ws_, commands_, report_);
@@ -1026,6 +1211,9 @@ class Checker {
   std::vector<ProbedTarget> seen_;  // every target that was tried
   size_t refused_ = 0;  // packages that were asked for without the components
   std::set<std::string> handled_, accepted_;
+  std::set<std::string> with_command_, not_included_;
+  std::set<std::string> files_;  // names of the libraries of targets in commands_
+  std::map<std::string, std::vector<std::string>> on_request_;  // missing targets, and those that need them for a component
   std::vector<std::pair<std::string, std::string>> variables_;  // Foo_INCLUDE_DIR and a folder in it
   bool broken_ = false;
 };

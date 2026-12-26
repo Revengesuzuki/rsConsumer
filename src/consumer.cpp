@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "consumer.h"
 
+#include <algorithm>
 #include <cstdlib>
 
 #include "commands.h"
@@ -232,8 +233,8 @@ const std::vector<std::string>& ConsumerLab::msbuild_include_dirs() {
 
 std::vector<TargetBuild> ConsumerLab::build(const PackageConfig& pkg, const std::vector<std::string>& targets,
                                             bool hint, bool whole, const std::vector<std::string>& extra,
-                                            const std::vector<std::string>& whole_too) {
-  std::string cm = find_line(pkg);
+                                            const std::vector<std::string>& whole_too, const std::string& after_find) {
+  std::string cm = find_line(pkg) + after_find;
   for (size_t i = 0; i < targets.size(); ++i) {
     std::string n = std::to_string(i);
     cm += "add_executable(rsconsumer_use" + n + " use" + n + ".cpp)\n";
@@ -281,6 +282,40 @@ std::vector<TargetBuild> ConsumerLab::build(const PackageConfig& pkg, const std:
       for (const auto& c : commands)
         if (!c.empty() && fs::path(c.back()).generic_string() == source) out[i].compile_command = c;
     }
+  }
+  return out;
+}
+
+LookupBuild ConsumerLab::build_with_lookups(const PackageConfig& pkg, const std::string& target, bool hint) {
+  const std::string mark = std::string(kMark) + "lookup|";
+  std::vector<std::string> calls;
+  // The package may add the folder of its own modules under the same condition.
+  std::set<std::string> modules;
+  for (const auto& p : list_files(ws_.prefix()))
+    if (p.extension() == ".cmake" && p.filename().generic_string().starts_with("Find")) modules.insert(p.parent_path().generic_string());
+  std::string first;
+  for (const auto& m : modules) first += "list(APPEND CMAKE_MODULE_PATH \"" + m + "\")\n";
+  for (const auto& p : list_files(pkg.file.parent_path())) {
+    if (p.extension() != ".cmake") continue;
+    for (const auto& c : parse_cmake(read_file(p))) {
+      const bool find = c.name == "find_package" || c.name == "find_dependency";
+      if (!find && c.name != "pkg_check_modules" && c.name != "pkg_search_module") continue;
+      if (c.args.empty() || contains(c.args[0], "$") || lower(c.args[0]) == lower(pkg.name)) continue;
+      std::string call = (find ? "find_package" : c.name) + "(";
+      for (const auto& a : c.args)
+        if (!contains(a, "$") && a != "REQUIRED" && a != "QUIET") call += "\"" + replace_all(replace_all(a, "\\", "\\\\"), "\"", "\\\"") + "\" ";
+      call = find ? call + "QUIET)\nmessage(STATUS \"" + mark + c.args[0] + "|${" + c.args[0] + "_FOUND}|\")\n"
+                  : "if(COMMAND " + c.name + ")\n  " + call + ")\nendif()\n";
+      if (std::find(calls.begin(), calls.end(), call) == calls.end()) calls.push_back(call);
+    }
+  }
+  if (calls.empty()) return {};
+  LookupBuild out{true, build(pkg, {target}, hint, false, {}, {}, first + join(calls, "")).front(), {}};
+  for (const auto& line : split_lines(out.build.run.output)) {
+    const size_t at = line.find(mark);
+    if (at == line.npos) continue;
+    const auto fields = split(std::string_view(line).substr(at + mark.size()), '|');
+    if (fields.size() == 1 || (fields[1] != "1" && lower(fields[1]) != "true")) out.absent.push_back(fields[0]);
   }
   return out;
 }

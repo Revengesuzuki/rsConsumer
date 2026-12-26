@@ -374,7 +374,7 @@ std::map<std::string, Case> cases() {
                                        "install(EXPORT baseTargets NAMESPACE base:: DESTINATION lib/cmake/toy)\n" + kStatic +
                                        "target_link_libraries(toy PUBLIC base)\n" + kInstall + kInstallConfig},
                 {"base.cpp", "int base() { return 2; }\n"}}),
-      1, {"[forgotten-dependency] find_package(toy)", "its targets need base::base, and"}, {}, {}, {}};
+      1, {"[forgotten-dependency] find_package(toy)", "its targets need base::base. <prefix>/lib/cmake/toy/baseTargets.cmake defines it"}, {"find_dependency"}, {}, {}};
 
   c["no_header_installed"] = {
       toy_with({{"CMakeLists.txt", kHead + "add_library(toy STATIC toy.cpp)\ntarget_include_directories(toy PRIVATE include)\n"
@@ -475,6 +475,10 @@ std::map<std::string, Case> cases() {
   left["CMakeLists.txt"].replace(left["CMakeLists.txt"].find("install(DIRECTORY include/ DESTINATION include)"), 47,
                                  "install(DIRECTORY include/ DESTINATION include PATTERN forgotten.h EXCLUDE)");
   c["header_left_behind"] = {left, 0, {"[left-behind] <source>/include/toy", "forgotten.h was not"}, {"Findings"}, {}, {}};
+
+  // The finding names it already.
+  left["include/toy/toy.h"] = "#pragma once\n#include \"forgotten.h\"\n";
+  c["header_left_behind_and_needed"] = {left, 1, {"[missing-header] #include <toy/toy.h>", "<source>/include/toy/forgotten.h"}, {"left-behind"}, {}, {}};
 
   // The static package forgets helper, the shared one does not need it.
   c["static_build_only"] = {
@@ -1031,6 +1035,109 @@ std::map<std::string, Case> cases() {
   c["component_unknown_and_optional_module"] = {with_module, 2, {"[component-not-found]"}, {"find-module-not-installed", "Findings"}, {"--components", "nope"}, {}};
   c["component_unknown_and_optional_module"].files["toyConfig.cmake"] =
       "find_package(Odd QUIET)\nforeach(part IN LISTS toy_FIND_COMPONENTS)\n  set(toy_FOUND FALSE)\n  set(toy_NOT_FOUND_MESSAGE \"unknown component ${part}\")\nendforeach()\n" + kConfig;
+  // toy::net is for a component. Its exported file is loaded only on request.
+  const std::string net = "add_library(net STATIC net.cpp)\ntarget_link_libraries(net PUBLIC toy)\n";
+  const std::string net_set = "install(TARGETS net EXPORT netTargets)\ninstall(EXPORT netTargets NAMESPACE toy:: DESTINATION lib/cmake/toy)\n" + kInstall + kInstallConfig;
+  const std::string on_request = kConfig + "if(\"net\" IN_LIST toy_FIND_COMPONENTS)\n  include(\"${CMAKE_CURRENT_LIST_DIR}/netTargets.cmake\")\nendif()\n";
+  const std::string net_source = "#include <toy/net.h>\nint net() { return 3; }\n";
+  c["component_with_dependency"] = {
+      toy_with({{"CMakeLists.txt", kHead + outside + kStatic + net + "target_include_directories(net PUBLIC ${EXT}/include)\n" + net_set},
+                {"toyConfig.cmake", on_request}, {"net.cpp", net_source}, {"include/toy/net.h", "#pragma once\n#include <ext.h>\nint net();\n"}}),
+      0, {"[targets-not-loaded] toy::net", "1 thing not checked"}, {"Findings"}, {"--", "-DEXT=@SOURCE@/../ext"}, {}};
+  const std::string net_uses = "target_compile_definitions(net PUBLIC $<$<COMPILE_LANGUAGE:CXX>:NET_SIZE=3>)\ntarget_include_directories(net PUBLIC $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/include/net> $<INSTALL_INTERFACE:include/net>)\n";
+  const Files net_headers = {{"net.cpp", net_source}, {"include/net/inner.h", "#pragma once\n"},
+                             {"include/toy/net.h", "#pragma once\n#include <inner.h>\nstruct Net { int size[NET_SIZE]; };\nint net();\n"}};
+  Files with_net = net_headers;
+  with_net.insert({{"CMakeLists.txt", kHead + kStatic + net + net_uses + net_set}, {"toyConfig.cmake", on_request}});
+  c["component_with_macro"] = {toy_with(with_net), 0, {"[targets-not-loaded] toy::net", "1 thing not checked"}, {"Findings", "Notes"}, {}, {}};
+  c["component_with_macro_named"] = {toy_with(with_net), 0, {"Nothing found in 2 targets."}, {"Not checked"}, {"--components", "net"}, {}};
+  with_net["CMakeLists.txt"] = replace_all(with_net["CMakeLists.txt"], "net PUBLIC $<$<COMPILE", "net PRIVATE $<$<COMPILE");
+  c["component_forgets_macro"] = {toy_with(with_net), 1, {"[needs-author-flags] #include <toy/net.h>", "-DNET_SIZE=3"}, {"missing-header"}, {}, {}};
+  c["component_gives_headers"] = {
+      toy_with({{"CMakeLists.txt", kHead + "add_library(toy STATIC toy.cpp)\ntarget_include_directories(toy PRIVATE include)\ninstall(TARGETS toy EXPORT toyTargets)\n" + net +
+                                       "target_include_directories(net PUBLIC $<INSTALL_INTERFACE:include>)\n" + net_set},
+                {"toyConfig.cmake", on_request}, {"net.cpp", "int net() { return 3; }\n"}}),
+      0, {"[targets-not-loaded] toy::net"}, {"Findings"}, {}, {}};
+  c["component_has_other_half"] = {
+      toy_with({{"CMakeLists.txt", kHead + kStatic + net + net_set}, {"toyConfig.cmake", on_request},
+                {"toy.cpp", "int net();\nint toy() { return net(); }\n"}, {"net.cpp", "int net() { return 3; }\n"}}),
+      0, {"Notes", "[undefined-symbols] target toy::toy", "gives toy::net only on request"}, {"Findings"}, {}, {}};
+  // Two components give one macro two values.
+  Files modes = toy_with({{"CMakeLists.txt", kHead + kStatic + "add_library(a INTERFACE)\nadd_library(b INTERFACE)\ntarget_compile_definitions(a INTERFACE MODE=1)\ntarget_compile_definitions(b INTERFACE MODE=2)\n"
+                                                 "add_library(user_a OBJECT toy.cpp)\nadd_library(user_b OBJECT toy.cpp)\ntarget_link_libraries(user_a a)\ntarget_link_libraries(user_b b)\n"
+                                                 "target_include_directories(user_a PRIVATE include)\ntarget_include_directories(user_b PRIVATE include)\ninstall(TARGETS a b EXPORT netTargets)\n"
+                                                 "install(EXPORT netTargets NAMESPACE toy:: DESTINATION lib/cmake/toy)\n" + kInstall + kInstallConfig},
+                          {"toyConfig.cmake", on_request}});
+  for (std::string v : {"1", "2"}) modes["include/toy/mode" + v + ".h"] = "#pragma once\n#if MODE != " + v + "\n#error \"MODE\"\n#endif\n";
+  c["components_with_one_macro"] = {modes, 0, {"[targets-not-loaded] toy::a, toy::b"}, {"Findings", "Notes"}, {}, {}};
+
+  // All targets are in one file, and the config file looks for what toy::net
+  // needs only if somebody asks for net.
+  const std::string net_needs = kHead + "find_package(Threads REQUIRED)\n" + kStatic + net + net_uses + "target_link_libraries(net PUBLIC Threads::Threads)\ninstall(TARGETS net EXPORT toyTargets)\n" + kInstall + kInstallConfig;
+  auto looks_if = [&](const std::string& condition) { return "include(CMakeFindDependencyMacro)\nif(" + condition + ")\n  find_dependency(Threads)\nendif()\n" + kConfig; };
+  Files needs = net_headers;
+  needs.insert({{"CMakeLists.txt", net_needs}, {"toyConfig.cmake", looks_if("\"net\" IN_LIST toy_FIND_COMPONENTS")}});
+  c["dependency_of_a_component"] = {toy_with(needs), 0, {"[needs-components] target toy::net", "needs Threads::Threads", "Nothing found in 1 target. 1 thing not checked."}, {"Findings", "Notes"}, {}, {}};
+  c["dependency_of_a_component_named"] = {toy_with(needs), 0, {"Nothing found in 2 targets."}, {"Not checked"}, {"--components", "net"}, {}};
+  // The library's own module is found only under the same condition.
+  Files module = needs;
+  module["CMakeLists.txt"] = replace_all(replace_all(net_needs, "find_package(Threads", "list(APPEND CMAKE_MODULE_PATH ${CMAKE_SOURCE_DIR}/cmake)\nfind_package(Odd"), "Threads::Threads", "Other::odd") +
+                             "install(FILES cmake/FindOdd.cmake DESTINATION lib/cmake/toy/modules)\n";
+  module["cmake/FindOdd.cmake"] = "if(NOT TARGET Other::odd)\n  add_library(Other::odd INTERFACE IMPORTED)\nendif()\nset(Odd_FOUND 1)\n";
+  module["toyConfig.cmake"] = "include(CMakeFindDependencyMacro)\nif(\"net\" IN_LIST toy_FIND_COMPONENTS)\n  list(APPEND CMAKE_MODULE_PATH \"${CMAKE_CURRENT_LIST_DIR}/modules\")\n  find_dependency(Odd)\nendif()\n" + kConfig;
+  c["module_of_a_component"] = {toy_with(module), 0, {"[needs-components] target toy::net", "needs Other::odd"}, {"Findings"}, {}, {}};
+  needs["toyConfig.cmake"] = looks_if("TOY_WITH_NET");
+  c["dependency_under_a_condition"] = {toy_with(needs), 1, {"[forgotten-dependency] target toy::net", "only under a condition", "1 finding."}, {"needs-components"}, {}, {}};
+  // The header needs a macro and a folder of the target that does not build.
+  needs["toyConfig.cmake"] = "if(toy_FIND_COMPONENTS)\nendif()\n" + kConfig;
+  c["headers_of_a_broken_target"] = {toy_with(needs), 1, {"[forgotten-dependency] target toy::net", "never finds it", "1 finding."}, {"needs-components"}, {}, {}};
+
+  // The module that a pkg-config call asks for is not on this machine.
+  c["pkg_config_module_not_here"] = {
+      toy_with({{"toyConfig.cmake", "message(FATAL_ERROR \"The following required packages were not found:\\n\\n - nosuch>=2\\n\")\n"}}),
+      2, {"[dependency-not-here] find_package(toy)", "asks for package nosuch, and"}, {"Findings"}, {}, {}};
+  c["pkg_config_module_not_here_3_20"] = c["pkg_config_module_not_here"];
+  c["pkg_config_module_not_here_3_20"].files["toyConfig.cmake"] = "message(STATUS \"Checking for module 'nosuch>=2'\")\nmessage(FATAL_ERROR \"A required package was not found\")\n";
+  c["pkg_config_target_forgotten"] = {
+      toy_with({{"CMakeLists.txt", kHead + "add_library(PkgConfig::EXT INTERFACE IMPORTED)\n" + kStatic + "target_link_libraries(toy PUBLIC PkgConfig::EXT)\n" + kInstall + kInstallConfig}}),
+      1, {"[forgotten-dependency] target toy::toy", "pkg_check_modules(EXT REQUIRED IMPORTED_TARGET ...)"}, {}, {}, {}};
+
+  Files two_sets = toy_with({{"CMakeLists.txt", kHead + kStatic + net + net_set}, {"net.cpp", "int net() { return 3; }\n"},
+                             {"toyConfig.cmake", "include(\"${CMAKE_CURRENT_LIST_DIR}/netTargets.cmake\")\n" + kConfig}});
+  c["export_sets_in_wrong_order"] = {two_sets, 1, {"[forgotten-dependency] find_package(toy)", "need toy::toy. <prefix>/lib/cmake/toy/toyTargets.cmake defines it"}, {"find_dependency"}, {}, {}};
+  two_sets["toyConfig.cmake"] = kConfig + "include(\"${CMAKE_CURRENT_LIST_DIR}/netTargets.cmake\")\n";
+  c["healthy_two_export_sets"] = {two_sets, 0, {"Nothing found in 2 targets."}, {"Not checked", "Notes"}, {}, {}};
+  two_sets["CMakeLists.txt"] = replace_all(two_sets["CMakeLists.txt"], "netTargets NAMESPACE toy:: DESTINATION lib/cmake/toy", "netTargets NAMESPACE net:: DESTINATION lib/cmake/net") +
+                               "install(FILES netConfig.cmake DESTINATION lib/cmake/net)\n";
+  two_sets["toyConfig.cmake"] = kConfig;
+  two_sets["netConfig.cmake"] = "include(\"${CMAKE_CURRENT_LIST_DIR}/netTargets.cmake\")\n";
+  c["other_package_not_looked_for"] = {two_sets, 1, {"[forgotten-dependency] find_package(net)", "a find_dependency(toy) call is probably missing"}, {}, {}, {}};
+
+  two_sets["netConfig.cmake"] = "include(\"${CMAKE_CURRENT_LIST_DIR}/../toyy/toyConfig.cmake\")\ninclude(\"${CMAKE_CURRENT_LIST_DIR}/netTargets.cmake\")\n";
+  c["other_package_misspelled"] = {two_sets, 1, {"[package-broken] find_package(net)", "../toyy/toyConfig.cmake"}, {"forgotten-dependency"}, {}, {}};
+  // A shared library with a version in its file name, and a target for a component.
+  c["private_dependency_with_component"] = {
+      toy_with({{"CMakeLists.txt", kHead + "set(CMAKE_WINDOWS_EXPORT_ALL_SYMBOLS ON)\n" + outside + replace_all(kStatic, "toy STATIC", "toy SHARED") +
+                                       "set_target_properties(toy PROPERTIES VERSION 1.2.3 SOVERSION 1)\ntarget_include_directories(toy PRIVATE ${EXT}/include)\n" + net + net_set},
+                {"toyConfig.cmake", on_request}, {"net.cpp", "int net() { return 3; }\n"}, {"include/toy/toy.h", asks}}),
+      1, {"[missing-header] #include <toy/toy.h>", "ext/include, but", "[targets-not-loaded] toy::net"}, {"external-header"}, {"--", "-DEXT=@SOURCE@/../ext"}, {}};
+
+  // The mistake is in a dependency.
+  c["dependency_forgets_its_own"] = {
+      toy_with({{"CMakeLists.txt", kHead + "find_package(sloppy REQUIRED)\nadd_library(toy INTERFACE)\ntarget_include_directories(toy INTERFACE $<INSTALL_INTERFACE:include>)\n"
+                                           "target_link_libraries(toy INTERFACE sloppy::sloppy)\ninstall(TARGETS toy EXPORT toyTargets)\n" + kInstall + kInstallConfig},
+                {"deps/lib/cmake/sloppy/sloppyConfig.cmake", "add_library(sloppy::sloppy INTERFACE IMPORTED)\nset_target_properties(sloppy::sloppy PROPERTIES INTERFACE_LINK_LIBRARIES other::other)\n"},
+                {"toyConfig.cmake", "include(CMakeFindDependencyMacro)\nfind_dependency(sloppy)\n" + kConfig}}),
+      1, {"[forgotten-dependency] target toy::toy", "links to other::other by way of "}, {}, {"--", "-DCMAKE_PREFIX_PATH=@SOURCE@/deps"}, {}};
+
+  // Each target has a folder of its own, and one does not link to the other.
+  Files folders = toy_with({{"include/toy/toy.h", ""}, {"include/toy/part.h", ""}, {"a/toy/a.h", "#pragma once\n"}, {"b/toy2/b.h", "#pragma once\n#include <toy/a.h>\n"},
+                            {"CMakeLists.txt", kHead + "add_library(a INTERFACE)\nadd_library(b INTERFACE)\ntarget_include_directories(a INTERFACE $<INSTALL_INTERFACE:a>)\n"
+                                               "target_include_directories(b INTERFACE $<INSTALL_INTERFACE:b>)\ninstall(TARGETS a b EXPORT toyTargets)\ninstall(DIRECTORY a b DESTINATION .)\n"
+                                               "install(EXPORT toyTargets NAMESPACE toy:: DESTINATION lib/cmake/toy)\n" + kInstallConfig}});
+  c["header_of_another_target"] = {folders, 0, {"Notes", "[missing-header] #include <toy2/b.h>", "Only another target gives consumers that folder"}, {"Findings"}, {}, {}};
+  folders["CMakeLists.txt"] += "target_link_libraries(b INTERFACE a)\n";
+  c["healthy_folder_for_each_target"] = {folders, 0, {"Nothing found in 2 targets."}, {"Notes"}, {}, {}};
   return c;
 }
 

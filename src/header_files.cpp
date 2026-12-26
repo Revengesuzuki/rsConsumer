@@ -113,7 +113,24 @@ std::set<fs::path> prefix_dirs(const Workspace& ws, const CompileCommands& comma
   return out;
 }
 
-std::set<fs::path> library_sources(const Workspace& ws) {
+std::string library_name(const fs::path& file) {
+  const std::string s = file.filename().generic_string();
+  auto digit = [&](size_t i) { return i < s.size() && s[i] >= '0' && s[i] <= '9'; };
+  std::string out;
+  for (size_t i = 0; i < s.size();) {
+    size_t end = i + 1;
+    if (s[i] == '.')
+      while (digit(end)) ++end;
+    if (end == i + 1 || (end < s.size() && s[end] != '.')) {
+      out += s[i++];
+    } else {
+      i = end;  // .12 with nothing else before the next point
+    }
+  }
+  return out;
+}
+
+std::set<fs::path> library_sources(const Workspace& ws, const std::set<std::string>* only) {
   // CMake's file API writes one JSON file for each target.
   struct Target {
     std::string id, text;
@@ -138,6 +155,9 @@ std::set<fs::path> library_sources(const Workspace& ws) {
   for (auto& t : targets) t.counts = contains(t.text, "\n\t\"install\" :");
   if (std::none_of(targets.begin(), targets.end(), [](const auto& t) { return t.counts; }))
     for (auto& t : targets) t.counts = true;
+  if (only)
+    for (auto& t : targets)
+      if (const auto file = values(t.text, "\"nameOnDisk\" : \""); !file.empty() && !only->count(library_name(file.front()))) t.counts = false;
   for (bool more = true; more;) {
     more = false;
     for (const auto& t : targets)

@@ -5,6 +5,7 @@
 #include <cctype>
 #include <map>
 #include <set>
+#include <sstream>
 
 namespace {
 
@@ -123,6 +124,28 @@ class Reader {
 
 bool find_module(const fs::path& p) { return p.filename().generic_string().starts_with("Find"); }
 
+// set_target_properties(toy::toy PROPERTIES INTERFACE_COMPILE_DEFINITIONS "A=1;B" ...)
+// in a file made by install(EXPORT). prefix is what CMake calls _IMPORT_PREFIX.
+void read_usage(const CMakeCommand& c, const fs::path& prefix, std::vector<ExportedTarget>& targets) {
+  if (c.args.size() < 4 || c.args[1] != "PROPERTIES") return;
+  const auto t = std::find_if(targets.begin(), targets.end(), [&](const auto& x) { return x.name == c.args[0]; });
+  if (t == targets.end()) return;
+  for (size_t i = 2; i + 1 < c.args.size(); i += 2) {
+    std::vector<std::string>* to = c.args[i] == "INTERFACE_INCLUDE_DIRECTORIES"  ? &t->include_dirs
+                                   : c.args[i] == "INTERFACE_COMPILE_DEFINITIONS" ? &t->definitions
+                                   : c.args[i] == "INTERFACE_COMPILE_FEATURES"    ? &t->features
+                                                                                  : nullptr;
+    if (!to) continue;
+    std::istringstream list(replace_all(c.args[i + 1], "${_IMPORT_PREFIX}", prefix.generic_string()));
+    for (std::string x; std::getline(list, x, ';');) {
+      // $<$<COMPILE_LANGUAGE:CXX>:A=1> can be true, so take A=1.
+      if (to == &t->definitions && x.starts_with("$<") && x.ends_with(">"))
+        if (x = x.substr(x.rfind(':') + 1); !x.empty()) x.pop_back();
+      if (!x.empty() && !contains(x, "$")) to->push_back(x);
+    }
+  }
+}
+
 }  // namespace
 
 std::vector<CMakeCommand> parse_cmake(std::string_view text) { return Reader(text).commands(); }
@@ -136,10 +159,11 @@ std::vector<ExportedTarget> exported_targets(const fs::path& prefix) {
     // A bundled FindFoo.cmake describes someone else's library.
     if (p.extension() != ".cmake" || find_module(p)) continue;
     for (const auto& c : parse_cmake(read_file(p))) {
+      if (c.name == "set_target_properties") read_usage(c, prefix, out);
       if (c.name != "add_library" || c.args.size() < 2) continue;
       if (std::find(c.args.begin(), c.args.end(), "IMPORTED") == c.args.end()) continue;
       if (contains(c.args[0], "${") || !seen.insert(c.args[0]).second) continue;
-      out.push_back({c.args[0], p, c.line});
+      out.push_back({c.args[0], p, c.line, {}, {}, {}});
     }
   }
   return out;

@@ -28,6 +28,12 @@ struct TargetBuild {
   std::vector<std::string> compile_command;  // empty if configure failed
 };
 
+struct LookupBuild {
+  bool tried = false;  // false if the package looks for nothing
+  TargetBuild build;
+  std::vector<std::string> absent;  // packages that are not on this machine
+};
+
 // Writes and builds small projects that use the installed package.
 class ConsumerLab {
  public:
@@ -44,7 +50,11 @@ class ConsumerLab {
   // links every object of a static library, needed or not, and those of whole_too.
   std::vector<TargetBuild> build(const PackageConfig& pkg, const std::vector<std::string>& targets, bool hint,
                                  bool whole = false, const std::vector<std::string>& extra = {},
-                                 const std::vector<std::string>& whole_too = {});
+                                 const std::vector<std::string>& whole_too = {}, const std::string& after_find = {});
+
+  // The same for one target, but the consumer also looks for everything that the
+  // CMake files of the package look for, under a condition or not.
+  LookupBuild build_with_lookups(const PackageConfig& pkg, const std::string& target, bool hint);
 
  private:
   fs::path new_project(const std::string& cmake, size_t sources);
