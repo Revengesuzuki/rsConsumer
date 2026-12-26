@@ -152,7 +152,7 @@ std::vector<CMakeCommand> parse_cmake(std::string_view text) { return Reader(tex
 
 std::string cmake_code(std::string_view text) { return Reader(text).code(); }
 
-std::vector<ExportedTarget> exported_targets(const fs::path& prefix) {
+std::vector<ExportedTarget> exported_targets(const fs::path& prefix, std::string_view command) {
   std::vector<ExportedTarget> out;
   std::set<std::string> seen;
   for (const auto& p : list_files(prefix)) {
@@ -160,7 +160,7 @@ std::vector<ExportedTarget> exported_targets(const fs::path& prefix) {
     if (p.extension() != ".cmake" || find_module(p)) continue;
     for (const auto& c : parse_cmake(read_file(p))) {
       if (c.name == "set_target_properties") read_usage(c, prefix, out);
-      if (c.name != "add_library" || c.args.size() < 2) continue;
+      if (c.name != command || c.args.size() < 2) continue;
       if (std::find(c.args.begin(), c.args.end(), "IMPORTED") == c.args.end()) continue;
       if (contains(c.args[0], "${") || !seen.insert(c.args[0]).second) continue;
       out.push_back({c.args[0], p, c.line, {}, {}, {}});

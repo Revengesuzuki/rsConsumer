@@ -217,13 +217,30 @@ Done: 209 small packages for `--headers` with components, include folders with a
 - A folder with a version is only named if the source does not have it. `toy/v1.2/api.h` can be on purpose.
 - If a macro in the config file calls `return()` before the targets are loaded, the answer stays "no result". Nothing shows that the author did not want that.
 
-## After 0.3.10, not released yet
+## State on 26 December 2026, version 0.3.11
 
-Done: 57 small packages for config files written by hand without `install(EXPORT)`, version files, and `--prefix` with several packages in one folder. Version 0.3.10 gave another answer than expected for nine of them, and one expectation was wrong. The changes are in the CHANGELOG. They were run with GCC and Clang, and with CMake 3.20, 3.28 and 4.5, but not yet on Windows and macOS. That run comes before 0.3.11.
+Done: 57 small packages for config files written by hand without `install(EXPORT)`, version files, and `--prefix` with several packages in one folder. Version 0.3.10 gave another answer than expected for nine of them, and one expectation was wrong.
 
-The Windows job took 41 of its 45 minutes for 0.3.10. The MinGW step now runs only the tests about libraries, paths, flags and the program itself, about 90 of them. The README has to say so after the first such run.
+Then 203 more: 84 for library files that a target only names, and 119 for toolchain files with components, libraries that install programs too, and several languages in one package. The expected answer was written down before each run. The code from before gave another answer for 102 of them. In 18 of the 203 my first expectation was wrong or not complete. They were run with GCC and Clang, and with CMake 3.20, 3.28 and 4.5.
 
-Known gap: an `INTERFACE` target that names a static library by its path is linked, but the undefined symbols of that library are not looked for.
+- What a target names is read with CMake's own `file(GENERATE)`, because only CMake can tell what `$<$<CONFIG:Release>:...>` gives. `.lib` files are left out, because nothing tells an import library from a static one.
+- With `--prefix` a named file counts only if it has the name of the package in its own. It can belong to somebody else.
+- A wrong order of static libraries is a finding, because a program that calls the later one does not link. If two libraries need each other it is a note. Such packages work as long as nobody calls the second one directly.
+- The places that a toolchain file sets are kept, and the prefix is added to them. A user of such a toolchain would install the library where it looks.
+- A variable counts as one for the toolchain if the toolchain file, or a file that it includes, mentions it outside of comments. Names that begin with `CMAKE_` or `BUILD_` are not taken from there.
+- A program that is not where a config file says is a `target-broken` finding. Files that CMake exports check that themselves.
+- If a library has Fortran in it, CMake exports that, and consumers who enable Fortran get its runtime libraries. So it is a note. If the config file was written by hand and says nothing, it is a finding.
+- A header is compiled as C only if it is no C++ and the library has C files.
+
+The Windows job took 41 of its 45 minutes for 0.3.10, so the MinGW step runs only the tests about libraries, paths, flags and the program itself. It takes 29 minutes now.
+
+One run on Windows and macOS, on 27 December: everything passed except `macro_forgotten_in_c_header` with Visual Studio's compiler and Ninja, 1 test of 220. A C header that is no C++ and lacks a macro gave no finding there. The same test passes with MinGW on Windows. On Linux, clang-cl with the options of cl gives the finding too, so the cause is in what cl itself answers, and it is not known yet. The test is left out for that compiler, and the README names the limit. A second run on Windows, without that test, passed on the same day, and 0.3.11 was released after it.
+
+Seen in 20 more packages that wrap another one, and not changed yet:
+
+- An installed config file that was made for the build folder also gets `headers-unreachable`, next to the real findings.
+- A config file that sets `ext_DIR` to a full path outside of the package gets no `machine-path` note.
+- For a library with `LANGUAGES C` only, the options are not read from Visual Studio's project files, because the name of the compiler is taken from the C++ part.
 
 ## What 1.0.0 needs
 
@@ -239,7 +256,7 @@ Known gap: an `INTERFACE` target that names a static library by its path is link
 
 Without the sample, the last release on 23 January is a 0.x version, and the README goes on saying that the newer versions were tried on no real library.
 
-Next: until 20 January, the gap above, more small packages where rules meet (toolchain files with components, libraries that install programs too, several languages in one package), then the run on Windows and macOS and 0.3.11. From 21 January only checks and bug fixes.
+Next: until 20 January, more small packages where rules meet (packages that wrap another package, installs in several steps with `--component`, config files that are used from a build folder with `FetchContent` too), then a run on Windows and macOS and the next release. From 21 January only checks and bug fixes.
 
 ## Build and layout
 

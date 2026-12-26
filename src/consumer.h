@@ -11,7 +11,11 @@ struct ProbedTarget {
   std::string type;                       // STATIC_LIBRARY and so on
   std::vector<std::string> include_dirs;  // as written in the package
   std::vector<std::string> links;
+  std::vector<std::string> link_dirs;
+  std::vector<std::string> languages;  // that the linker has to know about, as CMake exports them
   std::vector<std::string> files;  // the library, one for each configuration
+  std::vector<std::string> link_items;  // links without generator expressions, if a file is among them
+  std::vector<std::string> named_files;  // libraries of the prefix that links names by path, or with -L and -l
 };
 
 struct Probe {
@@ -46,11 +50,18 @@ class ConsumerLab {
   // The commands CMake ran while it loaded the package: file and line.
   std::set<std::pair<std::string, int>> executed(const PackageConfig& pkg, bool hint);
 
-  // One executable per target, all in one project. With whole, the executable
-  // links every object of a static library, needed or not, and those of whole_too.
+  // Targets or files. The executable links every object of them, needed or not.
+  using Whole = std::vector<std::string>;
+
+  // One executable per target, all in one project. whole is empty or has an entry
+  // for each of them. extra are more things to link to.
   std::vector<TargetBuild> build(const PackageConfig& pkg, const std::vector<std::string>& targets, bool hint,
-                                 bool whole = false, const std::vector<std::string>& extra = {},
-                                 const std::vector<std::string>& whole_too = {}, const std::string& after_find = {});
+                                 const std::vector<Whole>& whole = {}, const std::vector<std::string>& extra = {},
+                                 const std::string& after_find = {});
+
+  // Links every object of some of the named files, which stay at their place
+  // between the others that the target names. One file can be left out.
+  RunResult build_in_place(const PackageConfig& pkg, const ProbedTarget& target, Whole files, bool hint, const std::string& without = {});
 
   // The same for one target, but the consumer also looks for everything that the
   // CMake files of the package look for, under a condition or not.
@@ -60,10 +71,12 @@ class ConsumerLab {
   fs::path new_project(const std::string& cmake, size_t sources);
   static void write_project(const fs::path& dir, const std::string& cmake, size_t sources);
   std::vector<std::string> settings() const;
+  std::string toolchain_text() const;
   std::string full_paths(const std::string& value) const;
   void start_from_empty_project(const fs::path& dir);
   RunResult configure(const fs::path& dir, const PackageConfig* pkg, bool hint, const std::vector<std::string>& more = {});
   std::string find_line(const PackageConfig& pkg) const;
+  void find_named_files(const PackageConfig& pkg, bool hint, const std::vector<std::string>& more, std::vector<ProbedTarget>& targets);
   std::string traced_targets(const PackageConfig& pkg, bool hint, std::vector<std::string> more);
 
   const std::vector<std::string>& msbuild_include_dirs();

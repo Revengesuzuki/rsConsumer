@@ -1161,6 +1161,99 @@ std::map<std::string, Case> cases() {
   c["library_of_unknown_type"] = {made, 1, {"[undefined-symbols] target toy::toy", "is a static library", "1 finding."}, {}, {}, {}};
   c["library_of_unknown_type"].files["toyConfig.cmake"] = replace_all(made["toyConfig.cmake"], "STATIC IMPORTED", "UNKNOWN IMPORTED");
   c["library_of_unknown_type"].files["toy.cpp"] = "int gone();\nint toy() { return gone(); }\n";
+
+  // A target that only names library files, by path or as flags for the linker.
+  const std::string root = "get_filename_component(root \"${CMAKE_CURRENT_LIST_DIR}/../../..\" ABSOLUTE)\n";
+  auto names_files = [](const std::string& target, const std::string& links) {
+    return "add_library(toy::" + target + " INTERFACE IMPORTED)\nset_target_properties(toy::" + target +
+           " PROPERTIES INTERFACE_INCLUDE_DIRECTORIES \"${root}/include\" INTERFACE_LINK_LIBRARIES \"" + links + "\")\n";
+  };
+  const std::string libtoy = "${root}/lib/libtoy.a", libassist = "${root}/lib/libassist.a";
+  Files named = toy_with({{"CMakeLists.txt", kHead + no_export + "add_library(assist STATIC assist.cpp)\ntarget_link_libraries(toy PRIVATE assist)\n"},
+                          {"toy.cpp", "int assist();\nint toy() { return assist(); }\n"}, {"assist.cpp", "int assist() { return 1; }\n"},
+                          {"toyConfig.cmake", root + names_files("toy", libtoy)}});
+  c["named_library_lacks"] = {named, 1, {"[undefined-symbols] target toy::toy", "names <prefix>/lib/libtoy.a, a static library that uses 1 symbol", "assist()", "1 finding."}, {}, {}, {}};
+  named["toyConfig.cmake"] = root + names_files("toy", "$<$<CONFIG:Debug>:${root}/lib/libtoyd.a>;$<$<CONFIG:Release>:" + libtoy + ">");
+  c["named_library_by_configuration"] = {named, 1, {"names <prefix>/lib/libtoy.a, a static library", "1 finding."}, {}, {}, {}};
+  named["toyConfig.cmake"] = root + names_files("toy", "-L${root}/lib;-ltoy");
+  c["named_library_by_flag"] = {named, 1, {"names <prefix>/lib/libtoy.a, a static library", "1 finding."}, {}, {}, {}};
+  named["CMakeLists.txt"] += "install(TARGETS assist)\n";
+  named["toyConfig.cmake"] = root + names_files("toy", libtoy + ";" + libassist);
+  c["healthy_named_libraries"] = {named, 0, {"Nothing found in 1 target."}, {"Notes", "Not checked"}, {}, {}};
+  named["toyConfig.cmake"] = root + names_files("toy", libassist + ";" + libtoy);
+  c["named_libraries_in_wrong_order"] = {named, 1, {"[undefined-symbols] target toy::toy", "names <prefix>/lib/libtoy.a after a library that it needs", "1 finding."}, {}, {}, {}};
+  named["toyConfig.cmake"] = root + names_files("core", libtoy) + names_files("toy", libtoy + ";" + libassist);
+  c["named_library_split"] = {named, 0, {"Notes", "[undefined-symbols] target toy::core", "works together with toy::toy"}, {"Findings"}, {}, {}};
+  named["CMakeLists.txt"] = kHead + replace_all(no_export, "toy STATIC", "toy SHARED");
+  named["toyConfig.cmake"] = root + names_files("toy", "${root}/lib/libtoy.so");
+  c["named_shared_library_lacks"] = {named, 1, {"names <prefix>/lib/libtoy.so, a shared library that uses 1 symbol", "1 finding."}, {}, {}, {}};
+
+  // CMake always links the object files of such a library.
+  c["object_library_lacks"] = {
+      toy_with({{"CMakeLists.txt", kHead + replace_all(replace_all(kStatic, "toy STATIC", "toy OBJECT"), "EXPORT toyTargets", "EXPORT toyTargets OBJECTS DESTINATION lib/toy") + kInstall + kInstallConfig},
+                {"toy.cpp", "int gone();\nint toy() { return gone(); }\n"}}),
+      1, {"[undefined-symbols] target toy::toy", "does not link even to an empty program", "gone("}, {"target-broken"}, {}, {}};
+
+  // Toolchain files that decide where CMake looks, or that want to know something.
+  auto with_chain = [](const std::string& chain) { return toy_with({{"cmake/chain.cmake", chain}}); };
+  const std::vector<std::string> use_chain{"--", "-DCMAKE_TOOLCHAIN_FILE=cmake/chain.cmake"};
+  c["toolchain_with_own_root"] = {with_chain("set(CMAKE_FIND_ROOT_PATH \"${CMAKE_CURRENT_LIST_DIR}/sysroot\")\nset(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)\n"),
+                                  0, {"Nothing found in 1 target."}, {"Not checked"}, use_chain, {}};
+  c["toolchain_replaces_prefix_path"] = {with_chain("set(CMAKE_PREFIX_PATH \"${CMAKE_CURRENT_LIST_DIR}/sysroot\")\n"), 0, {"Nothing found in 1 target."}, {"Not checked"}, use_chain, {}};
+  c["toolchain_asks_for_variable"] = {with_chain("include(\"${CMAKE_CURRENT_LIST_DIR}/more.cmake\")\n"), 0, {"Nothing found in 1 target."}, {"Not checked"}, use_chain, {}};
+  c["toolchain_asks_for_variable"].files["cmake/more.cmake"] = "set(CMAKE_TRY_COMPILE_PLATFORM_VARIABLES TOY_BOARD)\nif(NOT TOY_BOARD)\n  message(FATAL_ERROR \"set TOY_BOARD\")\nendif()\n";
+  c["toolchain_asks_for_variable"].args.push_back("-DTOY_BOARD=one");
+  c["system_name_for_consumers"] = {
+      toy_with({{"toyConfig.cmake", "if(NOT CMAKE_SYSTEM_PROCESSOR STREQUAL \"toy64\")\n  message(FATAL_ERROR \"built for toy64\")\nendif()\n" + kConfig}}),
+      0, {"Nothing found in 1 target."}, {}, {"--", "-DCMAKE_SYSTEM_NAME=Linux", "-DCMAKE_SYSTEM_PROCESSOR=toy64"}, {}};
+
+  // Libraries that install a program too.
+  const std::string tool = "add_executable(tool tool.cpp)\ntarget_link_libraries(tool PRIVATE toy)\n";
+  Files with_tool = toy_with({{"CMakeLists.txt", kHead + kStatic + tool + "install(TARGETS tool EXPORT toyTargets)\n" + kInstall + kInstallConfig},
+                              {"tool.cpp", "int toy();\nint main() { return toy(); }\n"}});
+  c["healthy_program"] = {with_tool, 0, {"Nothing found in 1 target."}, {"Not checked", "Notes"}, {}, {}};
+  with_tool["CMakeLists.txt"] = kHead + kStatic + tool + "install(TARGETS tool)\n" + kInstall +
+                                "configure_file(toyConfig.cmake.in toyConfig.cmake @ONLY)\ninstall(FILES ${CMAKE_BINARY_DIR}/toyConfig.cmake DESTINATION lib/cmake/toy)\n";
+  with_tool.erase("toyConfig.cmake");
+  auto program_at = [&](const std::string& place) {
+    Files f = with_tool;
+    f["toyConfig.cmake.in"] = kConfig + root + "add_executable(toy::tool IMPORTED)\nset_target_properties(toy::tool PROPERTIES IMPORTED_LOCATION \"" + place + "${CMAKE_EXECUTABLE_SUFFIX}\")\n";
+    return f;
+  };
+  c["healthy_program_by_hand"] = {program_at("${root}/bin/tool"), 0, {"Nothing found in 1 target."}, {"Not checked", "Notes"}, {}, {}};
+  c["program_not_there"] = {program_at("${root}/sbin/tool"), 1, {"[target-broken] target toy::tool", "<prefix>/sbin/tool", "1 finding."}, {}, {}, {}};
+  c["program_in_old_prefix"] = {program_at("@CMAKE_INSTALL_PREFIX@/bin/tool"), 1, {"[fixed-prefix] target toy::tool", "<old prefix>/bin/tool", "1 finding."}, {}, {}, {}};
+  const std::string tool_set = "install(TARGETS tool EXPORT toolTargets)\ninstall(EXPORT toolTargets NAMESPACE toy:: DESTINATION lib/cmake/toy)\n";
+  c["program_never_included"] = {toy_with({{"CMakeLists.txt", kHead + kStatic + tool + tool_set + kInstall + kInstallConfig}, {"tool.cpp", with_tool["tool.cpp"]}}),
+                                 0, {"[targets-not-included] toy::tool"}, {"Findings"}, {}, {}};
+  c["package_with_programs_only"] = {toy_with({{"CMakeLists.txt", kHead + "add_executable(toy toy.cpp)\ninstall(TARGETS toy EXPORT toyTargets)\n" + kInstall + kInstallConfig}, {"toy.cpp", "int main() { return 0; }\n"}}),
+                                     2, {"[no-targets] package toy"}, {"Findings"}, {}, {}};
+
+  // The same place, but only a function of the config file knows the name.
+  c["target_by_function_in_old_prefix"] = {
+      toy_with({{"CMakeLists.txt", kHead + replace_all(no_export, kInstallConfig, "") + "configure_file(toyConfig.cmake.in toyConfig.cmake @ONLY)\ninstall(FILES ${CMAKE_BINARY_DIR}/toyConfig.cmake DESTINATION lib/cmake/toy)\n"},
+                {"toyConfig.cmake", ""}, {"toyConfig.cmake.in", replace_all(by_function(" INTERFACE_INCLUDE_DIRECTORIES \"${root}/include\""), "set_target_properties", "set(root \"@CMAKE_INSTALL_PREFIX@\")\n  set_target_properties")}}),
+      1, {"[fixed-prefix] target toy::toy"}, {"no-targets", "undefined-symbols"}, {}, {}};
+
+  // Headers of a C library that are no C++.
+  Files only_c = toy_with({{"CMakeLists.txt", replace_all(kHead, "LANGUAGES CXX", "LANGUAGES C") + replace_all(kStatic, "toy.cpp", "toy.c") + kInstall + kInstallConfig},
+                           {"toy.cpp", "\n"}, {"toy.c", "#include <toy/toy.h>\nint toy(struct toy_part* p) { return p->new; }\n"},
+                           {"include/toy/toy.h", "#pragma once\n#include \"part.h\"\nint toy(struct toy_part* p);\n"}, {"include/toy/part.h", "#pragma once\nstruct toy_part { int new; };\n"}});
+  c["healthy_c_header"] = {only_c, 0, {"Nothing found in 1 target."}, {"Notes"}, {"--headers"}, {}};
+  only_c["include/toy/part.h"] = "#pragma once\nstruct toy_part { TOY_INT new; };\n";
+  only_c["CMakeLists.txt"] += "target_compile_definitions(toy PRIVATE TOY_INT=int)\n";
+  c["macro_forgotten_in_c_header"] = {only_c, 1, {"[needs-author-flags] #include <toy/toy.h>", "compiles with -DTOY_INT=int"}, {}, {}, {}};
+  // The macro comes with a target that is not the first one with this folder.
+  only_c["CMakeLists.txt"] = replace_all(kHead, "LANGUAGES CXX", "LANGUAGES C CXX") + "add_library(a STATIC a.cpp)\ntarget_include_directories(a PUBLIC $<INSTALL_INTERFACE:include>)\ninstall(TARGETS a EXPORT toyTargets)\n" +
+                             replace_all(kStatic, "toy.cpp", "toy.c") + "target_compile_definitions(toy PUBLIC TOY_INT=int)\n" + kInstall + kInstallConfig;
+  only_c["a.cpp"] = "int a() { return 1; }\n";
+  c["healthy_macro_in_c_header"] = {only_c, 0, {"Nothing found in 2 targets."}, {"needs-author-flags"}, {}, {}};
+
+  // Consumers in C++ have no Fortran libraries by themselves.
+  c["fortran_runtime"] = {
+      toy_with({{"CMakeLists.txt", kHead + "enable_language(Fortran)\n" + replace_all(kStatic, "toy.cpp", "toy.cpp say.f90") + kInstall + kInstallConfig}, {"say.f90", "subroutine say()\n  print *, 1\nend subroutine\n"}}),
+      0, {"Notes", "[undefined-symbols] target toy::toy", "needs the libraries of Fortran"}, {"Findings"}, {}, {}};
+
   made["toyConfig.cmake"] = by_function("");
   c["target_by_function_without_folder"] = {made, 1, {"[headers-unreachable]", "no target gives consumers an include folder"}, {"no-targets"}, {}, {}};
   made["toyConfig.cmake"] = "if(TOY_STATIC)\n  add_library(toy::toy STATIC IMPORTED)\nendif()\n";

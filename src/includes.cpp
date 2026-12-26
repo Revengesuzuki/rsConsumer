@@ -430,20 +430,22 @@ fs::path forced_file(const Workspace& ws, const std::string& original) {
 // What the author's own files are compiled with, most common set first. The
 // headers are compiled as C++, so C files give only their macros. At first only
 // -std and -D count. With more, also flags such as -mavx2 and files that the
-// compiler reads before all others.
-std::vector<Flags> author_flags(const Workspace& ws, bool more) {
+// compiler reads before all others. With only_c, only C files count, and for
+// them -std too.
+std::vector<Flags> author_flags(const Workspace& ws, bool more, bool only_c = false) {
   std::map<Flags, int> sets;
   for (const auto& c : build_commands(ws.build_now(), ws.build(), ws.config())) {
     if (c.empty()) continue;
     const bool c_file = lower(fs::path(c.back()).extension().generic_string()) == ".c";
-    if (more && c_file) continue;
+    if (only_c ? !c_file : more && c_file) continue;
+    const bool standard = c_file == only_c;
     std::set<std::string> flags;
     const bool msvc = msvc_style(c);
     for (size_t i = 0; i < c.size(); ++i) {
-      if ((c[i].starts_with("-std=") && !c_file) || (c[i].starts_with("-D") && c[i].size() > 2)) flags.insert(c[i]);
+      if ((c[i].starts_with("-std=") && standard) || (c[i].starts_with("-D") && c[i].size() > 2)) flags.insert(c[i]);
       if (c[i] == "-D" && i + 1 < c.size()) flags.insert("-D" + c[i + 1]);
       if (msvc && c[i].starts_with("/D") && c[i].size() > 2) flags.insert("-D" + c[i].substr(2));
-      if (msvc && !c_file && c[i].size() > 1 && (c[i][0] == '/' || c[i][0] == '-'))
+      if (msvc && standard && c[i].size() > 1 && (c[i][0] == '/' || c[i][0] == '-'))
         for (std::string_view name : {"std:", "Zc:", "permissive-", "utf-8"})
           if (std::string_view(c[i]).substr(1).starts_with(name)) flags.insert("/" + c[i].substr(1));
       if (!more) continue;
@@ -470,6 +472,11 @@ std::vector<Flags> author_flags(const Workspace& ws, bool more) {
   for (auto& [n, flags] : order)
     if (!flags.empty() && out.size() < kMaxSets) out.push_back(flags);
   return out;
+}
+
+bool has_c_files(const Workspace& ws) {
+  const auto commands = build_commands(ws.build_now(), ws.build(), ws.config());
+  return std::any_of(commands.begin(), commands.end(), [](const auto& c) { return !c.empty() && lower(fs::path(c.back()).extension().generic_string()) == ".c"; });
 }
 
 }  // namespace
@@ -507,6 +514,12 @@ std::vector<Flags> check_author_flags(const Workspace& ws, const CompileCommands
   else if (!have_flags)
     sets = {{"-std=c++20"}, {"-std=c++23"}};
   bool asked_for_more = false;
+  std::vector<Flags> c_sets;
+  const bool c_files = has_c_files(ws);
+  if (c_files)
+    for (bool more : {false, true})
+      for (auto& f : author_flags(ws, more, true))
+        if (std::find(c_sets.begin(), c_sets.end(), f) == c_sets.end()) c_sets.push_back(std::move(f));
 
   struct Need {
     std::vector<std::string> headers;
@@ -532,11 +545,13 @@ std::vector<Flags> check_author_flags(const Workspace& ws, const CompileCommands
       return std::any_of(folders.begin(), folders.end(), [&](const fs::path& d) { return is_inside(h, d); });
     });
     if (command == commands.end()) command = commands.begin();
-    auto works = [&](const Flags& extra) {
-      auto c = *command;
+    bool as_c = false;
+    auto compile = [&](std::vector<std::string> c, const Flags& extra) {
+      if (as_c) std::erase_if(c, [](const auto& a) { return contains(a, "std=c++") || contains(a, "std=gnu++") || contains(a, "std:c++"); });
       for (auto& a : as_arguments(extra)) c.push_back(std::move(a));
-      return cc.compile(c, h, "c++").ok();
+      return cc.compile(c, h, as_c ? "c" : "c++");
     };
+    auto works = [&](const Flags& extra) { return compile(*command, extra).ok(); };
     auto set = std::find_if(sets.begin(), sets.end(), works);
     if (set == sets.end() && have_flags && !asked_for_more) {
       asked_for_more = true;
@@ -546,7 +561,17 @@ std::vector<Flags> check_author_flags(const Workspace& ws, const CompileCommands
         if (std::find(sets.begin(), sets.end(), m) == sets.end()) sets.push_back(m);
       set = std::find_if(sets.begin() + old, sets.end(), works);
     }
-    if (set == sets.end()) continue;
+    if (set == sets.end()) {  // a C header can be no C++ at all
+      if (!c_files) continue;
+      as_c = true;
+      for (size_t i = 0; i < commands.size() && i < kMaxCommands && !ok; ++i) ok = compile(commands[i], {}).ok();
+      if (ok) continue;
+      set = std::find_if(c_sets.begin(), c_sets.end(), works);
+      if (set == c_sets.end()) continue;
+      const auto r = compile(*command, {});
+      error = first_error(r.output);
+      own_error = stops_itself(r.output);
+    }
     // Name the flags that matter.
     Flags keep = *set;
     for (const auto& f : *set) {

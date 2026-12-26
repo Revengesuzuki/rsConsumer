@@ -33,7 +33,8 @@ options:
   --help
 
 CMAKE_ARGS go to the library. The consumers get the settings for the compiler,
-the toolchain and the build type, and CMAKE_PREFIX_PATH, *_ROOT and *_DIR.
+the toolchain, the system and the build type, CMAKE_PREFIX_PATH, *_ROOT, *_DIR,
+and the variables that the toolchain file mentions.
 
 exit code: 0 nothing found, 1 findings, 2 no result
 )";

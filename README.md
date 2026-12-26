@@ -1,4 +1,4 @@
-# rsConsumer
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/images/art/banner-light.webp"><img width="100%" src="docs/images/art/banner-dark.webp" alt="rsConsumer. A tin labelled lib. Its ring pull has broken off."></picture>
 
 Your library builds and installs. Can anyone else use it?
 
@@ -20,6 +20,8 @@ That library compiled and installed without a warning. The first person to write
 
 rsConsumer is a command line tool for C++ libraries that install a CMake package. It installs the library in a temporary folder, plays the part of that first person, and exits with 1 if something is wrong. You do not have to change the library or write a test project.
 
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/images/art/how-light.webp"><img width="100%" src="docs/images/art/how-dark.webp" alt="Three steps. Your library is installed. A small project tries to use it. You see what the next person would run into."></picture>
+
 ## What happens to your library
 
 1. The source is copied to a temporary folder, then configured, built and installed there. CMake configures it only once, in an empty build folder. A second run can hide a mistake, because values from the first run are still in the cache.
@@ -27,12 +29,14 @@ rsConsumer is a command line tool for C++ libraries that install a CMake package
 3. For every package and every target it exports, a small project calls `find_package`, links the target and builds.
 4. If one of them fails, it is tried again at the old path, then with the source and build folders back. This separates a broken package from one that only works in its original place.
 5. The `#include` lines of the installed headers are followed. When a header asks for a file you have but did not install, the compiler has to confirm it before it is reported.
-6. Every object of a static library is linked, which shows symbols that a forgotten private dependency should define. On Linux every shared library is linked too, so that the linker looks for the libraries it needs.
+6. Every object of a static library is linked, which shows symbols that a forgotten private dependency should define. That includes library files that a target only names, by path or with `-L` and `-l`. On Linux every shared library is linked too, so that the linker looks for the libraries it needs.
 7. The headers users start from, at most 25 of them, are compiled with a consumer's flags. If one fails and your own `-D` or `-std` flags fix it, your package forgot to pass them on.
 
 Your source folder is only read. Building a project runs whatever its CMake files and install scripts contain, so check only code you would build anyway.
 
 ## Get it
+
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/images/art/install-light.webp"><img align="right" width="110" src="docs/images/art/install-dark.webp" alt=""></picture>
 
 You need CMake 3.20 or newer and a C++20 compiler, on Linux, macOS or Windows. The small projects need a C compiler too.
 
@@ -50,7 +54,7 @@ Options for the library go after `--`:
 rsconsumer check path/to/library -- -DTOY_INSTALL=ON -DCMAKE_PREFIX_PATH=/opt/deps
 ```
 
-The small projects get the same compiler, toolchain, build type and places to look for dependencies, but not the options of the library. A relative place in `CMAKE_PREFIX_PATH` or a `*_DIR` starts in the folder of the library, as in CMake. With `--prefix` it starts in the current folder.
+The small projects get the same compiler, toolchain, system, build type and places to look for dependencies, but not the options of the library. An option that your toolchain file mentions, such as the name of a board, reaches them too. A relative place in `CMAKE_PREFIX_PATH` or a `*_DIR` starts in the folder of the library, as in CMake. With `--prefix` it starts in the current folder.
 
 One build type is checked at a time. It is Release, or what you give as `-DCMAKE_BUILD_TYPE` after `--`, also with generators that keep several in one build folder.
 
@@ -72,9 +76,11 @@ To check a static and a shared build in one go, add `--shared-and-static`. It bu
 
 ## In GitHub Actions
 
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/images/art/action-light.webp"><img align="right" width="110" src="docs/images/art/action-dark.webp" alt=""></picture>
+
 ```yaml
 - uses: actions/checkout@v5
-- uses: Revengesuzuki/rsConsumer@v0.3.10
+- uses: Revengesuzuki/rsConsumer@v0.3.11
   with:
     cmake-args: |
       -DTOY_INSTALL=ON
@@ -83,6 +89,8 @@ To check a static and a shared build in one go, add `--shared-and-static`. It bu
 ```
 
 Both inputs take one argument per line. Findings appear as annotations on the run and fail the job. Set `fail: false` to only show them. The job still fails if there is no result. Install the library's own dependencies in an earlier step. The outputs `exit-code` and `json` are there for later steps.
+
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/images/art/divider-light.webp"><img width="100%" src="docs/images/art/divider-dark.webp" alt=""></picture>
 
 ## What it reports
 
@@ -100,8 +108,8 @@ These make the exit code 1:
 | `find-module-not-installed` | The package needs the project's own `FindX.cmake`, which stayed behind |
 | `wrong-include-dir` | A target names an include folder that is not there |
 | `library-not-found` | A target, or on Linux a shared library, needs a library that is not there or that the linker cannot find |
-| `package-broken`, `target-broken` | It fails in some other way, with CMake's or the compiler's message |
-| `undefined-symbols` | A static library, or on Linux a shared one, uses functions that nothing in the package defines |
+| `package-broken`, `target-broken` | It fails in some other way, with CMake's or the compiler's message. Also if the file of an imported program is not there |
+| `undefined-symbols` | A static library, or on Linux a shared one, uses functions that nothing in the package defines. Also if a target names static libraries in an order in which GNU's linker does not find them |
 | `needs-author-flags` | A header compiles only with a macro from your own build |
 | `leaked-path` | An installed CMake or pkg-config file uses the path of your source or build folder, or an `#include` line does |
 | `fixed-prefix`, `needs-author-tree` | It works or finds its files only at the old path, or only beside your source and build folders |
@@ -110,7 +118,7 @@ Use `--allow-fixed-prefix` if your package is not meant to be moved.
 
 If a target fails only because it links to a broken one, the finding is about the broken one and names the other.
 
-Notes never change the exit code. They cover broken headers in folders such as `detail` or `experimental`, full paths to libraries on your machine, paths of your source folder in comments, macros, conditions and messages, packages that give their include folder only in a variable such as `TOY_INCLUDE_DIR`, headers that need a newer C++ standard than the package asks for, or a flag such as `-mavx2` or a precompiled header that only your own build has, the old install path in a CMake file, headers that stop with their own `#error` for everybody but the library, targets in a file that no config file includes, headers that find another header only in the include folder of a target they do not link to, headers below `include` that no target leads to, headers that consumers find only by a name with a version in it, such as `<toy-1.0/toy/toy.h>`, and libraries that lack symbols which the library of a component defines.
+Notes never change the exit code. They cover broken headers in folders such as `detail` or `experimental`, full paths to libraries on your machine, paths of your source folder in comments, macros, conditions and messages, packages that give their include folder only in a variable such as `TOY_INCLUDE_DIR`, headers that need a newer C++ standard than the package asks for, or a flag such as `-mavx2` or a precompiled header that only your own build has, the old install path in a CMake file, headers that stop with their own `#error` for everybody but the library, targets in a file that no config file includes, headers that find another header only in the include folder of a target they do not link to, headers below `include` that no target leads to, headers that consumers find only by a name with a version in it, such as `<toy-1.0/toy/toy.h>`, libraries that lack symbols which the library of a component defines, library files that need each other, so that no order is right for the linker, and libraries with Fortran in them, which need its runtime libraries.
 
 Headers that may have been forgotten are notes too, because some are left out on purpose. You see one when your README, manual or examples include a header that was not installed or that consumers find only by another path, when nearly everything around it was, or when its source file was compiled into the library. The note says if no CMake file mentions the header.
 
@@ -133,7 +141,11 @@ Exit code 0 means nothing was found in the targets that were tried. Exit code 2 
 | `headers_followed` | Number of installed headers whose `#include` lines were followed |
 | `results` | A list. `level` is `finding`, `note` or `not-checked`, `kind` is the name in brackets in the normal output, and `subject`, `message` and `evidence` hold its text |
 
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/images/art/divider-light.webp"><img width="100%" src="docs/images/art/divider-dark.webp" alt=""></picture>
+
 ## Tried on real projects
+
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/images/art/measured-light.webp"><img align="right" width="110" src="docs/images/art/measured-dark.webp" alt=""></picture>
 
 Seven random samples of C++ projects were checked on Linux with GCC 13. The first three come from one public list, the next two from the ports of vcpkg, without the projects of the first list. The last two were drawn from both together, so some of their projects were in earlier samples too. Compiler optimization was off to save time, and tests and examples were off in the first, sixth and seventh sample. In the last two, options with INSTALL in their name were turned on.
 
@@ -147,7 +159,7 @@ The others did not configure, build or install here, ran out of time, or needed 
 
 The first five samples showed four false alarms, and in two more projects a wrong finding stood next to real ones. The rules were changed each time and the table is from after that. The last two samples showed none. The table was made with version 0.3.0, always with a Release build.
 
-Version 0.3.1 fixes false alarms that the samples could not show, for example with `-DCMAKE_BUILD_TYPE=Debug`. It was compared with 0.3.0 on 36 well-known libraries. The output was the same for 34 of them. In the other two, a note about a header that has an installed namesake is gone. Ten of these libraries were also checked as Debug builds: 0.3.0 had wrong findings for all ten, 0.3.1 has one finding, and that one is real. Version 0.3.2 gave the same output as 0.3.1 in all 46 of these runs. Versions 0.3.3 to 0.3.10 were tried on about 950 small packages written for that purpose, and on no real library. Still, expect an occasional false alarm on a project with an unusual layout.
+Version 0.3.1 fixes false alarms that the samples could not show, for example with `-DCMAKE_BUILD_TYPE=Debug`. It was compared with 0.3.0 on 36 well-known libraries. The output was the same for 34 of them. In the other two, a note about a header that has an installed namesake is gone. Ten of these libraries were also checked as Debug builds: 0.3.0 had wrong findings for all ten, 0.3.1 has one finding, and that one is real. Version 0.3.2 gave the same output as 0.3.1 in all 46 of these runs. Versions 0.3.3 to 0.3.11 were tried on about 1250 small packages written for that purpose, and on no real library. Still, expect an occasional false alarm on a project with an unusual layout.
 
 ### Systems
 
@@ -156,7 +168,7 @@ Version 0.3.1 fixes false alarms that the samples could not show, for example wi
 | Linux, GCC 13 and Clang 18, CMake 3.20, 3.28 and 4.5 | The tests, and the samples above with GCC 13 and CMake 3.28 or 3.31 |
 | macOS 15, Apple Clang 17 | The tests |
 | Windows Server 2025, Visual Studio 2026 (MSVC 19.52) | The tests with Ninja, 18 of them also with Visual Studio's own project files |
-| Windows Server 2025, MinGW GCC 15 | The tests with Ninja, one healthy library with Makefiles |
+| Windows Server 2025, MinGW GCC 15 | 94 of the tests with Ninja, one healthy library with Makefiles |
 
 The GitHub Action was run on `ubuntu-24.04`, `macos-15` and `windows-2025`, on a healthy library and on one without its header.
 
@@ -195,17 +207,23 @@ CMake's own [VERIFY_INTERFACE_HEADER_SETS](https://cmake.org/cmake/help/latest/p
 
 ## Limits
 
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/images/art/limits-light.webp"><img align="right" width="110" src="docs/images/art/limits-dark.webp" alt=""></picture>
+
 - Headers are checked with GCC, Clang and Visual Studio's compiler, and with the Makefiles, Ninja, Ninja Multi-Config and Visual Studio generators. `-G` accepts no other generator. NMake and clang-cl have not been tried.
 - Only the folder you name is copied. A library that needs files from outside of it, for example through a symbolic link, does not build here, and there is no result.
 - No small project imports a C++20 module. CMake compiles the module files of a target that exports them in a `FILE_SET`. Of other installed module files, only the `#include` lines are followed. A module file that was left out of the install is not noticed.
 - The symbols of a static library are checked only if the linker can read all of its objects. It cannot, for example, if Clang built it with link-time optimization and GNU's linker is used. That is reported as not checked.
 - What a shared library needs is checked only on Linux with GNU's linker. The other linkers that were tried, lld and gold, say nothing if a library is missing.
 - If the headers of a dependency are in a folder that the compiler searches by itself, such as `/usr/include`, every consumer here finds them. A dependency that should be `PUBLIC` is then not noticed.
-- Nothing is run. A library that builds and links but behaves differently for consumers looks fine here.
+- Nothing is run. A library that builds and links but behaves differently for consumers looks fine here. That goes for installed programs too, and for functions of the package that call a program which was not installed.
+- Library files that a target names are not looked at with Visual Studio, or if they are named only in `INTERFACE_LINK_OPTIONS`. With `--prefix` the name of the file has to contain the name of the package.
+- The small projects are written in C++. Headers of a C library that are no C++ are compiled as C. With Visual Studio's compiler, a macro that such a header lacks is not reported. Fortran module files are not checked.
 - The dependencies of your library have to be installed. A dependency that is missing on this machine, or here only in a wrong version, is reported as not checked.
 - CMake cannot work in a folder with one of the characters `[ ] ; " $ \ | < >` in its path. If the temporary folder or the folder after `--prefix` is one, there is no result.
 - The install step is refused if one of CMake's install rules writes outside the temporary folder. Custom install scripts are not inspected.
 
 ## License
+
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/images/art/license-light.webp"><img align="right" width="110" src="docs/images/art/license-dark.webp" alt=""></picture>
 
 GPL-3.0-or-later, Copyright (C) 2026 Revengesuzuki. Keep the [NOTICE](NOTICE) file in copies and changed versions.

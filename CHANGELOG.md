@@ -1,7 +1,26 @@
 # Changes
 
-## Not released yet
+## 0.3.11
 
+False alarms that are gone:
+
+- `config-not-found` with a toolchain file that lets CMake look only below `CMAKE_FIND_ROOT_PATH`, or that sets `CMAKE_PREFIX_PATH` itself.
+- No result with a toolchain file that stops without a variable from the command line. The consumers get the variables that the toolchain file mentions, and `CMAKE_SYSTEM_NAME`, `CMAKE_ANDROID_*` and the like.
+- `undefined-symbols` for a static library that has Fortran in it. It is a note.
+
+Problems that were missed:
+
+- `undefined-symbols` in a library that a target only names by its path, or with `-L` and `-l`.
+- `undefined-symbols` if a target names static libraries in an order in which GNU's linker does not find what they need. It is a note if two of them need each other.
+- `target-broken` or `fixed-prefix` for a program that a config file imports from a place where it is not.
+- `needs-author-flags` for headers of a C library that are no C++. Not with Visual Studio.
+- `fixed-prefix` if a function in the config file makes a target with the old path. There was no result.
+- A `targets-not-included` note for programs.
+
+Also changed:
+
+- `undefined-symbols` instead of `target-broken` if not even an empty program links, as with object libraries.
+- A package that has only programs says so. Before, it gave exit code 2 without a reason.
 - `--package` leaves out the targets of other packages, also if the named one loads them.
 - With `--prefix`, `--package` and `--headers`, a header that may belong to another package is under "Not checked" and no `header-not-standalone` finding.
 - `undefined-symbols` also for libraries that a config file imports as `UNKNOWN`, if the name of the file tells what it is. Not with Visual Studio.

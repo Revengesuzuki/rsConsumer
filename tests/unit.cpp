@@ -153,6 +153,12 @@ int main() {
   CHECK(exit_code({r, stopped}) == 1);
   CHECK(exit_code({stopped}) == 2);
 
+  CHECK((archives_that_need("/usr/bin/ld: /p/liba.a(a.o): in function `a()':\na.cpp:(.text+0x5): undefined reference to `x()'\n"
+                             "/usr/bin/ld: /p/libb.a(b.o): in function `b()':\nb.cpp:(.text+0x5): undefined reference to `y()'\n", "y()") ==
+         std::vector<std::string>{"/p/libb.a"}));
+  CHECK((archives_that_need("ld.lld: error: undefined symbol: x()\n>>> referenced by a.cpp\n>>>               a.o:(a()) in archive /p/liba.a\n"
+                             "ld.lld: error: undefined symbol: y()\n>>> referenced by b.cpp\n>>>               b.o:(b()) in archive /p/libb.a\n", "x()") ==
+         std::vector<std::string>{"/p/liba.a"}));
   CHECK((undefined_symbols("a.cpp:(.text+0x5): undefined reference to `foo(int)'\nld.lld: error: undefined symbol: bar\n") ==
          V{"bar", "foo(int)"}));
   CHECK((undefined_symbols("Undefined symbols for architecture arm64:\n  \"foo(int)\", referenced from:\n      toy() in libtoy.a[2](toy.o)\n"
