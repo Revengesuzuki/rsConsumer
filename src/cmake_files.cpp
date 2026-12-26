@@ -190,6 +190,13 @@ std::vector<std::string> outside_destinations(const fs::path& build, const fs::p
   return bad;
 }
 
+std::string cache_value(const fs::path& build, std::string_view name) {
+  for (const auto& line : split_lines(read_file(build / "CMakeCache.txt")))
+    if (line.starts_with(name) && line.size() > name.size() && line[name.size()] == ':')
+      return line.substr(std::min(line.find('='), line.size() - 1) + 1);
+  return {};
+}
+
 std::vector<std::string> disabled_install_options(const fs::path& build) {
   std::vector<std::string> out;
   for (const auto& line : split_lines(read_file(build / "CMakeCache.txt"))) {

@@ -26,6 +26,9 @@ struct Options {
   int timeout = 1800;  // seconds, for one step
 };
 
+// The part of the log that explains a failure.
+std::string reason(const RunResult& r);
+
 // The value of -DCMAKE_BUILD_TYPE, or Release. It can be empty.
 std::string build_type(const Options& opt);
 

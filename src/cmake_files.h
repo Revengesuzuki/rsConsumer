@@ -36,5 +36,8 @@ std::vector<PackageConfig> package_configs(const fs::path& prefix);
 // prefix, or that cannot be read without running the script.
 std::vector<std::string> outside_destinations(const fs::path& build, const fs::path& prefix);
 
+// The value of a cache variable, or an empty string.
+std::string cache_value(const fs::path& build, std::string_view name);
+
 // Cache options with INSTALL in the name that are switched off.
 std::vector<std::string> disabled_install_options(const fs::path& build);

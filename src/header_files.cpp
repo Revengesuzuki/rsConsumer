@@ -75,7 +75,7 @@ std::vector<IncludeLine> include_lines(std::string_view text) {
         break;
       } else {
         if (line[i] == '"') close = '"';
-        if (line[i] == '<' && trim(s).starts_with("#")) close = '>';
+        if (line[i] == '<' && trim(s).starts_with("#") && contains(s, "include")) close = '>';
         s += line[i];
       }
     }
