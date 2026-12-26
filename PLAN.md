@@ -206,6 +206,17 @@ Done: 184 small packages for places where rules meet: header-only libraries with
 - A header that needs another target's folder is a note, because no random sample has shown how often that is on purpose.
 - If `--components` names one component and the package needs a second one for it, the answer stays "not checked". Some packages expect the user to name both.
 
+## State on 26 December 2026, version 0.3.10
+
+Done: 209 small packages for `--headers` with components, include folders with a version in their name, and packages that set targets up in a function. The expected answer was written down before each run. With CMake 3.28, version 0.3.9 gave another answer for 35 of them. In seven the expectation was wrong and the program was right. With CMake 3.20 it had no result for 20 more, because that version cannot list the targets a function has made. They were run with GCC and Clang, and with CMake 3.20, 3.28 and 4.5.
+
+- `--headers` with components made no mistake.
+- If the name of a dependency is in a variable, the words that the CMake files put in lists or give to functions are tried, but only those that start like the missing target. For `Dep::dep` that is `Dep` and not every word.
+- With CMake 3.20 the names of targets come from its trace. That costs two more runs of CMake each time a package is loaded for that list.
+- A header that no target leads to is a note, for the same reason as a header that needs another target's folder. There is no note while a target is broken, or if a config file written by hand may define targets that were not seen.
+- A folder with a version is only named if the source does not have it. `toy/v1.2/api.h` can be on purpose.
+- If a macro in the config file calls `return()` before the targets are loaded, the answer stays "no result". Nothing shows that the author did not want that.
+
 ## What 1.0.0 needs
 
 1.0.0 promises that the exit codes, the names of the findings, the inputs and outputs of the action and `format` 1 of the JSON file stay as they are.
@@ -220,7 +231,7 @@ Done: 184 small packages for places where rules meet: header-only libraries with
 
 Without the sample, the last release on 23 January is a 0.x version, and the README goes on saying that the newer versions were tried on no real library.
 
-Next: until 20 January, more small packages where rules meet: `--headers` together with components, include folders with a version in their name, and packages that set targets up in a function. From 21 January only checks and bug fixes.
+Next: until 20 January, more small packages where rules meet: config files written by hand without `install(EXPORT)`, version files, and `--prefix` with several packages in one folder. From 21 January only checks and bug fixes.
 
 ## Build and layout
 
