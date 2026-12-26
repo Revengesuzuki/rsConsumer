@@ -219,6 +219,92 @@ std::map<std::string, Case> cases() {
                                        "target_link_libraries(toy PUBLIC $<BUILD_INTERFACE:helper_impl> $<INSTALL_INTERFACE:helper>)\n" + kInstall + kInstallConfig}}),
       1, {"[library-not-found] target toy::toy"}, {}, {}, {}};
 
+  c["library_file_gone"] = {
+      toy_with({{"CMakeLists.txt", kHead + kStatic + "target_link_libraries(toy PUBLIC $<INSTALL_INTERFACE:$<INSTALL_PREFIX>/lib/toy_more.lib>)\n" + kInstall + kInstallConfig}}),
+      1, {"[library-not-found] target toy::toy", "      > ", "toy_more.lib"}, {"target-broken"}, {}, {}};
+
+  // Written by hand, so CMake does not look if the file is there.
+  c["library_file_misspelled"] = {
+      toy_with({{"CMakeLists.txt", kHead + "add_library(toy STATIC toy.cpp)\ntarget_include_directories(toy PUBLIC include)\ninstall(TARGETS toy)\n"
+                                           "install(DIRECTORY include/ DESTINATION include)\n" + kInstallConfig},
+                {"toyConfig.cmake", "get_filename_component(top \"${CMAKE_CURRENT_LIST_DIR}/../../..\" ABSOLUTE)\nadd_library(toy::toy STATIC IMPORTED)\n"
+                                    "set_target_properties(toy::toy PROPERTIES IMPORTED_LOCATION \"${top}/lib/toy2.lib\" INTERFACE_INCLUDE_DIRECTORIES \"${top}/include\")\n"}}),
+      1, {"[library-not-found] target toy::toy", "toy2.lib"}, {"target-broken"}, {}, {}};
+
+  // CMake names every target that links to the wrong one.
+  const std::string core =
+      "add_library(core INTERFACE)\ntarget_include_directories(core INTERFACE $<INSTALL_INTERFACE:nope>)\n"
+      "add_library(middle INTERFACE)\ntarget_link_libraries(middle INTERFACE core)\ninstall(TARGETS core middle EXPORT toyTargets)\n";
+  c["mistake_in_linked_target"] = {
+      toy_with({{"CMakeLists.txt", kHead + kStatic + core + "target_link_libraries(toy PUBLIC middle)\n" + kInstall + kInstallConfig}}),
+      1, {"[wrong-include-dir] target toy::core", "toy::middle, toy::toy link to it and do not work either.", "NO consumer builds for toy::toy", "1 finding."}, {}, {}, {}};
+  c["mistakes_in_two_targets"] = {
+      toy_with({{"CMakeLists.txt", kHead + kStatic + core + "target_link_libraries(toy PUBLIC middle)\ntarget_include_directories(toy INTERFACE $<INSTALL_INTERFACE:nope2>)\n" +
+                                       kInstall + kInstallConfig}}),
+      1, {"[wrong-include-dir] target toy::core", "[wrong-include-dir] target toy::toy", "2 findings."}, {"target toy::middle"}, {}, {}};
+
+  c["mistake_in_another_package"] = {
+      toy_with({{"CMakeLists.txt", kHead + kStatic + "add_library(core INTERFACE)\ntarget_link_libraries(core INTERFACE rsnope)\ninstall(TARGETS core EXPORT coreTargets)\n"
+                                       "install(EXPORT coreTargets NAMESPACE core:: DESTINATION lib/cmake/core)\ninstall(FILES coreConfig.cmake DESTINATION lib/cmake/core)\n"
+                                       "target_link_libraries(toy PUBLIC core)\n" + kInstall + kInstallConfig},
+                {"coreConfig.cmake", "include(\"${CMAKE_CURRENT_LIST_DIR}/coreTargets.cmake\")\n"},
+                {"toyConfig.cmake", "include(CMakeFindDependencyMacro)\nfind_dependency(core)\n" + kConfig}}),
+      1, {"[library-not-found] target core::core", "toy::toy links to it and does not work either.", "1 finding."}, {}, {}, {}};
+
+  c["include_dir_without_headers"] = {
+      toy_with({{"CMakeLists.txt", replace_all(kHead + kStatic + kInstall + kInstallConfig, "INSTALL_INTERFACE:include", "INSTALL_INTERFACE:lib")}}),
+      1, {"[headers-unreachable] <prefix>/include/toy/", "hold no header"}, {}, {}, {}};
+
+  c["headers_in_another_include_dir"] = {
+      toy_with({{"CMakeLists.txt", replace_all(kHead + kStatic + kInstall + kInstallConfig, "DESTINATION include)", "DESTINATION lib/toy/include)") +
+                                       "install(FILES README.md DESTINATION include)\n"},
+                {"README.md", "Toy.\n"}}),
+      1, {"[headers-unreachable] <prefix>/lib/toy/include/toy/", "hold no header"}, {}, {}, {}};
+
+  // The archive has only the names of the object files.
+  c["thin_archive"] = {
+      toy_with({{"CMakeLists.txt", kHead + "set(CMAKE_CXX_ARCHIVE_CREATE \"<CMAKE_AR> qcT <TARGET> <OBJECTS>\")\n" + kStatic + kInstall + kInstallConfig}}),
+      1, {"[needs-author-tree] <prefix>/lib", "thin archive"}, {}, {}, {}};
+
+  // GNU's linker leaves out a shared library that an empty program does not need.
+  const std::string shared = replace_all(kStatic, "STATIC", "SHARED");
+  const std::string calls_extra = "#include <toy/toy.h>\nint extra();\nint toy() { return extra(); }\n";
+  const std::string extra =
+      "add_library(extra SHARED extra.cpp)\nset_target_properties(extra PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/ext VERSION 3.1 SOVERSION 3)\n"
+      "target_link_directories(toy PRIVATE ${CMAKE_BINARY_DIR}/ext)\nadd_dependencies(toy extra)\ntarget_link_libraries(toy PRIVATE -lextra)\n";
+  auto with_extra = [&](const std::string& code) {
+    return toy_with({{"CMakeLists.txt", kHead + shared + code + kInstall + kInstallConfig}, {"toy.cpp", calls_extra}, {"extra.cpp", "int extra() { return 2; }\n"}});
+  };
+  c["shared_library_left_behind"] = {
+      with_extra(extra), 1, {"[library-not-found] <prefix>/lib", "needs libextra.so.3", "was not installed"}, {"undefined-symbols"}, {}, {}};
+  c["shared_library_in_folder"] = {
+      with_extra(extra + "install(TARGETS extra DESTINATION lib/toy)\n"), 1, {"[library-not-found] <prefix>/lib", "installed as <prefix>/lib/toy/libextra.so.3"}, {"undefined-symbols"}, {}, {}};
+  c["healthy_shared_in_folder"] = {
+      with_extra(extra + "install(TARGETS extra DESTINATION lib/toy)\nset_target_properties(toy PROPERTIES INSTALL_RPATH $ORIGIN/toy:$ORIGIN/../lib/toy)\n"), 0, {"Nothing found"}, {"Notes", "Not checked"}, {}, {}};
+  c["shared_library_not_linked"] = {
+      with_extra("add_library(extra SHARED extra.cpp)\ninstall(TARGETS extra)\n"), 1, {"[undefined-symbols] target toy::toy", "is a shared library", "extra()"}, {}, {}, {}};
+  c["shared_library_not_linked_below"] = {
+      toy_with({{"CMakeLists.txt", kHead + kStatic + "add_library(extra SHARED extra.cpp)\ninstall(TARGETS extra EXPORT toyTargets)\ntarget_link_libraries(toy PRIVATE extra)\n" + kInstall + kInstallConfig},
+                {"toy.cpp", calls_extra}, {"extra.cpp", "int more();\nint extra() { return more(); }\n"}}),
+      1, {"[undefined-symbols] target toy::extra", "more()", "1 finding."}, {"target toy::toy", "Not checked"}, {}, {}};
+  // The library of somebody else needs one more, in a folder that only the linker's caller knows.
+  c["dependency_of_a_dependency"] = {
+      toy_with({{"CMakeLists.txt", kHead + "file(MAKE_DIRECTORY ${EXT}/a ${EXT}/b)\n"
+                                           "execute_process(COMMAND ${CMAKE_CXX_COMPILER} -shared -fPIC ${CMAKE_SOURCE_DIR}/in.cpp -o ${EXT}/b/libin.so)\n"
+                                           "execute_process(COMMAND ${CMAKE_CXX_COMPILER} -shared -fPIC ${CMAKE_SOURCE_DIR}/extra.cpp -o ${EXT}/a/libextra.so -L${EXT}/b -lin)\n" +
+                                       kStatic + "target_link_libraries(toy PRIVATE ${EXT}/a/libextra.so)\n" + kInstall + kInstallConfig},
+                {"toy.cpp", calls_extra}, {"extra.cpp", "int in();\nint extra() { return in(); }\n"}, {"in.cpp", "int in() { return 1; }\n"}}),
+      0, {"[machine-path]"}, {"Findings", "undefined-symbols"}, {"--", "-DEXT=@SOURCE@/../ext"}, {}};
+
+  // CMake reads these from the source folder, and the small projects are elsewhere.
+  const Files needs_dep = toy_with({{"CMakeLists.txt", kHead + "find_package(dep CONFIG REQUIRED)\n" + kStatic + "target_link_libraries(toy PUBLIC dep::dep)\n" + kInstall + kInstallConfig},
+                                   {"toyConfig.cmake", "include(CMakeFindDependencyMacro)\nfind_dependency(dep CONFIG)\n" + kConfig},
+                                   {"deps/lib/cmake/dep/depConfig.cmake", "add_library(dep::dep INTERFACE IMPORTED)\n"}});
+  c["relative_prefix_path"] = {needs_dep, 0, {"Nothing found"}, {"Not checked"}, {"--", "-DCMAKE_PREFIX_PATH=nothing;deps"}, {}};
+  c["relative_package_dir"] = {needs_dep, 0, {"Nothing found"}, {"Not checked"}, {"--", "-Ddep_DIR=deps/lib/cmake/dep"}, {}};
+  c["prefix_relative"] = {needs_dep, 0, {}, {}, {}, {}};
+  c["prefix_inner_folder"] = {toy(), 0, {}, {}, {}, {}};
+
   c["one_bad_target"] = {
       toy_with({{"CMakeLists.txt", kHead + "find_package(Threads REQUIRED)\n" + kStatic +
                                        "add_library(extra INTERFACE)\ntarget_link_libraries(extra INTERFACE Threads::Threads)\n"
@@ -968,6 +1054,20 @@ static int run_case(int argc, char** argv) {
       r = run({tool, "check", "--prefix", p.string(), "--", "-Dtoy_DIR=" + (p / ("lib/cmake/toy-" + version)).generic_string()}, dir, 200);
       if (r.code != 1 || !contains(r.output, "[package-broken] find_package(toy)")) return fail("broken version " + version, r.output);
     }
+  } else if (name == "prefix_relative") {
+    // Relative to the folder where rsconsumer is started.
+    fs::rename(src / "deps", dir / "deps");
+    write_file(src / "chain.cmake", "\n");
+    set_env("CMAKE_PREFIX_PATH", (dir / "deps").generic_string());
+    if (auto r = install(dir / "installed", "Release"); !r.ok()) return fail("the toy library does not install", r.output);
+    set_env("CMAKE_PREFIX_PATH", "");
+    RunResult r = run({tool, "check", "--prefix", "installed", "--", "-DCMAKE_PREFIX_PATH=deps", "-DCMAKE_TOOLCHAIN_FILE=toy/chain.cmake"}, dir, 200);
+    if (r.code != 0 || !contains(r.output, "Nothing found in 1 target.") || contains(r.output, "not checked")) return fail("relative paths", r.output);
+  } else if (name == "prefix_inner_folder") {
+    const fs::path p = fs::canonical(dir) / "installed";
+    if (auto r = install(p, "Release"); !r.ok()) return fail("the toy library does not install", r.output);
+    RunResult r = run({tool, "check", "--prefix", (p / "lib").string()}, dir, 200);
+    if (r.code != 2 || !contains(r.output, "Use --prefix " + p.generic_string())) return fail("the lib folder of a prefix", r.output);
   } else if (name == "prefix_by_link") {
     fs::create_directory(dir / "toy-1.0");
     fs::create_directory_symlink("toy-1.0", dir / "toy-link");
