@@ -44,7 +44,10 @@ class ConsumerLab {
 
  private:
   fs::path new_project(const std::string& cmake, size_t sources);
-  std::vector<std::string> configure_args(const PackageConfig& pkg, const fs::path& dir, bool hint) const;
+  static void write_project(const fs::path& dir, const std::string& cmake, size_t sources);
+  std::vector<std::string> settings() const;
+  void start_from_empty_project(const fs::path& dir);
+  RunResult configure(const fs::path& dir, const PackageConfig* pkg, bool hint, const std::vector<std::string>& more = {});
   std::string find_line(const PackageConfig& pkg) const;
 
   const std::vector<std::string>& msbuild_include_dirs();

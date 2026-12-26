@@ -489,11 +489,116 @@ std::map<std::string, Case> cases() {
                 {"toyConfig.cmake.in", kConfig + "set(toy_INCLUDE_DIR @CMAKE_INSTALL_PREFIX@/include)\n"}}),
       1, {"[headers-unreachable] <prefix>/include/toy/part.h", "> toy_INCLUDE_DIR is <old prefix>/include"}, {}, {}, {}};
 
+  // The library was built with version 1.0, and its package asks for 2.0.
+  Files asks_more = with_dep;
+  asks_more["CMakeLists.txt"] = kHead + "find_package(Dep REQUIRED)\n" + kStatic + kInstall + kInstallConfig;
+  c["package_asks_for_newer_version"] = {asks_more, 1, {"[package-broken] find_package(toy)", "was built with another version of Dep"}, {"Not checked\n  [dependency"},
+                                         {"--", "-DCMAKE_PREFIX_PATH=@SOURCE@/deps"}, {}};
+
+  // Find modules word a wrong version in another way.
+  c["module_dependency_too_old"] = {
+      toy_with({{"cmake/FindOld.cmake", "include(FindPackageHandleStandardArgs)\nset(Old_LIBRARY m)\nset(Old_VERSION 1.0)\n"
+                                        "find_package_handle_standard_args(Old REQUIRED_VARS Old_LIBRARY VERSION_VAR Old_VERSION)\n"},
+                {"toyConfig.cmake", "list(APPEND CMAKE_MODULE_PATH \"${CMAKE_CURRENT_LIST_DIR}\")\n"
+                                    "include(CMakeFindDependencyMacro)\nfind_dependency(Old 2.0)\n" + kConfig},
+                {"CMakeLists.txt", kHead + kStatic + kInstall + kInstallConfig + "install(FILES cmake/FindOld.cmake DESTINATION lib/cmake/toy)\n"}}),
+      2, {"[dependency-not-here]", "asks for package Old,"}, {"Findings", "Old:,"}, {}, {}};
+
+  // A # in a string starts no comment.
+  c["path_behind_a_hash"] = {
+      toy_with({{"CMakeLists.txt", kHead + "configure_file(toyConfig.cmake.in toyConfig.cmake @ONLY)\n" + kStatic + kInstall +
+                                       "install(FILES ${CMAKE_BINARY_DIR}/toyConfig.cmake DESTINATION lib/cmake/toy)\n"},
+                {"toyConfig.cmake.in", kConfig + "set(toy_DATA \"#1\" \"@CMAKE_BINARY_DIR@/data\")\n"}}),
+      1, {"[leaked-path] <prefix>/lib/cmake/toy/toyConfig.cmake:2"}, {}, {}, {}};
+
+  // Consumers compile the module file themselves, so they need its headers.
+  const std::string with_module_file = kHead + "add_library(toy STATIC toy.cpp)\ntarget_include_directories(toy PRIVATE include)\n"
+                                       "install(TARGETS toy EXPORT toyTargets)\ninstall(FILES modules/toy.cppm DESTINATION lib/toy/modules)\n"
+                                       "install(EXPORT toyTargets NAMESPACE toy:: DESTINATION lib/cmake/toy)\n" + kInstallConfig;
+  c["module_needs_missing_header"] = {
+      toy_with({{"CMakeLists.txt", with_module_file},
+                {"modules/toy.cppm", "module;\n#include <vector>\n#include \"setup.h\"\nexport module toy;\n"},
+                {"modules/setup.h", "#define SETUP 1\n"}}),
+      1, {"[missing-header] <prefix>/lib/toy/modules/toy.cppm", "toy.cppm:3 asks for \"setup.h\"", "<source>/modules/setup.h"}, {}, {}, {}};
+  c["healthy_module_with_header"] = {
+      toy_with({{"CMakeLists.txt", with_module_file + "install(FILES modules/setup.h DESTINATION lib/toy/modules)\n"},
+                {"modules/toy.cppm", "module;\n#include <vector>\n#include \"setup.h\"\nexport module toy;\n"},
+                {"modules/setup.h", "#define SETUP 1\n"}}),
+      0, {"Nothing found"}, {"Not checked", "Notes"}, {}, {}};
+
+  c["healthy_coverage"] = {toy(), 0, {"Nothing found"}, {}, {"--", "-DCMAKE_CXX_FLAGS=--coverage"}, {}};
+  c["healthy_coverage_release"] = {toy(), 0, {"Nothing found"}, {}, {"--", "-DCMAKE_CXX_FLAGS_RELEASE=--coverage"}, {}};
+
+  // The folder in the variable has no header in it, so it does not help.
+  c["variable_without_headers"] = {
+      toy_with({{"CMakeLists.txt", kHead + by_variable + "install(FILES toy.cpp DESTINATION share/toy)\n"},
+                {"toyConfig.cmake", kConfig + "set(toy_INCLUDE_DIR \"${CMAKE_CURRENT_LIST_DIR}/../../../share/toy\")\n"}}),
+      1, {"[headers-unreachable] <prefix>/include/toy/part.h", "> toy_INCLUDE_DIR is"}, {}, {}, {}};
+
+  // Many config files work out the prefix with a relative path, and a list can
+  // name the folder of a dependency too.
+  c["variable_with_two_folders"] = {
+      toy_with({{"CMakeLists.txt", kHead + by_variable},
+                {"toyConfig.cmake", kConfig + "get_filename_component(root \"${CMAKE_CURRENT_LIST_DIR}/../../..\" ABSOLUTE)\n"
+                                              "set(toy_INCLUDE_DIRS /no/such/folder \"${root}/include\")\nset(TOY_INCLUDE_DIR \"${root}/include\")\n"}}),
+      0, {"[headers-unreachable] toy_INCLUDE_DIRS", "2 installed headers"}, {"Findings", "TOY_INCLUDE_DIR"}, {}, {}};
+
   Files in_c = toy_with({{"CMakeLists.txt", kHead + "enable_language(C)\n" + replace_all(kStatic, "toy.cpp", "toy.c") +
                                                 "target_compile_definitions(toy PRIVATE TOY_SIZE=4)\n" + kInstall + kInstallConfig},
                          {"toy.c", "#include <toy/toy.h>\nint toy(void) { return 1; }\n"},
                          {"include/toy/toy.h", "#pragma once\nstatic int size[TOY_SIZE];\nint toy(void);\n"}});
   c["macro_forgotten_in_c"] = {in_c, 1, {"[needs-author-flags] #include <toy/toy.h>", "compiles with -DTOY_SIZE=4"}, {}, {}, {}};
+
+  // Works on the author's machine only, because a file is read from the build folder.
+  c["config_reads_build_folder"] = {
+      toy_with({{"CMakeLists.txt", kHead + "file(WRITE ${CMAKE_BINARY_DIR}/more.cmake \"set(MORE 1)\\n\")\n"
+                                       "configure_file(toyConfig.cmake.in toyConfig.cmake @ONLY)\n" + kStatic + kInstall +
+                                       "install(FILES ${CMAKE_BINARY_DIR}/toyConfig.cmake DESTINATION lib/cmake/toy)\n"},
+                {"toyConfig.cmake.in", kConfig + "include(\"@CMAKE_BINARY_DIR@/more.cmake\")\n"}}),
+      1, {"[needs-author-tree] package toy", "[leaked-path]", "built a consumer for toy::toy"}, {"NO consumer"}, {}, {}};
+
+  c["folder_outside_the_package"] = {
+      toy_with({{"CMakeLists.txt", kHead + kStatic + "target_include_directories(toy INTERFACE $<INSTALL_INTERFACE:${CMAKE_ROOT}/Modules>)\n" + kInstall + kInstallConfig}}),
+      0, {"Notes", "[machine-path] target toy::toy", "/Modules"}, {"Findings"}, {}, {}};
+
+  c["components_not_given"] = {components, 2, {"[needs-components] find_package(toy)", "--components"}, {"Findings"}, {}, {}};
+
+  c["package_without_targets"] = {
+      toy_with({{"CMakeLists.txt", kHead + "add_library(toy STATIC toy.cpp)\ntarget_include_directories(toy PRIVATE include)\ninstall(TARGETS toy)\n"
+                                       "install(DIRECTORY include/ DESTINATION include)\n" + kInstallConfig},
+                {"toyConfig.cmake", "set(toy_LIBRARIES toy)\n"}}),
+      2, {"[no-targets] package toy", "No target could be tried"}, {"Findings"}, {}, {}};
+
+  c["target_does_not_build"] = {
+      toy_with({{"CMakeLists.txt", kHead + kStatic + "target_compile_definitions(toy INTERFACE main=1)\n" + kInstall + kInstallConfig}}),
+      1, {"[target-broken] target toy::toy", "NO consumer builds for toy::toy"}, {}, {}, {}};
+
+  c["target_only_on_request"] = {
+      toy_with({{"CMakeLists.txt", kHead + kStatic + "add_library(extra INTERFACE)\ninstall(TARGETS extra EXPORT extraTargets)\n"
+                                       "install(EXPORT extraTargets NAMESPACE toy:: DESTINATION lib/cmake/toy)\n" + kInstall + kInstallConfig},
+                {"toyConfig.cmake", kConfig + "if(\"extra\" IN_LIST toy_FIND_COMPONENTS)\n  include(\"${CMAKE_CURRENT_LIST_DIR}/extraTargets.cmake\")\nendif()\n"}}),
+      0, {"[targets-not-loaded] toy::extra", "1 thing not checked"}, {"Findings"}, {}, {}};
+
+  c["helper_config_file"] = {
+      toy_with({{"CMakeLists.txt", kHead + kStatic + kInstall + kInstallConfig + "install(FILES partConfig.cmake DESTINATION lib/cmake/toy)\n"},
+                {"partConfig.cmake", "if(NOT TARGET toy::toy)\n  message(FATAL_ERROR \"load toy first\")\nendif()\n"}}),
+      0, {"[config-file] <prefix>/lib/cmake/toy/partConfig.cmake"}, {"Findings"}, {}, {}};
+
+  c["options"] = {c["missing_header"].files, 1, {"::error title=missing-header::", "[missing-header]"}, {"rsconsumer: building"},
+                  {"--quiet", "--jobs", "1", "--timeout", "250", "--package", "toy", "--annotations", "--json", "@SOURCE@/../out.json"},
+                  [](const fs::path& src) {
+                    const std::string json = read_file(src.parent_path() / "out.json");
+                    return contains(json, "\"exit_code\": 1") && contains(json, "\"kind\": \"missing-header\"") &&
+                           contains(json, "\"format\": 1") && contains(json, "\"no_result_because\": null");
+                  }};
+  c["short_timeout"] = {toy_with({{"CMakeLists.txt", kHead + kStatic + kInstall + kInstallConfig +
+                                                         "add_custom_target(slow ALL COMMAND ${CMAKE_COMMAND} -E sleep 60)\n"}}),
+                        2, {"the library does not build: time limit reached"}, {}, {"--timeout", "15"}, {}};
+  // The library is C++ only and builds. That no consumer can be tried is not its fault.
+  c["c_compiler_missing"] = {toy(), 2, {"an empty project does not configure"}, {"Findings"}, {"--", "-DCMAKE_C_COMPILER=no-such-compiler"}, {}};
+  c["unknown_generator"] = {toy(), 2, {"only the Makefiles, Ninja and Visual Studio generators are supported"}, {}, {"-G", "Xcode"}, {}};
+  c["healthy_makefiles"] = {toy(), 0, {"Nothing found"}, {}, {"-G", "Unix Makefiles"}, {}};
+  c["keep"] = {toy(), 0, {"Nothing found", "kept "}, {}, {"--keep"}, {}};
 
   // The reader of the output goes away while the library is built.
   c["closed_pipe"] = {toy(), 0, {}, {}, {}, {}};
@@ -549,6 +654,15 @@ int main(int argc, char** argv) {
     r = run(args, dir, 200);
     if (r.code != 0 || !contains(r.output, "Nothing found in 1 target.")) return fail("healthy prefix", r.output);
     if (list_files(p).size() != before) return fail("the prefix changed", r.output);
+    // Nobody can tell where the headers of such a target are.
+    for (const auto& f : list_files(p))
+      if (f.filename() == "toyTargets.cmake") {
+        const std::string text = read_file(f);
+        write_file(f, replace_all(text, "INTERFACE_INCLUDE_DIRECTORIES", "INTERFACE_TOY_DIRECTORIES"));
+        r = run(args, dir, 200);
+        write_file(f, text);
+        if (r.code != 0 || !contains(r.output, "[headers] installed headers")) return fail("prefix without an include folder", r.output);
+      }
     fs::remove(p / "include/toy/part.h");
     r = run(args, dir, 200);
     // Without the source there is no proof that the file should have been there.
@@ -567,6 +681,11 @@ int main(int argc, char** argv) {
       if (contains(r.output, s)) return fail("should not be in the output: " + s, r.output);
     if (contains(r.output, "passed")) return fail("the word passed is never used", r.output);
     if (c.after && !c.after(src)) return fail("extra check", r.output);
+  }
+  if (name == "keep") {
+    if (fs::is_empty(tmp)) return fail("the temporary folder is gone", "");
+    fs::remove_all(tmp);
+    fs::create_directory(tmp);
   }
   if (!fs::is_empty(tmp)) return fail("temporary files were left behind", "");
   if (fs::exists(dir / "destdir")) return fail("DESTDIR was used", "");

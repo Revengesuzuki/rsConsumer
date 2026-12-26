@@ -329,6 +329,10 @@ class Checker {
                        "needs package " + m + ". The library finds it with its own " + module +
                            ", which was not installed.",
                        error_lines(ws_, failed.run)});
+        else if (built_with(m, failed.run.output))
+          report_.add({Level::Error, "package-broken", subject,
+                       "asks for a version that is not here, but the library itself was built with another version of " + m + ".",
+                       error_lines(ws_, failed.run)});
         else
           report_.add({Level::Unchecked, "dependency-not-here", subject,
                        "asks for package " + m + ", and CMake finds none that fits on this machine. Install it, or "
@@ -360,6 +364,13 @@ class Checker {
     report_.add({Level::Error, "package-broken", subject, "fails while loading " + relative(ws_, moved.file) + ".",
                  error_lines(ws_, failed.run)});
     return false;
+  }
+
+  // True if CMake refused the same copy of the dependency that the library found.
+  bool built_with(const std::string& dependency, const std::string& output) const {
+    if (!ws_.own_prefix()) return false;
+    const std::string dir = cache_value(ws_.build_now(), dependency + "_DIR");
+    return !dir.empty() && !dir.ends_with("-NOTFOUND") && mentions_path(output, dir);
   }
 
   std::vector<std::string> installed_libraries() const {
@@ -581,11 +592,14 @@ class Checker {
     bool reachable = false;
     for (const auto& c : commands_)
       for (const auto& d : include_dirs(c)) reachable = reachable || is_inside(d, ws_.prefix());
-    if (!reachable) {
-      if (!ws_.own_prefix()) return;
-      reachable = use_variables();
+    if (!reachable && !ws_.own_prefix()) {
+      report_.add({Level::Unchecked, "headers", "installed headers",
+                   "no target names an include folder of this prefix, so no header was tried.", {}});
+      return;
     }
+    if (!reachable) reachable = use_variables();
     if (!reachable) {
+      check_includes(ws_, commands_, report_);  // of module files, they need no include folder
       if (installed.empty()) return;
       Finding f{broken_ ? Level::Unchecked : Level::Error, "headers-unreachable", relative(ws_, installed.front()),
                 "", {}};

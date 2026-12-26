@@ -12,7 +12,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   list(APPEND some_systems wrong_config_name)
 endif()
 if(NOT WIN32)
-  list(APPEND some_systems closed_pipe)
+  list(APPEND some_systems closed_pipe healthy_makefiles)
 endif()
 if(CMAKE_GENERATOR MATCHES "Visual Studio")
   list(APPEND some_systems healthy_platform)
@@ -24,11 +24,17 @@ unset(CMAKE_REQUIRED_FLAGS)
 if(have_sanitizer AND NOT MSVC)
   list(APPEND some_systems healthy_sanitizer)
 endif()
+set(CMAKE_REQUIRED_FLAGS --coverage)
+check_cxx_source_compiles("int main() { return 0; }" have_coverage)
+unset(CMAKE_REQUIRED_FLAGS)
+if(have_coverage AND NOT MSVC)
+  list(APPEND some_systems healthy_coverage healthy_coverage_release)
+endif()
 foreach(name IN ITEMS ${some_systems}
     healthy healthy_static_dependency healthy_header_only healthy_components
     healthy_overwrites_dir healthy_install_code healthy_unreached_umbrella
     healthy_destdir healthy_separate_option healthy_debug healthy_no_build_type healthy_own_build_type
-    healthy_toolchain healthy_toolchain_option healthy_module
+    healthy_toolchain healthy_toolchain_option healthy_module healthy_module_with_header
     missing_header generated_header_missing wrong_include_path private_header_missing
     forgotten_dependency find_module_not_installed dependency_not_here
     build_path_leak leak_in_skipped_branch source_header_leak fixed_prefix fixed_prefix_allowed fixed_prefix_in_config
@@ -41,9 +47,13 @@ foreach(name IN ITEMS ${some_systems}
     folder_left_behind sandbox_is_private generated_header_documented
     static_build_only build_type_ignored
     path_in_comment path_in_macro split_library_private comment_after_include folder_named_like_header
-    dependency_too_old macro_forgotten_in_c
+    dependency_too_old module_dependency_too_old package_asks_for_newer_version macro_forgotten_in_c
+    path_behind_a_hash module_needs_missing_header variable_without_headers variable_with_two_folders
     include_dir_in_variable variable_and_missing_header variable_with_old_prefix
     external_header adapter_same_name absolute_destination install_option_off no_package broken_build
+    config_reads_build_folder folder_outside_the_package components_not_given package_without_targets
+    target_does_not_build target_only_on_request helper_config_file
+    options c_compiler_missing short_timeout unknown_generator keep
     headers_alone prefix_mode prefix_with_space source_untouched)
   add_test(NAME case.${name} COMMAND cases $<TARGET_FILE:rsconsumer> ${name})
   set_tests_properties(case.${name} PROPERTIES TIMEOUT 300)

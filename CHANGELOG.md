@@ -1,5 +1,14 @@
 # Changes
 
+## 0.3.2
+
+- Faster: CMake examines the compiler once for all small projects of a check, and no longer once for each. On Linux a small library takes about half the time.
+- `missing-header` also follows the `#include` lines of installed C++20 module files.
+- `package-broken` if the config file asks for another version of a dependency than the one the library was built with. 0.3.1 reported this as not checked.
+- No false `undefined-symbols` with `--coverage`, `-fopenmp` or `-fprofile-...` in the compiler flags, or with a flag in `CMAKE_CXX_FLAGS_RELEASE` and the like.
+- If not even an empty project configures, for example without a C compiler, there is no result. Before, the package got the blame.
+- `--prefix` says so if no target names an include folder and the headers were not looked at.
+
 ## 0.3.1
 
 False alarms that are gone:

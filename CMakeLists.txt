@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(rsConsumer VERSION 0.3.1 LANGUAGES CXX)
+project(rsConsumer VERSION 0.3.2 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -16,7 +16,7 @@ else()
 endif()
 
 if(MSVC)
-  set(warnings /W4 /utf-8)
+  set(warnings /W4 /utf-8 /MP)  # /MP compiles in parallel
 else()
   set(warnings -Wall -Wextra)
 endif()

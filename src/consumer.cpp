@@ -34,8 +34,8 @@ bool shared_setting(const std::string& name) {
 std::string shared_flags(const std::string& flags) {
   std::vector<std::string> out;
   for (const auto& f : shell_split(flags))
-    if (f.starts_with("-stdlib=") || f.starts_with("-fsanitize=") || f.starts_with("/fsanitize=") || f == "-m32" || f == "-m64")
-      out.push_back(f);
+    for (std::string_view s : {"-stdlib=", "-fsanitize=", "/fsanitize=", "-m32", "-m64", "--coverage", "-fprofile-", "-fopenmp"})
+      if (f.starts_with(s)) out.push_back(f);
   return join(out, " ");
 }
 
@@ -43,11 +43,15 @@ std::string shared_flags(const std::string& flags) {
 
 fs::path ConsumerLab::new_project(const std::string& cmake, size_t sources) {
   fs::path dir = ws_.root() / "consumers" / std::to_string(++count_);
+  write_project(dir, cmake, sources);
+  return dir;
+}
+
+void ConsumerLab::write_project(const fs::path& dir, const std::string& cmake, size_t sources) {
   write_file(dir / "CMakeLists.txt",
              "cmake_minimum_required(VERSION 3.20)\nproject(consumer LANGUAGES C CXX)\n" + cmake);
   for (size_t i = 0; i < sources; ++i)
     write_file(dir / ("use" + std::to_string(i) + ".cpp"), "int main() { return 0; }\n");
-  return dir;
 }
 
 std::string ConsumerLab::find_line(const PackageConfig& pkg) const {
@@ -56,10 +60,9 @@ std::string ConsumerLab::find_line(const PackageConfig& pkg) const {
   return s + ")\n";
 }
 
-std::vector<std::string> ConsumerLab::configure_args(const PackageConfig& pkg, const fs::path& dir, bool hint) const {
-  std::vector<std::string> args{"cmake", "-S", dir.generic_string(), "-B", (dir / "build").generic_string()};
-  if (!opt_.generator.empty()) args.insert(args.end(), {"-G", opt_.generator});
-  std::string search = ws_.prefix().generic_string();
+std::vector<std::string> ConsumerLab::settings() const {
+  std::vector<std::string> args;
+  if (!opt_.generator.empty()) args = {"-G", opt_.generator};
   for (const auto& a : opt_.cmake_args) {
     // The same compiler and the same places to look for dependencies, but no
     // library options.
@@ -68,23 +71,54 @@ std::vector<std::string> ConsumerLab::configure_args(const PackageConfig& pkg, c
     size_t eq = a.find('=');
     if (eq == a.npos) continue;
     std::string name = a.substr(2, a.find_first_of(":=") - 2), value = a.substr(eq + 1);
-    if (name == "CMAKE_PREFIX_PATH")
-      search += ";" + value;
-    else if (shared_setting(name))
+    if (shared_setting(name))
       args.push_back(a);
-    else if (name == "CMAKE_C_FLAGS" || name == "CMAKE_CXX_FLAGS")
+    else if (name.starts_with("CMAKE_C_FLAGS") || name.starts_with("CMAKE_CXX_FLAGS"))
       if (std::string flags = shared_flags(value); !flags.empty()) args.push_back("-D" + name + "=" + flags);
   }
-  args.push_back("-DCMAKE_PREFIX_PATH=" + search);
   args.push_back("-DCMAKE_BUILD_TYPE=" + build_type(opt_));
   args.push_back("-DCMAKE_EXPORT_COMPILE_COMMANDS=ON");
   args.push_back("-DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF");
   args.push_back("-DCMAKE_FIND_USE_SYSTEM_PACKAGE_REGISTRY=OFF");
-  if (hint) {
-    fs::path rel = pkg.file.parent_path().lexically_relative(ws_.prefix());
-    args.push_back("-D" + pkg.name + "_DIR=" + (ws_.prefix() / rel).generic_string());
-  }
   return args;
+}
+
+// CMake needs most of its time to find out about the compiler. So it does that
+// once, in an empty project, and every other project starts with a copy of the
+// result, as if find_package had been added to the empty one.
+void ConsumerLab::start_from_empty_project(const fs::path& dir) {
+  const fs::path empty = ws_.root() / "consumers/empty";
+  if (!fs::exists(empty)) {
+    write_project(empty, "", 0);
+    std::vector<std::string> args{"cmake", "-S", empty.generic_string(), "-B", (empty / "build").generic_string()};
+    for (auto& a : settings()) args.push_back(std::move(a));
+    if (auto r = run(args, empty, kConsumerTimeout); !r.ok())
+      throw CheckStopped("an empty project does not configure with these settings, so no consumer can be tried" + ws_.pretty(reason(r)));
+  }
+  // The paths in the cache can differ in the case of the drive letter, so
+  // compare them from the name of the temporary folder on.
+  const std::string from = ws_.root().filename().generic_string() + "/consumers/";
+  write_file(dir / "build/CMakeCache.txt", replace_all(read_file(empty / "build/CMakeCache.txt"), from + "empty",
+                                                       from + dir.filename().generic_string()));
+  std::error_code ec;
+  for (const auto& e : fs::directory_iterator(empty / "build/CMakeFiles", ec))
+    if (const std::string version = e.path().filename().string(); e.is_directory() && version[0] >= '0' && version[0] <= '9') {
+      fs::create_directories(dir / "build/CMakeFiles");
+      fs::copy(e.path(), dir / "build/CMakeFiles" / version, fs::copy_options::recursive, ec);
+    }
+}
+
+RunResult ConsumerLab::configure(const fs::path& dir, const PackageConfig* pkg, bool hint, const std::vector<std::string>& more) {
+  std::vector<std::string> args{"cmake", "-S", dir.generic_string(), "-B", (dir / "build").generic_string()};
+  start_from_empty_project(dir);
+  std::string search = ws_.prefix().generic_string();
+  for (const auto& a : opt_.cmake_args)
+    if (a.starts_with("-DCMAKE_PREFIX_PATH=") || a.starts_with("-DCMAKE_PREFIX_PATH:"))
+      if (const size_t eq = a.find('='); eq != a.npos) search += ";" + a.substr(eq + 1);
+  args.push_back("-DCMAKE_PREFIX_PATH=" + search);
+  if (pkg && hint) args.push_back("-D" + pkg->name + "_DIR=" + pkg->file.parent_path().generic_string());
+  args.insert(args.end(), more.begin(), more.end());
+  return run(args, dir, kConsumerTimeout);
 }
 
 Probe ConsumerLab::probe(const PackageConfig& pkg, const std::vector<std::string>& names, bool hint) {
@@ -95,9 +129,10 @@ Probe ConsumerLab::probe(const PackageConfig& pkg, const std::vector<std::string
   std::string upper = pkg.name;
   for (char& c : upper)
     if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
-  for (const auto& start : std::set<std::string>{pkg.name, upper})
-    for (std::string v : {start + "_INCLUDE_DIRS", start + "_INCLUDE_DIR"})
-      cm += "message(STATUS \"" + mark + "variable|" + v + "|${" + v + "}\")\n";
+  std::vector<std::string> variables{pkg.name + "_INCLUDE_DIRS", pkg.name + "_INCLUDE_DIR"};
+  if (upper != pkg.name) variables.insert(variables.end(), {upper + "_INCLUDE_DIRS", upper + "_INCLUDE_DIR"});
+  for (const auto& v : variables)
+    cm += "message(STATUS \"" + mark + "variable|" + v + "|${" + v + "}\")\n";
   cm += "get_property(all DIRECTORY PROPERTY IMPORTED_TARGETS)\nset(known\n";
   for (const auto& n : names) cm += "  \"" + n + "\"\n";
   cm += ")\nforeach(t IN LISTS known all)\n"
@@ -112,7 +147,7 @@ Probe ConsumerLab::probe(const PackageConfig& pkg, const std::vector<std::string
   fs::path dir = new_project(cm, 0);
 
   Probe p;
-  p.run = run(configure_args(pkg, dir, hint), dir, kConsumerTimeout);
+  p.run = configure(dir, &pkg, hint);
   if (!p.run.ok()) return p;
   for (const auto& line : split_lines(p.run.output)) {
     size_t at = line.find(kMark);
@@ -152,10 +187,8 @@ Probe ConsumerLab::probe(const PackageConfig& pkg, const std::vector<std::string
 
 std::set<std::pair<std::string, int>> ConsumerLab::executed(const PackageConfig& pkg, bool hint) {
   fs::path dir = new_project(find_line(pkg), 0);
-  auto args = configure_args(pkg, dir, hint);
-  args.insert(args.end(), {"--trace", "--trace-redirect=" + (dir / "trace.txt").generic_string()});
   std::set<std::pair<std::string, int>> out;
-  run(args, dir, kConsumerTimeout);
+  configure(dir, &pkg, hint, {"--trace", "--trace-redirect=" + (dir / "trace.txt").generic_string()});
   for (const auto& line : split_lines(read_file(dir / "trace.txt"))) {  // file.cmake(12):  set(X 1 )
     const size_t end = line.find("):  "), start = line.rfind('(', end);
     if (end == line.npos || start == line.npos) continue;
@@ -169,9 +202,7 @@ const std::vector<std::string>& ConsumerLab::msbuild_include_dirs() {
   asked_msbuild_ = true;
   fs::path dir = new_project("add_custom_target(show COMMAND \"${CMAKE_COMMAND}\" -P \"${CMAKE_SOURCE_DIR}/show.cmake\" VERBATIM)\n", 1);
   write_file(dir / "show.cmake", "file(WRITE \"${CMAKE_CURRENT_LIST_DIR}/include.txt\" \"$ENV{INCLUDE}\")\n");
-  std::vector<std::string> args{"cmake", "-S", dir.generic_string(), "-B", (dir / "build").generic_string()};
-  if (!opt_.generator.empty()) args.insert(args.end(), {"-G", opt_.generator});
-  if (run(args, dir, kConsumerTimeout).ok())
+  if (configure(dir, nullptr, false).ok())
     run({"cmake", "--build", (dir / "build").generic_string(), "--config", ws_.config(), "--target", "show"}, dir, kConsumerTimeout);
   msbuild_dirs_ = split(read_file(dir / "include.txt"), ';');
   return msbuild_dirs_;
@@ -194,7 +225,7 @@ std::vector<TargetBuild> ConsumerLab::build(const PackageConfig& pkg, const std:
     cm += ")\n";
   }
   fs::path dir = new_project(cm, targets.size());
-  RunResult r = run(configure_args(pkg, dir, hint), dir, kConsumerTimeout);
+  RunResult r = configure(dir, &pkg, hint);
   bool configured = r.ok();
   if (configured) r = run({"cmake", "--build", (dir / "build").generic_string(), "--config", ws_.config()}, dir, kConsumerTimeout);
 

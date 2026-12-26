@@ -25,7 +25,22 @@ std::string tail(const std::string& output, size_t lines) {
   return out;
 }
 
-// The part of the log that explains a failure.
+// The generator decides this. CMAKE_CONFIGURATION_TYPES does not tell, because
+// some projects set it for every generator.
+bool several_configs(const fs::path& build) {
+  const std::string name = cache_value(build, "CMAKE_GENERATOR");
+  return contains(name, "Visual Studio") || contains(name, "Multi-Config") || contains(name, "Xcode");
+}
+
+bool sets(const std::vector<std::string>& args, std::string_view name) {
+  for (const auto& a : args)
+    if (a.starts_with("-D" + std::string(name) + "=") || a.starts_with("-D" + std::string(name) + ":"))
+      return true;
+  return false;
+}
+
+}  // namespace
+
 std::string reason(const RunResult& r) {
   if (interrupted()) return ", because it was interrupted";
   if (r.timed_out) return ": time limit reached";
@@ -39,25 +54,6 @@ std::string reason(const RunResult& r) {
     }
   return tail(r.output, 12);
 }
-
-// The generator decides this. CMAKE_CONFIGURATION_TYPES does not tell, because
-// some projects set it for every generator.
-bool several_configs(const fs::path& build) {
-  constexpr std::string_view key = "CMAKE_GENERATOR:INTERNAL=";
-  for (const auto& line : split_lines(read_file(build / "CMakeCache.txt")))
-    if (line.starts_with(key))
-      return contains(line, "Visual Studio") || contains(line, "Multi-Config") || contains(line, "Xcode");
-  return false;
-}
-
-bool sets(const std::vector<std::string>& args, std::string_view name) {
-  for (const auto& a : args)
-    if (a.starts_with("-D" + std::string(name) + "=") || a.starts_with("-D" + std::string(name) + ":"))
-      return true;
-  return false;
-}
-
-}  // namespace
 
 std::string build_type(const Options& opt) {
   std::string type = "Release";

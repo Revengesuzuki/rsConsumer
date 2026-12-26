@@ -66,6 +66,10 @@ HeaderGraph read_graph(const Workspace& ws, const CompileCommands& commands) {
   for (const auto& d : prefix_dirs(ws, commands))
     for (const auto& p : list_files(d))
       if (header_like(p)) g.headers.insert(p.lexically_normal());
+  // Consumers compile these too, wherever they are.
+  if (ws.own_prefix())
+    for (const auto& p : list_files(ws.prefix()))
+      if (module_file(p)) g.headers.insert(p.lexically_normal());
   for (const auto& h : g.headers)
     for (const auto& inc : include_lines(read_file(h))) {
       fs::path target;
@@ -97,7 +101,6 @@ fs::path shortest_name(const fs::path& header, const std::set<fs::path>& dirs) {
 void check_includes(const Workspace& ws, const CompileCommands& commands, Report& report) {
   if (commands.empty()) return;
   const std::set<fs::path> dirs = prefix_dirs(ws, commands);
-  if (dirs.empty()) return;
   const Compiler cc{ws};
   const std::vector<fs::path> system = cc.system_dirs(commands.front());
 
@@ -116,7 +119,9 @@ void check_includes(const Workspace& ws, const CompileCommands& commands, Report
   const FileIndex author = index_files(roots);
   const FileIndex installed = index_files({{ws.prefix(), "<prefix>/"}});
 
-  auto relative = [&](const fs::path& h) { return shortest_name(h, dirs); };
+  auto relative = [&](const fs::path& h) {
+    return module_file(h) ? "<prefix>" / h.lexically_relative(ws.prefix()) : shortest_name(h, dirs);
+  };
 
   // What the compiler says about including one header, for every target. The
   // header counts as broken only if no target makes it work.
@@ -156,7 +161,7 @@ void check_includes(const Workspace& ws, const CompileCommands& commands, Report
     while (!queue.empty() && open.size() < kMaxEntries) {
       fs::path h = queue.front();
       queue.pop_front();
-      if (main_header(h) || h.extension().empty()) (private_header(relative(h)) ? closed : open).push_back(h);
+      if (main_header(h) || module_file(h) || h.extension().empty()) (private_header(relative(h)) ? closed : open).push_back(h);
       if (auto up = included_by.find(h); up != included_by.end())
         for (const auto& u : up->second)
           if (seen.insert(u).second) queue.push_back(u);
@@ -176,7 +181,7 @@ void check_includes(const Workspace& ws, const CompileCommands& commands, Report
       Finding f;
       f.level = Level::Error;
       f.kind = "missing-header";
-      f.subject = "#include <" + entry + ">";
+      f.subject = module_file(open[i]) ? entry : "#include <" + entry + ">";
       std::string where = "<prefix>/" + hole.header.lexically_relative(ws.prefix()).generic_string() + ":" +
                           std::to_string(hole.include.line);
       if (!elsewhere.empty()) {

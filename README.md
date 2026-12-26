@@ -34,7 +34,7 @@ Your source folder is only read. Building a project runs whatever its CMake file
 
 ## Get it
 
-You need CMake 3.20 or newer and a C++20 compiler, on Linux, macOS or Windows.
+You need CMake 3.20 or newer and a C++20 compiler, on Linux, macOS or Windows. The small projects need a C compiler too.
 
 ```sh
 cmake -S . -B build
@@ -68,7 +68,7 @@ To check a static and a shared build in one go, add `--shared-and-static`. It bu
 
 ```yaml
 - uses: actions/checkout@v5
-- uses: Revengesuzuki/rsConsumer@v0.3.1
+- uses: Revengesuzuki/rsConsumer@v0.3.2
   with:
     cmake-args: |
       -DTOY_INSTALL=ON
@@ -85,7 +85,7 @@ These make the exit code 1:
 | | |
 |---|---|
 | `forgotten-dependency` | A target links to another target that the package never looks for |
-| `missing-header` | An installed header includes a file that was not installed, or is at another path |
+| `missing-header` | An installed header or module file includes a file that was not installed, or is at another path |
 | `headers-unreachable` | Headers are installed, but linking to the library does not give their folder |
 | `no-headers` | No header and no C++20 module was installed, and the source has public headers |
 | `documented-header` | Your README tells users to include a header that was not installed, and no CMake file mentions it |
@@ -105,7 +105,7 @@ Notes never change the exit code. They cover broken headers in folders such as `
 
 Headers that may have been forgotten are notes too, because some are left out on purpose. You see one when your README, manual or examples include a header that was not installed, when nearly everything around it was, or when its source file was compiled into the library. The note says if no CMake file mentions the header.
 
-Under "Not checked" you find what could not be tried here, for example a header that needs a library you do not have.
+Under "Not checked" you find what could not be tried here, for example a header that needs a library you do not have, or a target that the package loads only for a component. `--components` names components to ask for.
 
 Exit code 0 means nothing was found in the targets that were tried. Exit code 2 means there is no result: the library did not build, it installed nothing, or no target could be tried.
 
@@ -125,7 +125,7 @@ The others did not configure, build or install here, ran out of time, or needed 
 
 The first five samples showed four false alarms, and in two more projects a wrong finding stood next to real ones. The rules were changed each time and the table is from after that. The last two samples showed none. The table was made with version 0.3.0, always with a Release build.
 
-Version 0.3.1 fixes false alarms that the samples could not show, for example with `-DCMAKE_BUILD_TYPE=Debug`. It was compared with 0.3.0 on 36 well-known libraries. The output was the same for 34 of them. In the other two, a note about a header that has an installed namesake is gone. Ten of these libraries were also checked as Debug builds: 0.3.0 had wrong findings for all ten, 0.3.1 has one finding, and that one is real. Still, expect an occasional false alarm on a project with an unusual layout.
+Version 0.3.1 fixes false alarms that the samples could not show, for example with `-DCMAKE_BUILD_TYPE=Debug`. It was compared with 0.3.0 on 36 well-known libraries. The output was the same for 34 of them. In the other two, a note about a header that has an installed namesake is gone. Ten of these libraries were also checked as Debug builds: 0.3.0 had wrong findings for all ten, 0.3.1 has one finding, and that one is real. Version 0.3.2 gave the same output as 0.3.1 in all 46 of these runs. Still, expect an occasional false alarm on a project with an unusual layout.
 
 ### Systems
 
@@ -133,7 +133,7 @@ Version 0.3.1 fixes false alarms that the samples could not show, for example wi
 |---|---|
 | Linux, GCC 13 and Clang 18, CMake 3.20, 3.28 and 4.5 | The tests, and the samples above with GCC 13 and CMake 3.28 or 3.31 |
 | macOS 15, Apple Clang 17 | The tests |
-| Windows Server 2025, Visual Studio 2026 (MSVC 19.52) | The tests with Ninja, 15 of them also with Visual Studio's own project files |
+| Windows Server 2025, Visual Studio 2026 (MSVC 19.52) | The tests with Ninja, 16 of them also with Visual Studio's own project files |
 | Windows Server 2025, MinGW GCC 15 | The tests with Ninja, one healthy library with Makefiles |
 
 The GitHub Action was run on `ubuntu-24.04`, `macos-15` and `windows-2025`, on a healthy library and on one without its header.
@@ -175,9 +175,9 @@ CMake's own [VERIFY_INTERFACE_HEADER_SETS](https://cmake.org/cmake/help/latest/p
 
 - Headers are checked with GCC, Clang and Visual Studio's compiler, and with the Makefiles, Ninja and Visual Studio generators. `-G` accepts no other generator. NMake and clang-cl have not been tried.
 - Only the folder you name is copied. A library that needs files from outside of it, for example through a symbolic link, does not build here, and there is no result.
-- C++20 modules are not checked. A library that installs only modules is linked, and nothing more.
+- Of a C++20 module, only the `#include` lines of the installed module file are followed. No small project imports a module.
 - Nothing is run. A library that builds and links but behaves differently for consumers looks fine here.
-- The dependencies of your library have to be installed. A dependency that is missing on this machine is reported as not checked.
+- The dependencies of your library have to be installed. A dependency that is missing on this machine, or here only in a wrong version, is reported as not checked.
 - The install step is refused if one of CMake's install rules writes outside the temporary folder. Custom install scripts are not inspected.
 
 ## License
