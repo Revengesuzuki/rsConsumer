@@ -26,9 +26,10 @@ std::vector<std::string> split(std::string_view s, char sep) {
 bool shared_setting(const std::string& name) {
   for (std::string_view s : {"CMAKE_TOOLCHAIN_FILE", "CMAKE_C_COMPILER", "CMAKE_CXX_COMPILER", "CMAKE_MODULE_PATH",
                              "CMAKE_MAKE_PROGRAM", "CMAKE_SYSROOT", "CMAKE_OSX_SYSROOT", "CMAKE_OSX_ARCHITECTURES",
-                             "CMAKE_OSX_DEPLOYMENT_TARGET", "CMAKE_MSVC_RUNTIME_LIBRARY"})
+                             "CMAKE_OSX_DEPLOYMENT_TARGET", "CMAKE_MSVC_RUNTIME_LIBRARY", "CMAKE_SYSTEM_NAME", "CMAKE_SYSTEM_VERSION",
+                             "CMAKE_SYSTEM_PROCESSOR", "CMAKE_C_COMPILER_TARGET", "CMAKE_CXX_COMPILER_TARGET", "CMAKE_Fortran_COMPILER"})
     if (name == s) return true;
-  return name.ends_with("_ROOT") || name.ends_with("_DIR");
+  return name.ends_with("_ROOT") || name.ends_with("_DIR") || name.starts_with("CMAKE_ANDROID_") || name.starts_with("CMAKE_FIND_ROOT_PATH");
 }
 
 // The compiler flags that everything in a program has to agree on.
@@ -49,8 +50,13 @@ fs::path ConsumerLab::new_project(const std::string& cmake, size_t sources) {
 }
 
 void ConsumerLab::write_project(const fs::path& dir, const std::string& cmake, size_t sources) {
+  // A toolchain file can replace the places to look, or allow only its own.
   write_file(dir / "CMakeLists.txt",
-             "cmake_minimum_required(VERSION 3.20)\nproject(consumer LANGUAGES C CXX)\n" + cmake);
+             "cmake_minimum_required(VERSION 3.20)\nproject(consumer LANGUAGES C CXX)\n"
+             "set(rsconsumer_search \"$CACHE{CMAKE_PREFIX_PATH}\")\n"
+             "if(rsconsumer_search AND NOT \"${CMAKE_PREFIX_PATH}\" STREQUAL rsconsumer_search)\n  list(PREPEND CMAKE_PREFIX_PATH ${rsconsumer_search})\nendif()\n"
+             "if(rsconsumer_search AND (CMAKE_FIND_ROOT_PATH OR CMAKE_SYSROOT))\n  list(GET rsconsumer_search 0 rsconsumer_search)\n"
+             "  list(APPEND CMAKE_FIND_ROOT_PATH \"${rsconsumer_search}\")\nendif()\n" + cmake);
   for (size_t i = 0; i < sources; ++i)
     write_file(dir / ("use" + std::to_string(i) + ".cpp"), "int main() { return 0; }\n");
 }
@@ -71,8 +77,30 @@ std::string ConsumerLab::full_paths(const std::string& value) const {
   return join(out, ";");
 }
 
+// The toolchain file with the files that it includes, as far as their names can
+// be read without running CMake.
+std::string ConsumerLab::toolchain_text() const {
+  std::string text;
+  std::vector<fs::path> todo;
+  for (const auto& a : opt_.cmake_args)
+    if (a.starts_with("-DCMAKE_TOOLCHAIN_FILE")) todo.emplace_back(a.substr(a.find('=') + 1));
+  if (todo.empty()) todo.emplace_back(get_env("CMAKE_TOOLCHAIN_FILE"));
+  for (size_t i = 0; i < todo.size() && i < 50; ++i) {
+    const std::string more = read_file(todo[i]), here = todo[i].parent_path().generic_string();
+    text += more + "\n";
+    for (const auto& c : parse_cmake(more)) {
+      if (c.name != "include" || c.args.empty()) continue;
+      fs::path file = replace_all(c.args[0], "${CMAKE_CURRENT_LIST_DIR}", here);
+      if (file.is_relative()) file = todo[i].parent_path() / file;
+      if (is_file(file) && std::find(todo.begin(), todo.end(), file) == todo.end()) todo.push_back(file);
+    }
+  }
+  return cmake_code(text);
+}
+
 std::vector<std::string> ConsumerLab::settings() const {
   std::vector<std::string> args;
+  const std::string toolchain = toolchain_text();
   if (!opt_.generator.empty()) args = {"-G", opt_.generator};
   for (const auto& a : opt_.cmake_args) {
     // The same compiler and the same places to look for dependencies, but no
@@ -84,7 +112,7 @@ std::vector<std::string> ConsumerLab::settings() const {
     std::string name = a.substr(2, a.find_first_of(":=") - 2), value = a.substr(eq + 1);
     if (name == "CMAKE_MODULE_PATH" || name.ends_with("_ROOT") || name.ends_with("_DIR"))
       args.push_back(a.substr(0, eq + 1) + full_paths(value));
-    else if (shared_setting(name))
+    else if (shared_setting(name) || (!name.starts_with("CMAKE_") && !name.starts_with("BUILD_") && has_word(toolchain, name)))
       args.push_back(a);
     else if (name.starts_with("CMAKE_C_FLAGS") || name.starts_with("CMAKE_CXX_FLAGS"))
       if (std::string flags = shared_flags(value); !flags.empty()) args.push_back("-D" + name + "=" + flags);
@@ -159,11 +187,14 @@ Probe ConsumerLab::probe(const PackageConfig& pkg, const std::vector<std::string
         "  get_target_property(type \"${t}\" TYPE)\n"
         "  get_target_property(inc \"${t}\" INTERFACE_INCLUDE_DIRECTORIES)\n"
         "  get_target_property(lib \"${t}\" INTERFACE_LINK_LIBRARIES)\n"
-        "  set(files)\n  get_target_property(configs \"${t}\" IMPORTED_CONFIGURATIONS)\n"
+        "  set(languages)\n  set(files)\n  get_target_property(configs \"${t}\" IMPORTED_CONFIGURATIONS)\n"
         "  foreach(c IN LISTS configs)\n    get_target_property(file \"${t}\" \"IMPORTED_LOCATION_${c}\")\n"
-        "    if(file)\n      list(APPEND files \"${file}\")\n    endif()\n  endforeach()\n"
+        "    if(file)\n      list(APPEND files \"${file}\")\n    endif()\n"
+        "    get_target_property(language \"${t}\" \"IMPORTED_LINK_INTERFACE_LANGUAGES_${c}\")\n"
+        "    if(language)\n      list(APPEND languages ${language})\n    endif()\n  endforeach()\n"
         "  get_target_property(file \"${t}\" IMPORTED_LOCATION)\n  if(file)\n    list(APPEND files \"${file}\")\n  endif()\n"
-        "  message(STATUS \"" + mark + "target|${own}|${t}|${type}|${inc}|${lib}|${files}|\")\n"
+        "  get_target_property(dirs \"${t}\" INTERFACE_LINK_DIRECTORIES)\n"
+        "  message(STATUS \"" + mark + "target|${own}|${t}|${type}|${inc}|${lib}|${files}|${dirs}|${languages}|\")\n"
         "endforeach()\n";
   fs::path dir = new_project(cm, 0);
 
@@ -193,14 +224,14 @@ Probe ConsumerLab::probe(const PackageConfig& pkg, const std::vector<std::string
     } else if (rest.starts_with("target|")) {
       // Fields can be empty, so cut by hand.
       std::vector<std::string> f;
-      for (size_t start = 7; f.size() < 6;) {
+      for (size_t start = 7; f.size() < 8;) {
         size_t end = rest.find('|', start);
         if (end == rest.npos) break;
         f.emplace_back(rest.substr(start, end - start));
         start = end + 1;
       }
-      if (f.size() < 6) continue;
-      ProbedTarget t{f[1], f[2], {}, {}, split(f[5], ';')};
+      if (f.size() < 8) continue;
+      ProbedTarget t{f[1], f[2], {}, {}, {}, split(f[7], ';'), split(f[5], ';'), {}, {}};
       // Config files written by hand often say UNKNOWN. The file name says more,
       // but not for .lib and .dll.a, which can belong to a DLL.
       if (t.type == "UNKNOWN_LIBRARY" && !t.files.empty()) {
@@ -210,6 +241,7 @@ Probe ConsumerLab::probe(const PackageConfig& pkg, const std::vector<std::string
       }
       if (!f[3].ends_with("-NOTFOUND")) t.include_dirs = split(f[3], ';');
       if (!f[4].ends_with("-NOTFOUND")) t.links = split(f[4], ';');
+      if (!f[6].ends_with("-NOTFOUND")) t.link_dirs = split(f[6], ';');
       for (auto& l : t.links)  // a private link of a static library
         if (constexpr std::string_view only = "$<LINK_ONLY:"; l.starts_with(only) && l.ends_with(">"))
           l = l.substr(only.size(), l.size() - only.size() - 1);
@@ -217,7 +249,8 @@ Probe ConsumerLab::probe(const PackageConfig& pkg, const std::vector<std::string
       // Targets made by a function have no readable name in the files. They
       // still belong to this package if they point into the prefix.
       for (const auto* paths : {&t.include_dirs, &t.files})
-        for (const auto& d : *paths) ours = ours || ws_.in_prefix(d);
+        for (const auto& d : *paths) ours = ours || ws_.in_prefix(d) || (ws_.own_prefix() && is_inside(d, ws_.original_prefix()));
+      for (const auto& l : t.links) ours = ours || (fs::path(l).is_absolute() && ws_.in_prefix(l)) || mentions_path(l, ws_.prefix().generic_string());
       (ours ? p.targets : others).push_back(std::move(t));
     }
   }
@@ -235,17 +268,71 @@ Probe ConsumerLab::probe(const PackageConfig& pkg, const std::vector<std::string
       more_found = true;
     }
   }
+  find_named_files(pkg, hint, more, p.targets);
   return p;
 }
 
-// The names that the package gave to add_library(<name> ... IMPORTED).
+// CMake does not say what these files are, so nothing else would look at them.
+void ConsumerLab::find_named_files(const PackageConfig& pkg, bool hint, const std::vector<std::string>& more, std::vector<ProbedTarget>& targets) {
+  std::vector<ProbedTarget*> some;
+  for (auto& t : targets) {
+    const std::string links = join(t.links, ";");
+    if (contains(links, "/") || contains(links, "$<") || !t.link_dirs.empty()) some.push_back(&t);
+  }
+  if (some.empty()) return;
+  // Only CMake can tell what an expression such as $<$<CONFIG:Release>:...> gives.
+  // It refuses those for the linker here, so what they contain is taken.
+  std::string cm = find_line(pkg);
+  for (size_t i = 0; i < some.size(); ++i)
+    cm += "set(all)\nforeach(p IN ITEMS LINK_DIRECTORIES LINK_LIBRARIES)\n  get_target_property(v \"" + some[i]->name + "\" INTERFACE_${p})\n"
+          "  if(v)\n    string(REGEX REPLACE \"[$]<LINK_(ONLY:|(GROUP|LIBRARY):[^,>]*,)\" \"$<1:\" v \"${v}\")\n    string(APPEND all \"${v}\")\n  endif()\n"
+          "  string(APPEND all \"\\n\")\nendforeach()\n"
+          "file(GENERATE OUTPUT \"${CMAKE_BINARY_DIR}/links" + std::to_string(i) + ".txt\" CONTENT \"${all}\")\n";
+  const fs::path dir = new_project(cm, 0);
+  if (!configure(dir, &pkg, hint, more).ok()) return;
+  for (size_t i = 0; i < some.size(); ++i) {
+    const auto lines = split_lines(read_file(dir / "build" / ("links" + std::to_string(i) + ".txt")));
+    if (lines.size() < 2) continue;
+    std::vector<std::string> folders = split(lines[0], ';'), names;
+    auto add = [&](const std::string& file) {
+      const std::string name = fs::path(file).filename().generic_string();
+      const bool library = (name.ends_with(".a") && !name.ends_with(".dll.a")) || name.ends_with(".so") || contains(name, ".so.") || name.ends_with(".dylib");
+      auto& out = some[i]->named_files;
+      if (library && ws_.in_prefix(file) && is_file(file) && std::find(out.begin(), out.end(), file) == out.end()) out.push_back(file);
+    };
+    // The libraries of a LINK_GROUP can have commas between them.
+    std::string all;
+    for (const auto& item : split(lines[1], ';')) all += (is_file(item) || item.starts_with("-") ? item : replace_all(item, ",", ";")) + ";";
+    if (!contains(join(some[i]->links, ";"), "$<LINK_GROUP:")) some[i]->link_items = split(all, ';');
+    for (const auto& item : split(all, ';')) {
+      if (fs::path(item).is_absolute()) add(item);
+      else if (item.starts_with("-"))
+        for (const auto& flag : shell_split(item)) {
+          if (flag.starts_with("-L")) folders.push_back(flag.substr(2));
+          if (flag.starts_with("-l")) names.push_back(flag.substr(2));
+        }
+      else if (!contains(item, "::")) names.push_back(item);
+    }
+    for (const auto& n : names) {
+      bool found = false;
+      for (const auto& f : folders)
+        for (const char* end : {".so", ".dylib", ".dll.a", ".a"})
+          if (const std::string file = f + "/lib" + n + end; !found && is_file(file)) {
+            found = true;
+            add(file);
+          }
+    }
+  }
+}
+
+// The names that the package gave to add_library(<name> ... IMPORTED) or add_executable.
 std::string ConsumerLab::traced_targets(const PackageConfig& pkg, bool hint, std::vector<std::string> more) {
   const fs::path dir = new_project(find_line(pkg), 0);
   more.insert(more.end(), {"--trace-expand", "--trace-redirect=" + (dir / "trace.txt").generic_string()});
   configure(dir, &pkg, hint, more);
   std::string out;
   for (const auto& line : split_lines(read_file(dir / "trace.txt")))
-    if (const size_t at = line.find("):  add_library("); at != line.npos)
+    if (const size_t at = std::min(line.find("):  add_library("), line.find("):  add_executable(")); at != line.npos)
       if (const auto c = parse_cmake(std::string_view(line).substr(at + 4)); !c.empty() && !c[0].args.empty() && std::find(c[0].args.begin(), c[0].args.end(), "IMPORTED") != c[0].args.end())
         out += " \"" + c[0].args[0] + "\"";
   return out;
@@ -275,22 +362,20 @@ const std::vector<std::string>& ConsumerLab::msbuild_include_dirs() {
 }
 
 std::vector<TargetBuild> ConsumerLab::build(const PackageConfig& pkg, const std::vector<std::string>& targets,
-                                            bool hint, bool whole, const std::vector<std::string>& extra,
-                                            const std::vector<std::string>& whole_too, const std::string& after_find) {
+                                            bool hint, const std::vector<Whole>& whole, const std::vector<std::string>& extra,
+                                            const std::string& after_find) {
   std::string cm = find_line(pkg) + after_find;
   for (size_t i = 0; i < targets.size(); ++i) {
     std::string n = std::to_string(i);
     cm += "add_executable(rsconsumer_use" + n + " use" + n + ".cpp)\n";
-    if (whole) {
+    if (!whole.empty()) {
       std::string msvc, apple, files;
-      auto add = [&](const std::string& target) {
-        const std::string file = "$<TARGET_FILE:" + target + ">";
+      for (const auto& w : whole[i]) {
+        const std::string file = fs::path(w).is_absolute() ? w : "$<TARGET_FILE:" + w + ">";
         msvc += " \"/WHOLEARCHIVE:" + file + "\"";
         apple += " \"LINKER:-force_load," + file + "\"";
         files += " \"" + file + "\"";
-      };
-      add(targets[i]);
-      for (const auto& t : whole_too) add(t);
+      }
       const std::string options = "  target_link_options(rsconsumer_use" + n + " PRIVATE";
       cm += "if(MSVC)\n" + options + msvc + ")\nelseif(APPLE)\n" + options + apple + ")\nelse()\n" + options +
             " LINKER:--whole-archive" + files + " LINKER:--no-whole-archive)\nendif()\n";
@@ -327,6 +412,21 @@ std::vector<TargetBuild> ConsumerLab::build(const PackageConfig& pkg, const std:
     }
   }
   return out;
+}
+
+RunResult ConsumerLab::build_in_place(const PackageConfig& pkg, const ProbedTarget& target, Whole files, bool hint, const std::string& without) {
+  std::string cm = find_line(pkg) + "add_executable(rsconsumer_use0 use0.cpp)\ntarget_link_directories(rsconsumer_use0 PRIVATE $<TARGET_PROPERTY:" + target.name +
+                   ",INTERFACE_LINK_DIRECTORIES>)\ntarget_link_libraries(rsconsumer_use0 PRIVATE";
+  for (const auto& item : target.link_items) {
+    if (item == without) continue;
+    // Some lists name a library twice. The first place counts.
+    const bool here = std::erase(files, item) > 0;
+    cm += here ? " -Wl,--whole-archive \"" + item + "\" -Wl,--no-whole-archive" : " \"" + item + "\"";
+  }
+  const fs::path dir = new_project(cm + ")\n", 1);
+  RunResult r = configure(dir, &pkg, hint);
+  if (r.ok()) r = run({"cmake", "--build", (dir / "build").generic_string(), "--config", ws_.config()}, dir, kConsumerTimeout);
+  return r;
 }
 
 // Words that a function or a loop of these files can take for the name of a
@@ -386,7 +486,7 @@ LookupBuild ConsumerLab::build_with_lookups(const PackageConfig& pkg, const std:
       for (const auto& name : possible_names(commands, missing)) add(c, name);
   }
   if (calls.empty()) return {};
-  LookupBuild out{true, build(pkg, {target}, hint, false, {}, {}, first + join(calls, "")).front(), {}};
+  LookupBuild out{true, build(pkg, {target}, hint, {}, {}, first + join(calls, "")).front(), {}};
   for (const auto& line : split_lines(out.build.run.output)) {
     const size_t at = line.find(mark);
     if (at == line.npos) continue;

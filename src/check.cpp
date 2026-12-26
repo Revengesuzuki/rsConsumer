@@ -212,6 +212,12 @@ constexpr bool kSharedToo = false;
 constexpr bool kSharedToo = true;
 #endif
 
+#ifdef __APPLE__
+constexpr bool kAppleLinker = true;
+#else
+constexpr bool kAppleLinker = false;
+#endif
+
 const char* searched_places =
     "find_package looks in <prefix>/{lib,lib64,share}/cmake/<name>*/, <prefix>/{lib,lib64,share}/<name>*/ and a "
     "few more folders named after the package.";
@@ -453,15 +459,18 @@ class Checker {
     std::vector<ProbedTarget> targets;
     for (auto& t : p.targets) {
       if (foreign_.count(t.name) || !handled_.insert(t.name).second) continue;
+      if (t.type == "EXECUTABLE") program(t);
       if (t.type == "EXECUTABLE" || t.type == "MODULE_LIBRARY") continue;
       report_.types.insert(t.name + " " + t.type);
+      for (const auto& f : t.named_files) report_.types.insert(t.name + (shared_file(f) ? " shared file" : " static file"));
       usable.push_back(t.name);
       targets.push_back(std::move(t));
     }
     for (const auto& [name, dirs] : p.include_variables)
       for (const auto& d : dirs) variables_.emplace_back(name, after_move(d, works));
     if (targets.empty()) {
-      if (p.targets.empty())
+      const bool programs = std::all_of(p.targets.begin(), p.targets.end(), [](const auto& t) { return t.type == "EXECUTABLE" || t.type == "MODULE_LIBRARY"; });
+      if (programs)
         report_.add({Level::Unchecked, "no-targets", "package " + moved.name,
                      "loads, but defines no library target of its own, so there was nothing to link.", {}});
       return;
@@ -493,6 +502,19 @@ class Checker {
     }
     ws_.arrange(works);
     whole_library(pkg, targets, hint, works);
+  }
+
+  // Programs are not run. CMake checks that they are there only in the files that it exports.
+  void program(const ProbedTarget& t) {
+    if (t.files.empty() || std::any_of(t.files.begin(), t.files.end(), [](const auto& f) { return fs::path(f).is_relative() || is_file(f) || is_file(f + ".exe"); })) return;
+    const std::string file = t.files.front(), old = ws_.original_prefix().generic_string();
+    if (is_inside(file, ws_.source()) || is_inside(file, ws_.build())) return;  // a leaked path
+    if (ws_.own_prefix() && is_inside(file, old) && is_file(ws_.prefix() / fs::path(file).lexically_relative(old)))
+      report_.add({opt_.allow_fixed_prefix ? Level::Note : Level::Error, "fixed-prefix", "target " + t.name,
+                   "is a program that is only found while the prefix stays at the path given when the library was configured.",
+                   {replace_all(file, old, "<old prefix>")}});
+    else
+      report_.add({Level::Error, "target-broken", "target " + t.name, "is a program, and its file is not there.", {ws_.pretty(file)}});
   }
 
   // The folder that the user probably meant, if --prefix is a folder in it such as lib.
@@ -706,48 +728,179 @@ class Checker {
     return out;
   }
 
+  // A library to look at: that of a target, or a file that the target names.
+  struct Library {
+    const ProbedTarget* target;
+    std::string file;  // empty for the target's own
+    bool shared;
+  };
+
+  static bool shared_file(const std::string& file) { return !file.ends_with(".a"); }
+
+  std::vector<Library> libraries_of(const PackageConfig& pkg, const std::vector<ProbedTarget>& targets) const {
+    std::vector<Library> own, named;
+    std::set<fs::path> files;
+    for (const auto& t : targets) {
+      const bool shared = t.type == "SHARED_LIBRARY";
+      if ((t.type != "STATIC_LIBRARY" && !(kSharedToo && shared)) || !accepted_.count(t.name)) continue;
+      std::vector<std::string> here = t.files;
+      std::erase_if(here, [](const auto& f) { return !is_file(f); });
+      if (here.empty()) continue;  // it needs the old prefix, and that has been reported
+      own.push_back({&t, {}, shared});
+      for (const auto& f : here) files.insert(real_path(f));
+    }
+    // Those that others link to first, because their mistakes come back in the others.
+    std::stable_sort(own.begin(), own.end(), [&](const auto& a, const auto& b) { return links_to(*a.target).size() < links_to(*b.target).size(); });
+    // The last file that a target names first, for the same reason.
+    for (const auto& t : targets)
+      for (auto it = t.named_files.rbegin(); it != t.named_files.rend(); ++it) {
+        const std::string& f = *it;
+        if (!accepted_.count(t.name) || !is_file(f) || files.count(real_path(f)) || (shared_file(f) && !kSharedToo)) continue;
+        // In a prefix that packages share it can belong to another one.
+        if (!ws_.own_prefix() && !contains(lower(fs::path(f).filename().generic_string()), lower(pkg.name))) continue;
+        named.push_back({&t, f, shared_file(f)});
+      }
+    named.insert(named.end(), own.begin(), own.end());
+    return named;
+  }
+
+  static ConsumerLab::Whole static_files(const ProbedTarget& t) {
+    ConsumerLab::Whole out = t.named_files;
+    std::erase_if(out, shared_file);
+    return out;
+  }
+
+  // GNU's linker reads each library once, so one that needs another has to come
+  // first. Returns the symbols that are not found because this one comes too late.
+  std::vector<std::string> wrong_order(const PackageConfig& pkg, const Library& library, bool hint) {
+    const ProbedTarget& t = *library.target;
+    const ConsumerLab::Whole all = static_files(t);
+    if (library.file.empty() || library.shared || t.link_items.empty() || library.file == all.front()) return {};
+    if (kAppleLinker) return {};  // it goes back
+    auto symbols = undefined_symbols(lab_.build_in_place(pkg, t, {library.file}, hint).output);
+    if (symbols.empty()) return {};
+    const auto left = undefined_symbols(lab_.build(pkg, {t.name}, hint, {all}).front().run.output);
+    auto nowhere = [&](const std::string& s) { return std::find(left.begin(), left.end(), s) != left.end(); };
+    std::erase_if(symbols, nowhere);
+    if (symbols.empty()) return {};
+    // If one before it needs this one too, no order is right, and consumers may
+    // never notice it.
+    ProbedTarget first = t;
+    std::erase(first.link_items, library.file);
+    first.link_items.insert(first.link_items.begin(), library.file);
+    auto needs = [&](const ProbedTarget& order, const std::string& one, const std::string& other) {
+      auto lacks = undefined_symbols(lab_.build_in_place(pkg, order, {one}, hint, other).output);
+      std::erase_if(lacks, nowhere);
+      return !lacks.empty();
+    };
+    const bool circle = std::any_of(all.begin(), std::find(all.begin(), all.end(), library.file), [&](const std::string& f) {
+      return needs(first, library.file, f) && needs(t, f, library.file);
+    });
+    const std::vector<std::string> all_symbols = symbols;
+    if (symbols.size() > 5) symbols.resize(5);
+    std::vector<std::string> order;
+    for (const auto& f : all) order.push_back(relative(ws_, f));
+    report_.add({circle ? Level::Note : Level::Error, "undefined-symbols", "target " + t.name,
+                 "names " + relative(ws_, library.file) + " after a library that it needs" + (circle ? ", and that one needs it too" : "") + ". The linker goes through them once, in this order: " + join(order, ", ") + ".", symbols});
+    return all_symbols;
+  }
+
   // An empty program takes nothing out of a static library, so its undefined
   // symbols stay hidden. This links every object of the library.
   void whole_library(const PackageConfig& pkg, const std::vector<ProbedTarget>& targets, bool hint, Layout works) {
+    const std::vector<Library> libraries = libraries_of(pkg, targets);
+    if (libraries.empty()) return;
+    auto what = [](const Library& l) { return ConsumerLab::Whole{l.file.empty() ? l.target->name : l.file}; };
     std::vector<std::string> names;
-    for (const auto& t : targets)
-      if ((t.type == "STATIC_LIBRARY" || (kSharedToo && t.type == "SHARED_LIBRARY")) && accepted_.count(t.name)) names.push_back(t.name);
-    if (names.empty()) return;
-    auto all = lab_.build(pkg, names, hint, true);
+    std::vector<ConsumerLab::Whole> all_whole;
+    for (const auto& l : libraries) {
+      names.push_back(l.target->name);
+      all_whole.push_back(what(l));
+    }
+    auto all = lab_.build(pkg, names, hint, all_whole);
+    std::map<std::string, std::vector<std::string>> disordered;  // symbols by target
+    for (const auto& l : libraries)
+      if (!disordered.count(l.target->name))
+        if (auto symbols = wrong_order(pkg, l, hint); !symbols.empty()) disordered[l.target->name] = std::move(symbols);
     if (all.front().run.ok()) return;
-    for (const auto& n : names) {
+    std::map<std::string, std::set<std::string>> blamed;  // symbols, by the target or file that lacks them
+    for (const auto& library : libraries) {
       if (interrupted()) return;
-      const RunResult one = names.size() == 1 ? all.front().run : lab_.build(pkg, {n}, hint, true).front().run;
-      const auto self = std::find_if(targets.begin(), targets.end(), [&](const auto& t) { return t.name == n; });
-      const bool shared = self->type == "SHARED_LIBRARY";
-      const auto own = shared ? self->files : std::vector<std::string>();
-      needed_by_shared(one, pkg, n, hint, works);
+      const ProbedTarget& self = *library.target;
+      const std::string& n = self.name;
+      const bool shared = library.shared;
+      const std::string id = what(library).front();
+      const ConsumerLab::Whole whole = disordered.count(n) && !library.file.empty() && !shared ? static_files(self) : what(library);
+      if (blamed.count(id)) continue;  // two targets name the same file
+      const RunResult one = libraries.size() == 1 && whole == all_whole.front() ? all.front().run : lab_.build(pkg, {n}, hint, {whole}).front().run;
+      const auto own = !shared ? std::vector<std::string>() : library.file.empty() ? self.files : std::vector<std::string>{library.file};
+      const std::string which = library.file.empty() ? "" : relative(ws_, library.file);
+      const std::string does = which.empty() ? "" : "names " + which + ", which ";
+      needed_by_shared(one, pkg, n, whole, hint, works);
       auto symbols = undefined_symbols(without_other_libraries(one.output, own));
       if (symbols.empty()) {
         if (shared || !undefined_symbols(one.output).empty()) continue;
         // A library with its own main() is no reason to say something.
         if (!one.ok() && !contains(one.output, "multiple definition") && !contains(one.output, "duplicate symbol") && !contains(one.output, "LNK2005"))
           report_.add({Level::Unchecked, "undefined-symbols", "target " + n,
-                       "cannot be linked with all of its objects, so symbols that nobody defines would not show.", linker_lines(one)});
+                       does + "cannot be linked with all of its objects, so symbols that nobody defines would not show.", linker_lines(one)});
         continue;
       }
+      if (const auto known = disordered.find(n); known != disordered.end())
+        std::erase_if(symbols, [&](const std::string& s) { return std::find(known->second.begin(), known->second.end(), s) != known->second.end(); });
+      // The linker says which file needs the symbol.
+      if (!library.file.empty())
+        std::erase_if(symbols, [&](const std::string& s) {
+          const auto from = archives_that_need(one.output, s);
+          return !from.empty() && std::find(from.begin(), from.end(), library.file) == from.end() &&
+                 std::any_of(from.begin(), from.end(), [&](const auto& f) { return std::find(self.named_files.begin(), self.named_files.end(), f) != self.named_files.end(); });
+        });
+      // A library that it links to has the same mistake.
+      std::set<std::string> below = links_to(self);
+      below.insert(self.named_files.begin(), self.named_files.end());
+      below.erase(id);
+      std::erase_if(symbols, [&](const std::string& s) {
+        return std::any_of(blamed.begin(), blamed.end(), [&](const auto& b) { return below.count(b.first) && b.second.count(s); });
+      });
+      if (symbols.empty()) continue;
+      // CMake exports that a library has Fortran in it, for example. It helps only
+      // consumers that use the language too.
+      std::vector<std::string> languages = library.file.empty() ? self.languages : std::vector<std::string>();
+      std::erase_if(languages, [](const auto& l) { return l == "C" || l == "CXX" || l == "ASM"; });
+      if (!languages.empty()) {
+        const auto with = lab_.build(pkg, {n}, hint, {whole}, {}, "enable_language(" + join(languages, " ") + ")\n").front().run;
+        const auto left = undefined_symbols(without_other_libraries(with.output, own));
+        const size_t before = symbols.size();
+        if (with.ok() || !left.empty()) std::erase_if(symbols, [&](const std::string& s) { return std::find(left.begin(), left.end(), s) == left.end(); });
+        if (symbols.size() < before)
+          report_.add({Level::Note, "undefined-symbols", "target " + n,
+                       "needs the libraries of " + join(languages, ", ") + ". A consumer gets them only with enable_language(" + join(languages, " ") + ").", {}});
+      }
+      if (symbols.empty()) continue;
       // Some libraries are cut in two on purpose: the outer one links to this
       // one and defines what it lacks.
-      std::vector<std::string> outer, outer_static, reached{n};
+      std::vector<std::string> outer, reached{n};
+      ConsumerLab::Whole with_outer = whole;
+      auto add_outer = [&](const ProbedTarget& t) {
+        reached.push_back(t.name);
+        outer.push_back(t.name);
+        if (t.type == "STATIC_LIBRARY") with_outer.push_back(t.name);
+      };
+      const std::vector<std::string> files = library.file.empty() ? self.files : std::vector<std::string>{library.file};
+      for (const auto& t : targets)
+        if (t.name != n && std::any_of(t.named_files.begin(), t.named_files.end(), [&](const auto& f) { return std::find(files.begin(), files.end(), f) != files.end(); }))
+          add_outer(t);
       for (size_t i = 0; i < reached.size(); ++i)
         for (const auto& t : targets)
           if (std::find(t.links.begin(), t.links.end(), reached[i]) != t.links.end() &&
-              std::find(reached.begin(), reached.end(), t.name) == reached.end()) {
-            reached.push_back(t.name);
-            outer.push_back(t.name);
-            if (t.type == "STATIC_LIBRARY") outer_static.push_back(t.name);
-          }
+              std::find(reached.begin(), reached.end(), t.name) == reached.end())
+            add_outer(t);
       std::vector<std::string> split;
       // The second time with every object of the outer ones, because the linker
       // reads each library once and can come too late to one it needs again.
-      for (const auto& whole_too : {std::vector<std::string>{}, outer_static}) {
+      for (const auto& w : {whole, with_outer}) {
         if (outer.empty() || symbols.empty()) break;
-        auto together = lab_.build(pkg, {n}, hint, true, outer, whole_too).front().run;
+        auto together = lab_.build(pkg, {n}, hint, {w}, outer).front().run;
         auto left = undefined_symbols(without_other_libraries(together.output, own));
         const bool clear = together.ok() || !left.empty();  // otherwise the link failed for another reason
         std::erase_if(symbols, [&](const std::string& s) {
@@ -755,17 +908,17 @@ class Checker {
           split.push_back(s);
           return true;
         });
-        if (outer_static.empty()) break;
+        if (with_outer == whole) break;
       }
       if (!split.empty()) {
         if (split.size() > 5) split.resize(5);
         report_.add({Level::Note, "undefined-symbols", "target " + n,
-                     "does not link alone, but works together with " + join(outer, ", ") +
+                     does + "does not link alone, but works together with " + join(outer, ", ") +
                          (outer.size() == 1 ? ", which links to it." : ", which link to it."), split});
       }
       // The library of a component that was not loaded can be the other half.
       if (!symbols.empty() && !not_loaded(pkg).empty()) {
-        auto together = lab_.build(pkg, {n}, hint, true, installed_libraries()).front().run;
+        auto together = lab_.build(pkg, {n}, hint, {whole}, installed_libraries()).front().run;
         auto left = undefined_symbols(without_other_libraries(together.output, own));
         std::vector<std::string> found;
         if (together.ok() || !left.empty())
@@ -777,7 +930,7 @@ class Checker {
         if (found.size() > 5) found.resize(5);
         if (!found.empty())
           report_.add({Level::Note, "undefined-symbols", "target " + n,
-                       "does not link alone. Another installed library defines what it lacks, and the package gives " +
+                       does + "does not link alone. Another installed library defines what it lacks, and the package gives " +
                            join(not_loaded(pkg), ", ") + " only on request.", found});
       }
       // A symbol the public headers declare is more likely a hook that the user
@@ -790,7 +943,7 @@ class Checker {
       });
       if (!hooks.empty()) {
         // Another library in the same prefix may define them after all.
-        auto together = lab_.build(pkg, {n}, hint, true, installed_libraries()).front().run;
+        auto together = lab_.build(pkg, {n}, hint, {whole}, installed_libraries()).front().run;
         auto left = undefined_symbols(without_other_libraries(together.output, own));
         const bool clear = together.ok() || !left.empty();
         std::erase_if(hooks, [&](const std::string& s) {
@@ -801,13 +954,14 @@ class Checker {
       }
       if (!hooks.empty())
         report_.add({Level::Note, "undefined-symbols", "target " + n,
-                     "expects the program to define what its headers declare.", hooks});
+                     does + "expects the program to define what its headers declare.", hooks});
       if (symbols.empty()) continue;
+      blamed[id].insert(symbols.begin(), symbols.end());
       const size_t count = symbols.size();
       if (count > 5) symbols.resize(5);
       report_.add({Level::Error, "undefined-symbols", "target " + n,
-                   std::string(shared ? "is a shared library that uses " : "is a static library that uses ") + std::to_string(count) + (count == 1 ? " symbol" : " symbols") +
-                       " neither it nor the libraries it links to define. " +
+                   (which.empty() ? "is a " : "names " + which + ", a ") + std::string(shared ? "shared" : "static") + " library that uses " + std::to_string(count) +
+                       (count == 1 ? " symbol" : " symbols") + " neither it nor the libraries " + (which.empty() ? "it links to" : "that the target links to") + " define. " +
                        (shared ? "It was probably not linked to a library that it needs." : "A private dependency is probably missing from the package."),
                    symbols});
     }
@@ -815,7 +969,7 @@ class Checker {
 
   // The linker follows what a shared library needs, and it does not always know
   // where that is.
-  void needed_by_shared(const RunResult& r, const PackageConfig& pkg, const std::string& target, bool hint, Layout works) {
+  void needed_by_shared(const RunResult& r, const PackageConfig& pkg, const std::string& target, const ConsumerLab::Whole& whole, bool hint, Layout works) {
     std::vector<NeededLibrary> still;  // not found at the old path either
     bool tried = false;
     const fs::path rel = pkg.file.lexically_relative(ws_.prefix());
@@ -831,7 +985,9 @@ class Checker {
       if (!here.empty() && ws_.own_prefix() && works == Layout::Moved && !tried) {
         tried = true;
         ws_.arrange(Layout::OldPrefix);
-        still = needed_libraries(lab_.build(this->here(pkg, rel), {target}, hint, true).front().run.output);
+        ConsumerLab::Whole there = whole;
+        for (auto& w : there) w = replace_all(w, (ws_.root() / "moved").generic_string(), ws_.original_prefix().generic_string());
+        still = needed_libraries(lab_.build(this->here(pkg, rel), {target}, hint, {there}).front().run.output);
         ws_.arrange(works);
       }
       if (tried && !here.empty() && std::none_of(still.begin(), still.end(), [&](const auto& s) { return s.name == n.name; }))
@@ -944,7 +1100,8 @@ class Checker {
   void add_command(const ProbedTarget& t, const std::vector<std::string>& command) {
     if (std::find(commands_.begin(), commands_.end(), command) == commands_.end()) commands_.push_back(command);
     with_command_.insert(t.name);
-    for (const auto& f : t.files) files_.insert(library_name(f));
+    for (const auto* list : {&t.files, &t.named_files})
+      for (const auto& f : *list) files_.insert(library_name(f));
   }
 
   // Headers can belong to a target that was not tried, for example because it is
@@ -1045,6 +1202,13 @@ class Checker {
       if (explained(t.name, linked, {libraries.begin(), libraries.end()})) return;
       report_.add({Level::Error, "library-not-found", subject, "links to a library that is not there, or not where the linker looks for it.",
                    error_lines(ws_, first.run)});
+    } else if (auto symbols = undefined_symbols(first.run.output); !symbols.empty()) {  // object files are always linked
+      if (explained(t.name, linked, {symbols.begin(), symbols.end()})) return;
+      const size_t count = symbols.size();
+      if (count > 5) symbols.resize(5);
+      report_.add({Level::Error, "undefined-symbols", subject,
+                   "does not link even to an empty program, because of " + std::to_string(count) + (count == 1 ? " symbol" : " symbols") + " that neither it nor the libraries it links to define.",
+                   symbols});
     } else {
       report_.add({Level::Error, "target-broken", subject, "an empty program that links to it does not build.",
                    error_lines(ws_, first.run)});
@@ -1157,11 +1321,16 @@ class Checker {
     const bool on_request = std::any_of(configs.begin(), configs.end(), [](const auto& c) {
       return reads_components(without_component_macro(read_file(c.file)));
     });
-    for (const auto& t : exported_targets(ws_.prefix())) {
+    auto targets = exported_targets(ws_.prefix());
+    const size_t libraries = targets.size();
+    for (auto& t : exported_targets(ws_.prefix(), "add_executable")) targets.push_back(std::move(t));
+    for (size_t i = 0; i < targets.size(); ++i) {
+      const auto& t = targets[i];
       if (handled_.count(t.name)) continue;
       const std::string file = t.file.filename().generic_string();
-      if (on_request || std::any_of(configs.begin(), configs.end(), [&](const auto& c) { return c.file == t.file || can_include(c, file); }))
-        missed.push_back(t.name);
+      if (on_request || std::any_of(configs.begin(), configs.end(), [&](const auto& c) { return c.file == t.file || can_include(c, file); })) {
+        if (i < libraries) missed.push_back(t.name);
+      }
       else {
         not_included_.insert(t.name);
         report_.add({Level::Note, "targets-not-included", t.name,
@@ -1310,6 +1479,22 @@ std::vector<std::string> undefined_symbols(const std::string& output) {
     }
   }
   return {names.begin(), names.end()};
+}
+
+std::vector<std::string> archives_that_need(const std::string& output, const std::string& symbol) {
+  std::vector<std::string> out;
+  std::string file;  // GNU's linker names it once for several lines
+  bool wanted = false;
+  auto add = [&](const std::string& f) {
+    if (!f.empty() && std::find(out.begin(), out.end(), f) == out.end()) out.push_back(f);
+  };
+  for (const auto& l : split_lines(output)) {
+    if (const size_t end = l.find(".a("), start = l.find("ld: "); end != l.npos && start < end) file = l.substr(start + 4, end - start - 2);
+    if (contains(l, "undefined reference to `" + symbol + "'")) add(file);
+    if (contains(l, "undefined symbol: ")) wanted = l.ends_with("undefined symbol: " + symbol);  // lld
+    if (const size_t at = l.find(" in archive "); wanted && l.starts_with(">>>") && at != l.npos) add(l.substr(at + 12));
+  }
+  return out;
 }
 
 std::vector<std::string> missing_libraries(const std::string& output) {

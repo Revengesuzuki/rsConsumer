@@ -20,6 +20,9 @@ std::vector<std::string> targets_not_found(const std::string& cmake_output);
 // Names the linker could not resolve.
 std::vector<std::string> undefined_symbols(const std::string& linker_output);
 
+// The static libraries whose objects need the symbol, if the linker names them.
+std::vector<std::string> archives_that_need(const std::string& linker_output, const std::string& symbol);
+
 // Libraries, as names or files, that the linker or the build tool looked for in
 // vain.
 std::vector<std::string> missing_libraries(const std::string& output);

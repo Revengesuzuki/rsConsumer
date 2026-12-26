@@ -24,8 +24,9 @@ struct ExportedTarget {
   std::vector<std::string> include_dirs, definitions, features;
 };
 
-// Targets that the .cmake files below prefix define with add_library(... IMPORTED).
-std::vector<ExportedTarget> exported_targets(const fs::path& prefix);
+// Targets that the .cmake files below prefix define with add_library(... IMPORTED),
+// or programs with add_executable.
+std::vector<ExportedTarget> exported_targets(const fs::path& prefix, std::string_view command = "add_library");
 
 struct PackageConfig {
   std::string name;
