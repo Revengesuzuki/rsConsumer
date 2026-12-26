@@ -20,7 +20,8 @@ if(ninja)
     healthy_folder_per_config configs_macro_forgotten configs_macro_forgotten_debug configs_header_missing)
 endif()
 if(NOT MSVC)
-  list(APPEND some_systems library_of_unknown_type)
+  list(APPEND some_systems library_of_unknown_type named_library_lacks named_library_by_configuration
+    named_library_by_flag healthy_named_libraries named_library_split)
 endif()
 if(CMAKE_GENERATOR MATCHES "Visual Studio")
   list(APPEND some_systems healthy_platform)
@@ -45,7 +46,12 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   # What GNU's linker and ar do.
   list(APPEND some_systems thin_archive shared_library_left_behind shared_library_in_folder healthy_shared_in_folder
     shared_library_in_old_prefix shared_library_in_old_prefix_allowed
-    shared_library_not_linked shared_library_not_linked_below dependency_of_a_dependency)
+    shared_library_not_linked shared_library_not_linked_below dependency_of_a_dependency
+    named_libraries_in_wrong_order named_shared_library_lacks system_name_for_consumers)
+  find_program(fortran gfortran)
+  if(fortran)
+    list(APPEND some_systems fortran_runtime)
+  endif()
   if(ninja)
     list(APPEND some_systems configs_shared_left_behind)
   endif()
@@ -106,6 +112,10 @@ foreach(name IN ITEMS ${some_systems}
     healthy_version_folder version_folder_not_given documented_header_with_version header_that_no_target_gives
     prefix_one_of_two_packages other_package_forgotten version_file_refuses
     headers_alone_component headers_alone_component_named headers_alone_component_fails
+    object_library_lacks toolchain_with_own_root toolchain_replaces_prefix_path toolchain_asks_for_variable
+    healthy_program healthy_program_by_hand program_not_there program_in_old_prefix program_never_included
+    package_with_programs_only target_by_function_in_old_prefix
+    healthy_c_header macro_forgotten_in_c_header healthy_macro_in_c_header
     options c_compiler_missing short_timeout unknown_generator keep
     headers_alone prefix_mode prefix_with_space source_untouched)
   add_test(NAME case.${name} COMMAND cases $<TARGET_FILE:rsconsumer> ${name})
