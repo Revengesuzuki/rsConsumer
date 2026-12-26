@@ -125,9 +125,19 @@ Decisions from this round:
 - Four more tests run with Visual Studio's project files, so 15. The workflow now takes 24 minutes on Windows and 3 on macOS.
 - `-G` accepts Makefiles, Ninja and Visual Studio. The README said that Xcode works with fewer checks, and nobody had tried it.
 
+## State on 26 December 2026, version 0.3.2
+
+Done: shorter tests, more small libraries for the rules of 0.3.1, and a second reading of the code and the README.
+
+- Most of the time on Windows went into CMake's examination of the compiler, once for every small project. An empty project is configured once now, and the others start with a copy of its cache and its compiler files. The cache of such a project is the same as that of one made from nothing, compared line by line on Linux with CMake 3.20, 3.28 and 4.5.
+- The workflows run the tests with the program that the action has built, and do not build it again. Together with the point above, the Windows job went from 24.5 to 13 minutes, with more tests than before. One check with Visual Studio's project files went from 70 to 25 seconds, with four running side by side.
+- Every kind of finding and every option that changes a check has a test now, 22 tests are new. Before, seven kinds had none.
+- A package that asks for a newer version of a dependency than the library itself was built with is a finding. If the library found another copy, or none, it stays "not checked".
+- A module file is followed like a header, but the compiler only preprocesses it.
+
 Next, in this order:
 
-1. Until 20 January: another random sample with 0.3.1, half of it as Debug builds, to see if the new rules give false alarms.
+1. Until 20 January: another random sample with 0.3.2, half of it as Debug builds, to see if the new rules give false alarms.
 2. From 21 January only checks and bug fixes, last release on 23 January.
 
 ## Build and layout
