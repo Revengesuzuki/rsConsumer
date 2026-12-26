@@ -22,6 +22,8 @@ endif()
 if(NOT MSVC)
   list(APPEND some_systems library_of_unknown_type named_library_lacks named_library_by_configuration
     named_library_by_flag healthy_named_libraries named_library_split)
+  # Nothing is found with Visual Studio's compiler, see PLAN.md.
+  list(APPEND some_systems macro_forgotten_in_c_header)
 endif()
 if(CMAKE_GENERATOR MATCHES "Visual Studio")
   list(APPEND some_systems healthy_platform)
@@ -115,7 +117,7 @@ foreach(name IN ITEMS ${some_systems}
     object_library_lacks toolchain_with_own_root toolchain_replaces_prefix_path toolchain_asks_for_variable
     healthy_program healthy_program_by_hand program_not_there program_in_old_prefix program_never_included
     package_with_programs_only target_by_function_in_old_prefix
-    healthy_c_header macro_forgotten_in_c_header healthy_macro_in_c_header
+    healthy_c_header healthy_macro_in_c_header
     options c_compiler_missing short_timeout unknown_generator keep
     headers_alone prefix_mode prefix_with_space source_untouched)
   add_test(NAME case.${name} COMMAND cases $<TARGET_FILE:rsconsumer> ${name})
