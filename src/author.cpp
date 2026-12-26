@@ -48,6 +48,12 @@ std::string reason(const RunResult& r) {
   return tail(r.output, 12);
 }
 
+std::string left_out_text(const std::map<std::string, std::vector<std::string>>& components) {
+  std::vector<std::string> names;
+  for (const auto& [name, files] : components) names.push_back(name);
+  return "cmake --install leaves out component" + std::string(names.size() == 1 ? " " : "s ") + join(names, ", ") + ", because the install rules say EXCLUDE_FROM_ALL.";
+}
+
 std::string build_type(const Options& opt) {
   std::string type = "Release";
   for (const auto& a : opt.cmake_args)  // the last one wins, as in CMake
@@ -147,6 +153,7 @@ void Workspace::build_and_install() {
                        "that is only known while it runs:\n  " +
                        pretty(join(bad, "\n  ")));
 
+  left_out_ = left_out_components(build0_);
   step(opt_, "installing the library");
   // --prefix again, in case the project sets CMAKE_INSTALL_PREFIX itself.
   args = {"cmake", "--install", build0_.generic_string(), "--prefix", prefix0_.generic_string()};
@@ -158,6 +165,7 @@ void Workspace::build_and_install() {
     std::string why = "the install step wrote no files";
     if (auto off = disabled_install_options(build0_); !off.empty())
       why += ". These options are off: " + join(off, ", ") + ". Pass one after --, for example -- -D" + off[0] + "=ON";
+    if (!left_out_.empty()) why += ". " + left_out_text(left_out_);
     throw CheckStopped(why);
   }
 }

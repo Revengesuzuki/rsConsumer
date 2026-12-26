@@ -214,6 +214,33 @@ std::vector<std::string> outside_destinations(const fs::path& build, const fs::p
   return bad;
 }
 
+std::map<std::string, std::vector<std::string>> left_out_components(const fs::path& build) {
+  std::map<std::string, std::vector<std::string>> out;
+  std::vector<fs::path> todo{build / "cmake_install.cmake"};
+  std::set<fs::path> seen;
+  while (!todo.empty()) {
+    const fs::path p = todo.back();
+    todo.pop_back();
+    if (!seen.insert(p).second || !fs::exists(p)) continue;
+    // if(CMAKE_INSTALL_COMPONENT STREQUAL "dev"), and the others end with OR NOT CMAKE_INSTALL_COMPONENT
+    std::string component;
+    int depth = 0;
+    for (const auto& c : parse_cmake(read_file(p))) {
+      if (c.name == "include" && !c.args.empty() && c.args[0].ends_with("cmake_install.cmake")) todo.emplace_back(c.args[0]);
+      if (c.name == "if" && ++depth == 1 && c.args.size() == 3 && c.args[1] == "STREQUAL") {
+        if (c.args[0] == "CMAKE_INSTALL_COMPONENT") component = c.args[2];
+        if (c.args[0] == "x${CMAKE_INSTALL_COMPONENT}x" && c.args[2].size() > 2) component = c.args[2].substr(1, c.args[2].size() - 2);  // CMake 3.20
+      }
+      if (c.name == "endif" && --depth == 0) component.clear();
+      if (component.empty() || c.name != "file" || c.args.empty() || c.args[0] != "INSTALL") continue;
+      auto& files = out[component];
+      for (auto f = std::find(c.args.begin(), c.args.end(), "FILES"); f != c.args.end(); ++f)
+        if (fs::path(*f).is_absolute()) files.push_back(*f);
+    }
+  }
+  return out;
+}
+
 std::string cache_value(const fs::path& build, std::string_view name) {
   for (const auto& line : split_lines(read_file(build / "CMakeCache.txt")))
     if (line.starts_with(name) && line.size() > name.size() && line[name.size()] == ':')
