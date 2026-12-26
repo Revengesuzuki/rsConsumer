@@ -7,6 +7,7 @@ False alarms that are gone. Most of them were about packages with components, if
 - `forgotten-dependency` for a target if the config file looks for its dependency only when a component is asked for. It is under "Not checked" now, as `needs-components`, and the headers are checked with the dependency.
 - `missing-header` for a header of a component that was not loaded, if it includes a file of a dependency. Version 0.3.8 brought this one.
 - `needs-author-flags`, `missing-header` and `headers-unreachable` if the macro or the include folder comes from a target that was not loaded. The same findings also stood next to a real one about a target that does not build.
+- `package-broken` if a config file calls `pkg_check_modules` for a module that is not on this machine. It is `dependency-not-here` now.
 - `undefined-symbols` if the library of a component that was not loaded defines the rest. This is a note.
 
 Problem that was missed: a header that includes a header of another target, if each target has its own include folder and the first does not link to the second. This is a `missing-header` note.
@@ -14,7 +15,9 @@ Problem that was missed: a header that includes a header of another target, if e
 Also changed:
 
 - `forgotten-dependency` says so if the target is in another exported file of the package or in another package of the prefix, and which file has to be included first or which package has to be looked for. Before, it always asked for a `find_dependency()` call.
+- For a target such as `PkgConfig::EXT` it names `pkg_check_modules`.
 - It also says so if the mistake is in a dependency, or if the package looks for the target only under a condition that is not met.
+- `package-broken` instead of `forgotten-dependency` if the config file fails before it gets to its targets, for example at an `include()` of a file that is not there.
 - No `left-behind` note about a header that a `missing-header` finding has already named.
 
 ## 0.3.8

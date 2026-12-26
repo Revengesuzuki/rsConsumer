@@ -198,7 +198,7 @@ Done: 49 small packages for `external-header`, shared libraries with several con
 
 ## State on 26 December 2026, version 0.3.9
 
-Done: 142 small packages for places where rules meet: header-only libraries with a dependency, packages with several export sets, and dependencies that the config file finds only for a component. The expected answer was written down before each run. Version 0.3.8 gave another answer for 74 of them. In ten the expectation was wrong and the program was right. The others were false alarms, wrong advice or a missed problem, often the same one several times. They were run with GCC and Clang, and with CMake 3.20, 3.28 and 4.2.
+Done: 184 small packages for places where rules meet: header-only libraries with a dependency, packages with several export sets, dependencies that the config file finds only for a component, C libraries, pkg-config, and `--shared-and-static` or several configurations with components. The expected answer was written down before each run. Version 0.3.8 gave another answer for 85 of them. In ten the expectation was wrong and the program was right. The others were false alarms, wrong advice or a missed problem, often the same one several times. They were run with GCC and Clang, and with CMake 3.20, 3.28 and 4.2.
 
 - If a target lacks another one, the consumer is built once more and also looks for every package that the installed CMake files name, conditions or not. If that helps and the package reads components, the target is "not checked". If it does not read components, it stays a finding, because no consumer can know the condition.
 - What a target that was not loaded would give to consumers is read from its exported file. The headers are tried with that too. It can only take an alarm away or lead to more headers, because a header is broken only if no target makes it work.
@@ -220,7 +220,7 @@ Done: 142 small packages for places where rules meet: header-only libraries with
 
 Without the sample, the last release on 23 January is a 0.x version, and the README goes on saying that the newer versions were tried on no real library.
 
-Next: until 20 January, more small packages where rules meet: C libraries and libraries with C and C++ headers, packages that find their dependencies with pkg-config, and `--shared-and-static` with components. From 21 January only checks and bug fixes.
+Next: until 20 January, more small packages where rules meet: `--headers` together with components, include folders with a version in their name, and packages that set targets up in a function. From 21 January only checks and bug fixes.
 
 ## Build and layout
 
