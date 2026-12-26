@@ -217,6 +217,14 @@ Done: 209 small packages for `--headers` with components, include folders with a
 - A folder with a version is only named if the source does not have it. `toy/v1.2/api.h` can be on purpose.
 - If a macro in the config file calls `return()` before the targets are loaded, the answer stays "no result". Nothing shows that the author did not want that.
 
+## After 0.3.10, not released yet
+
+Done: 57 small packages for config files written by hand without `install(EXPORT)`, version files, and `--prefix` with several packages in one folder. Version 0.3.10 gave another answer than expected for nine of them, and one expectation was wrong. The changes are in the CHANGELOG. They were run with GCC and Clang, and with CMake 3.20, 3.28 and 4.5, but not yet on Windows and macOS. That run comes before 0.3.11.
+
+The Windows job took 41 of its 45 minutes for 0.3.10. The MinGW step now runs only the tests about libraries, paths, flags and the program itself, about 90 of them. The README has to say so after the first such run.
+
+Known gap: an `INTERFACE` target that names a static library by its path is linked, but the undefined symbols of that library are not looked for.
+
 ## What 1.0.0 needs
 
 1.0.0 promises that the exit codes, the names of the findings, the inputs and outputs of the action and `format` 1 of the JSON file stay as they are.
@@ -231,7 +239,7 @@ Done: 209 small packages for `--headers` with components, include folders with a
 
 Without the sample, the last release on 23 January is a 0.x version, and the README goes on saying that the newer versions were tried on no real library.
 
-Next: until 20 January, more small packages where rules meet: config files written by hand without `install(EXPORT)`, version files, and `--prefix` with several packages in one folder. From 21 January only checks and bug fixes.
+Next: until 20 January, the gap above, more small packages where rules meet (toolchain files with components, libraries that install programs too, several languages in one package), then the run on Windows and macOS and 0.3.11. From 21 January only checks and bug fixes.
 
 ## Build and layout
 

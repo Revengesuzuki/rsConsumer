@@ -60,6 +60,8 @@ A library that is already installed can be checked where it is. Name the folder 
 rsconsumer check --prefix /opt/toy --package toy
 ```
 
+With `--package` the targets of the other packages in that folder are left out. Nothing says whose a header is, so what `--headers` finds is then "not checked", except for headers with the name of the package or in a folder with its name.
+
 If a package is there in two versions, only the one that `find_package` picks is checked. The other one is named under "Not checked", with the option that selects it.
 
 `rsconsumer --help` lists the rest.

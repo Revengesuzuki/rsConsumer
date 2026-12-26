@@ -1,5 +1,13 @@
 # Changes
 
+## Not released yet
+
+- `--package` leaves out the targets of other packages, also if the named one loads them.
+- With `--prefix`, `--package` and `--headers`, a header that may belong to another package is under "Not checked" and no `header-not-standalone` finding.
+- `undefined-symbols` also for libraries that a config file imports as `UNKNOWN`, if the name of the file tells what it is. Not with Visual Studio.
+- `forgotten-dependency` names the package to look for if it is in the same prefix.
+- `package-broken` says so if the version file of the package refuses.
+
 ## 0.3.10
 
 False alarms that are gone:
