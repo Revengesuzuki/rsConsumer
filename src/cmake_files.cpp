@@ -12,6 +12,11 @@ class Reader {
  public:
   explicit Reader(std::string_view text) : s_(text) {}
 
+  std::string code() {
+    commands();
+    return std::move(code_);
+  }
+
   std::vector<CMakeCommand> commands() {
     std::vector<CMakeCommand> out;
     while (skip_space(), i_ < s_.size()) {
@@ -63,11 +68,14 @@ class Reader {
       if (std::isspace(static_cast<unsigned char>(s_[i_]))) {
         next();
       } else if (s_[i_] == '#') {
+        const size_t start = i_;
         next();
         if (size_t n = bracket_open())
           bracket(n);
         else
           while (i_ < s_.size() && s_[i_] != '\n') next();
+        for (size_t k = start; k < i_; ++k)
+          if (code_[k] != '\n') code_[k] = ' ';
       } else {
         break;
       }
@@ -108,6 +116,7 @@ class Reader {
   }
 
   std::string_view s_;
+  std::string code_{s_};
   size_t i_ = 0;
   int line_ = 1;
 };
@@ -117,6 +126,8 @@ bool find_module(const fs::path& p) { return p.filename().generic_string().start
 }  // namespace
 
 std::vector<CMakeCommand> parse_cmake(std::string_view text) { return Reader(text).commands(); }
+
+std::string cmake_code(std::string_view text) { return Reader(text).code(); }
 
 std::vector<ExportedTarget> exported_targets(const fs::path& prefix) {
   std::vector<ExportedTarget> out;
@@ -158,6 +169,7 @@ std::vector<std::string> outside_destinations(const fs::path& build, const fs::p
     // Custom install code may build the destination step by step.
     std::map<std::string, std::string> vars{{"CMAKE_INSTALL_PREFIX", prefix.generic_string()}};
     auto expand = [&](std::string s) {
+      s = replace_all(std::move(s), "$ENV{DESTDIR}", "");  // run() removes this variable
       for (const auto& [name, value] : vars) s = replace_all(std::move(s), "${" + name + "}", value);
       return s;
     };

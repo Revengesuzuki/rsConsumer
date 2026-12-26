@@ -40,6 +40,16 @@ std::string reason(const RunResult& r) {
   return tail(r.output, 12);
 }
 
+// The generator decides this. CMAKE_CONFIGURATION_TYPES does not tell, because
+// some projects set it for every generator.
+bool several_configs(const fs::path& build) {
+  constexpr std::string_view key = "CMAKE_GENERATOR:INTERNAL=";
+  for (const auto& line : split_lines(read_file(build / "CMakeCache.txt")))
+    if (line.starts_with(key))
+      return contains(line, "Visual Studio") || contains(line, "Multi-Config") || contains(line, "Xcode");
+  return false;
+}
+
 bool sets(const std::vector<std::string>& args, std::string_view name) {
   for (const auto& a : args)
     if (a.starts_with("-D" + std::string(name) + "=") || a.starts_with("-D" + std::string(name) + ":"))
@@ -48,6 +58,13 @@ bool sets(const std::vector<std::string>& args, std::string_view name) {
 }
 
 }  // namespace
+
+std::string build_type(const Options& opt) {
+  std::string type = "Release";
+  for (const auto& a : opt.cmake_args)  // the last one wins, as in CMake
+    if (a.starts_with("-DCMAKE_BUILD_TYPE=") || a.starts_with("-DCMAKE_BUILD_TYPE:")) type = a.substr(std::min(a.find('='), a.size() - 1) + 1);
+  return type;
+}
 
 Workspace::Workspace(const Options& opt) : opt_(opt) {
   fs::path tmp = real_path(fs::temp_directory_path());
@@ -90,13 +107,13 @@ Workspace::~Workspace() {
 
 void Workspace::build_and_install() {
   own_ = true;
+  if (!is_file(opt_.source / "CMakeLists.txt"))  // before the copy, the folder can be a large one
+    throw CheckStopped("there is no CMakeLists.txt in " + opt_.source.generic_string());
   step(opt_, "copying the source");
   fs::create_directories(src0_.parent_path());
   std::error_code ec;
   fs::copy(real_path(opt_.source), src0_, fs::copy_options::recursive | fs::copy_options::copy_symlinks, ec);
   if (ec) throw CheckStopped("cannot copy the source: " + ec.message());
-  if (!fs::exists(src0_ / "CMakeLists.txt"))
-    throw CheckStopped("there is no CMakeLists.txt in " + opt_.source.generic_string());
 
   std::vector<std::string> args{"cmake", "-S", src0_.generic_string(), "-B", build0_.generic_string()};
   if (!opt_.generator.empty()) args.insert(args.end(), {"-G", opt_.generator});
@@ -117,9 +134,13 @@ void Workspace::build_and_install() {
 
   step(opt_, "building the library");
   int jobs = opt_.jobs > 0 ? opt_.jobs : static_cast<int>(std::max(1u, std::thread::hardware_concurrency()));
-  if (auto r = run({"cmake", "--build", build0_.generic_string(), "--config", "Release", "--parallel", std::to_string(jobs)},
-                   root_, opt_.timeout);
-      !r.ok())
+  // Only for these generators. With the others, --install --config Release
+  // leaves out files of a library that is built as Debug.
+  std::vector<std::string> which;
+  if (several_configs(build0_)) which = {"--config", config()};
+  args = {"cmake", "--build", build0_.generic_string(), "--parallel", std::to_string(jobs)};
+  args.insert(args.end(), which.begin(), which.end());
+  if (auto r = run(args, root_, opt_.timeout); !r.ok())
     throw CheckStopped("the library does not build" + pretty(reason(r)));
 
   if (auto bad = outside_destinations(build0_, prefix0_); !bad.empty())
@@ -129,9 +150,9 @@ void Workspace::build_and_install() {
 
   step(opt_, "installing the library");
   // --prefix again, in case the project sets CMAKE_INSTALL_PREFIX itself.
-  if (auto r = run({"cmake", "--install", build0_.generic_string(), "--config", "Release", "--prefix", prefix0_.generic_string()},
-                   root_, opt_.timeout);
-      !r.ok())
+  args = {"cmake", "--install", build0_.generic_string(), "--prefix", prefix0_.generic_string()};
+  args.insert(args.end(), which.begin(), which.end());
+  if (auto r = run(args, root_, opt_.timeout); !r.ok())
     throw CheckStopped("the library does not install" + pretty(reason(r)));
 
   if (list_files(prefix0_).empty()) {
@@ -170,6 +191,10 @@ void Workspace::arrange(Layout layout) {
   layout_ = layout;
 }
 
+std::string Workspace::config() const {
+  const std::string type = build_type(opt_);
+  return type.empty() ? "Release" : type;
+}
 fs::path Workspace::prefix() const { return own_ && layout_ == Layout::Moved ? moved_ : prefix0_; }
 fs::path Workspace::source_now() const { return layout_ == Layout::AuthorTree ? src0_ : hidden_ / "src"; }
 fs::path Workspace::build_now() const { return layout_ == Layout::AuthorTree ? build0_ : hidden_ / "build"; }

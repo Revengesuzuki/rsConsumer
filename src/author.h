@@ -26,6 +26,9 @@ struct Options {
   int timeout = 1800;  // seconds, for one step
 };
 
+// The value of -DCMAKE_BUILD_TYPE, or Release. It can be empty.
+std::string build_type(const Options& opt);
+
 // The temporary copy of the author's machine: source, build tree and prefix.
 // The source folder the user gave is only read.
 class Workspace {
@@ -53,6 +56,8 @@ class Workspace {
   fs::path source_now() const;
   fs::path build_now() const;
   bool own_prefix() const { return own_; }
+  // What Visual Studio and other generators with several configurations build.
+  std::string config() const;
 
   // Shortens paths inside the workspace for output.
   std::string pretty(std::string s) const;

@@ -114,7 +114,7 @@ void check_documented_headers(const Workspace& ws, const CompileCommands& comman
   const auto system = Compiler{ws}.system_dirs(commands.front());
   const auto author = author_include_dirs(ws);
   auto found = [&](const std::string& name) {
-    auto in = [&](const fs::path& d) { return fs::exists(d / name); };
+    auto in = [&](const fs::path& d) { return is_file(d / name); };
     if (std::any_of(dirs.begin(), dirs.end(), in)) return true;
     // An older copy of the library itself can be installed on this machine.
     return std::any_of(system.begin(), system.end(), in) && std::none_of(author.begin(), author.end(), in);
@@ -152,8 +152,12 @@ void check_documented_headers(const Workspace& ws, const CompileCommands& comman
   for (const auto& [name, source] : wanted) {
     const auto& [kind, place] = source;
     if (contains(name, "..") || found(name)) continue;
-    bool done = false;
+    // It may be installed below another folder, next to a namesake that is not.
+    bool done = std::any_of(all.headers.begin(), all.headers.end(), [&](const auto& h) {
+      return h.second && same_or_below(h.first.generic_string(), name);
+    });
     for (const auto& [rel, installed] : all.headers) {
+      if (done) break;
       const std::string path = rel.generic_string();
       if (installed || !same_or_below(path, name)) continue;
       // Examples can use private headers. So the header has to come from a
@@ -173,12 +177,11 @@ void check_documented_headers(const Workspace& ws, const CompileCommands& comman
       else
         notes.push_back(finding(Level::Note, name, place, "<source>/" + path, siblings ? ", unlike others from the same folder." : "."));
       done = true;
-      break;
     }
     // Headers that CMake writes, such as foo.hpp from foo.hpp.in.
     if (done || kind == Example || fs::path(name).is_absolute()) continue;
     for (const auto& d : author)
-      if (is_inside(d, ws.build_now()) && fs::is_regular_file(d / name)) {
+      if (is_inside(d, ws.build_now()) && is_file(d / name)) {
         notes.push_back(finding(Level::Note, name, place, "<build>/" + (d / name).lexically_relative(ws.build_now()).generic_string(), "."));
         break;
       }
@@ -201,7 +204,7 @@ void check_documented_headers(const Workspace& ws, const CompileCommands& comman
 bool check_no_headers(const Workspace& ws, Report& report) {
   if (!ws.own_prefix()) return false;
   for (const auto& p : list_files(ws.prefix()))
-    if (header_like(p) && (main_header(p) || is_inside(p, ws.prefix() / "include"))) return false;
+    if (module_file(p) || (header_like(p) && (main_header(p) || is_inside(p, ws.prefix() / "include")))) return false;
   std::vector<std::string> have, in_public;
   for (const auto& p : list_files(ws.source_now())) {
     fs::path rel = p.lexically_relative(ws.source_now());
@@ -225,7 +228,7 @@ void check_left_behind(const Workspace& ws, const CompileCommands& commands, Rep
 
   // Source files of the author's build that include a header of their own name.
   std::map<std::string, std::vector<std::string>> compiled;  // stem, included names
-  for (const auto& c : build_commands(ws.build_now(), ws.build())) {
+  for (const auto& c : build_commands(ws.build_now(), ws.build(), ws.config())) {
     if (c.empty() || !is_inside(c.back(), ws.source())) continue;
     const fs::path file = ws.source_now() / fs::path(c.back()).lexically_relative(ws.source());
     auto [it, fresh] = compiled.try_emplace(file.stem().generic_string());

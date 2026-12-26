@@ -37,6 +37,7 @@ namespace {
 volatile std::sig_atomic_t g_signal = 0;
 
 void on_signal(int sig) { g_signal = sig; }
+void on_closed_pipe(int) {}
 
 // These variables would send the install elsewhere, turn it into symlinks, or
 // change the messages we read.
@@ -57,6 +58,10 @@ void install_signal_handlers() {
   sigaction(SIGINT, &sa, nullptr);
   sigaction(SIGTERM, &sa, nullptr);
   sigaction(SIGHUP, &sa, nullptr);
+  // With "rsconsumer ... | head" the end of head must not leave the temporary
+  // folder behind. A handler, because children would inherit SIG_IGN.
+  sa.sa_handler = on_closed_pipe;
+  sigaction(SIGPIPE, &sa, nullptr);
 }
 
 bool interrupted() { return g_signal != 0; }

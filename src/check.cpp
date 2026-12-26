@@ -46,14 +46,15 @@ std::string one_line(const std::string& s) {
   return out;
 }
 
-// Packages CMake says it could not find while loading pkg.
+// Packages CMake says it could not find while loading pkg, or not in the wanted
+// version.
 std::vector<std::string> packages_not_found(const std::string& output, const std::string& pkg) {
   std::set<std::string> names;
   std::string s = one_line(output);
-  for (std::string_view key : {"configuration file provided by \"", "Could NOT find "})
+  for (std::string_view key : {"configuration file provided by \"", "configuration file for package \"", "Could NOT find "})
     for (size_t at = 0; (at = s.find(key, at)) != s.npos;) {
       at += key.size();
-      size_t end = s.find_first_of("\" (", at);
+      size_t end = s.find_first_of("\" (:", at);
       if (end == s.npos) break;
       std::string n = s.substr(at, end - at);
       if (lower(n) != lower(pkg)) names.insert(n);
@@ -212,8 +213,8 @@ class Checker {
       usable.push_back(t.name);
       targets.push_back(std::move(t));
     }
-    for (const auto& v : p.include_variables)
-      if (is_inside(v, ws_.prefix())) variable_dirs_ = true;
+    for (const auto& [name, dirs] : p.include_variables)
+      for (const auto& d : dirs) variables_.emplace_back(name, after_move(d, works));
     if (targets.empty()) {
       if (p.targets.empty())
         report_.add({Level::Unchecked, "no-targets", "package " + moved.name,
@@ -330,8 +331,8 @@ class Checker {
                        error_lines(ws_, failed.run)});
         else
           report_.add({Level::Unchecked, "dependency-not-here", subject,
-                       "asks for package " + m + ", which CMake cannot find on this machine. Install it, or pass "
-                       "its location after --.",
+                       "asks for package " + m + ", and CMake finds none that fits on this machine. Install it, or "
+                       "pass its location after --.",
                        error_lines(ws_, failed.run, 4)});
       }
       return false;
@@ -514,10 +515,32 @@ class Checker {
                    "builds after the move, but consumers still get paths of the old prefix.", flags});
       layout = Layout::OldPrefix;
     }
-    // The header checks run with the prefix moved.
-    if (layout != Layout::Moved)
-      for (auto& a : command) a = replace_all(a, ws_.original_prefix().generic_string(), (ws_.root() / "moved").generic_string());
+    for (auto& a : command) a = after_move(a, layout);
     if (std::find(commands_.begin(), commands_.end(), command) == commands_.end()) commands_.push_back(command);
+  }
+
+  // The header checks run with the prefix moved.
+  std::string after_move(const std::string& s, Layout now) const {
+    if (now == Layout::Moved || !ws_.own_prefix()) return s;
+    return replace_all(s, ws_.original_prefix().generic_string(), (ws_.root() / "moved").generic_string());
+  }
+
+  // Old packages set Foo_INCLUDE_DIR and give their targets no include folder.
+  // Consumers have to add it, so the headers are checked with it.
+  bool use_variables() {
+    bool any = false;
+    for (const auto& [name, dir] : variables_) {
+      if (!is_inside(dir, ws_.prefix()) || !fs::is_directory(dir)) continue;
+      const auto files = list_files(dir);
+      if (std::none_of(files.begin(), files.end(), header_like)) continue;
+      for (auto& c : commands_) c.push_back((msvc_style(c) ? "/I" : "-I") + fs::path(dir).lexically_normal().generic_string());
+      if (!any && !broken_)
+        report_.add({Level::Note, "headers-unreachable", name,
+                     "is the only way to the headers. No target gives consumers an include folder, so linking to the "
+                     "library is not enough.", {}});
+      any = true;
+    }
+    return any;
   }
 
   std::string find_module_in_source(const std::string& package) const {
@@ -555,16 +578,22 @@ class Checker {
     if (!broken_ && check_no_headers(ws_, report_)) return;
     std::vector<fs::path> installed;
     if (fs::path inc = ws_.prefix() / "include"; fs::exists(inc)) installed = list_files(inc);
-    bool reachable = variable_dirs_;
+    bool reachable = false;
     for (const auto& c : commands_)
       for (const auto& d : include_dirs(c)) reachable = reachable || is_inside(d, ws_.prefix());
     if (!reachable) {
-      if (installed.empty() || !ws_.own_prefix()) return;
+      if (!ws_.own_prefix()) return;
+      reachable = use_variables();
+    }
+    if (!reachable) {
+      if (installed.empty()) return;
       Finding f{broken_ ? Level::Unchecked : Level::Error, "headers-unreachable", relative(ws_, installed.front()),
                 "", {}};
       f.message = "is installed, but no target gives consumers an include folder" +
                   std::string(broken_ ? ". Other targets failed, so this may be a side effect."
                                       : ". Linking to the library does not make its headers available.");
+      for (const auto& [name, dir] : variables_)
+        f.evidence.push_back(name + " is " + ws_.pretty(replace_all(dir, ws_.original_prefix().generic_string(), "<old prefix>")));
       report_.add(std::move(f));
       return;
     }
@@ -587,7 +616,7 @@ class Checker {
   std::vector<std::string> names_;  // targets the installed files define
   std::vector<std::pair<PackageConfig, bool>> loaded_;  // and if they needed a hint
   std::set<std::string> handled_, accepted_;
-  bool variable_dirs_ = false;
+  std::vector<std::pair<std::string, std::string>> variables_;  // Foo_INCLUDE_DIR and a folder in it
   bool broken_ = false;
 };
 
@@ -639,6 +668,9 @@ void check_leaked_paths(const Workspace& ws, const std::function<bool(const fs::
     const bool header = ext == ".h" || ext == ".hh" || ext == ".hpp" || ext == ".hxx";
     if (!cmake && !pc && !header) continue;
     const std::string text = read_file(p);
+    const auto code = split_lines(cmake ? cmake_code(text) : text);
+    std::vector<IncludeLine> includes;
+    if (header) includes = include_lines(text);
     int number = 0;
     for (const auto& line : split_lines(text)) {
       ++number;
@@ -646,11 +678,12 @@ void check_leaked_paths(const Workspace& ws, const std::function<bool(const fs::
       for (const auto& [path, what] : places) {
         if (!mentions_path(t, path)) continue;
         bool matters = false;
-        if (cmake) matters = t[0] != '#';
+        if (cmake) matters = mentions_path(code[static_cast<size_t>(number) - 1], path);
         const bool skipped = matters && !reached(p, number);
         if (skipped) matters = false;
         if (pc) matters = t[0] != '#' && (t.starts_with("Libs") || t.starts_with("Cflags") || contains(t.substr(0, t.find(path)), "="));
-        if (header) matters = t.starts_with("#") && contains(t, "include");
+        if (header)
+          matters = std::any_of(includes.begin(), includes.end(), [&](const auto& i) { return i.line == number && mentions_path(i.name, path); });
         std::string shown = ws.pretty(t);
         if (shown.size() > 200) shown = shown.substr(0, 200) + "...";
         report.add({matters ? Level::Error : Level::Note, "leaked-path",

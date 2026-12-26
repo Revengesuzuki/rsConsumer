@@ -129,6 +129,11 @@ bool is_inside(const fs::path& child, const fs::path& parent) {
   return pi == p.end();
 }
 
+bool is_file(const fs::path& p) {
+  std::error_code ec;
+  return fs::is_regular_file(p, ec);
+}
+
 std::vector<fs::path> list_files(const fs::path& root) {
   std::vector<fs::path> out;
   std::error_code ec;
