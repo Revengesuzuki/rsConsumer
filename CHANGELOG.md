@@ -1,5 +1,11 @@
 # Changes
 
+## 0.3.8
+
+Problem that was missed: `missing-header` if an installed header includes a file of a dependency, and the library links to that dependency as `PRIVATE`. The library's own build finds the file, and no consumer does. It was reported as not checked, as if the dependency were not on this machine. It still is not checked if only a test or a tool of the project includes the header, or if you have named the folder in `CMAKE_CXX_FLAGS`.
+
+False alarm that is gone: the `same-build` note if no target was usable in either build of `--shared-and-static`.
+
 ## 0.3.7
 
 False alarms that are gone:
