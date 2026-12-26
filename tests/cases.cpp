@@ -251,6 +251,11 @@ std::map<std::string, Case> cases() {
                 {"toyConfig.cmake", "include(CMakeFindDependencyMacro)\nfind_dependency(core)\n" + kConfig}}),
       1, {"[library-not-found] target core::core", "toy::toy links to it and does not work either.", "1 finding."}, {}, {}, {}};
 
+  c["dependency_in_expression"] = {
+      toy_with({{"CMakeLists.txt", kHead + "find_package(Threads REQUIRED)\n" + kStatic +
+                                       "target_include_directories(toy INTERFACE $<INSTALL_INTERFACE:$<TARGET_PROPERTY:Threads::Threads,INTERFACE_INCLUDE_DIRECTORIES>>)\n" + kInstall + kInstallConfig}}),
+      1, {"[forgotten-dependency] target toy::toy", "needs Threads::Threads, and"}, {"target-broken"}, {}, {}};
+
   c["include_dir_without_headers"] = {
       toy_with({{"CMakeLists.txt", replace_all(kHead + kStatic + kInstall + kInstallConfig, "INSTALL_INTERFACE:include", "INSTALL_INTERFACE:lib")}}),
       1, {"[headers-unreachable] <prefix>/include/toy/", "hold no header"}, {}, {}, {}};
@@ -281,6 +286,9 @@ std::map<std::string, Case> cases() {
       with_extra(extra + "install(TARGETS extra DESTINATION lib/toy)\n"), 1, {"[library-not-found] <prefix>/lib", "installed as <prefix>/lib/toy/libextra.so.3"}, {"undefined-symbols"}, {}, {}};
   c["healthy_shared_in_folder"] = {
       with_extra(extra + "install(TARGETS extra DESTINATION lib/toy)\nset_target_properties(toy PROPERTIES INSTALL_RPATH $ORIGIN/toy:$ORIGIN/../lib/toy)\n"), 0, {"Nothing found"}, {"Notes", "Not checked"}, {}, {}};
+  const Files old_folder = with_extra(extra + "install(TARGETS extra DESTINATION lib/toy)\nset_target_properties(toy PROPERTIES INSTALL_RPATH ${CMAKE_INSTALL_PREFIX}/lib/toy)\n");
+  c["shared_library_in_old_prefix"] = {old_folder, 1, {"[fixed-prefix] <prefix>/lib", "finds libextra.so.3 only"}, {"library-not-found"}, {}, {}};
+  c["shared_library_in_old_prefix_allowed"] = {old_folder, 0, {"[fixed-prefix] <prefix>/lib"}, {"library-not-found", "Findings"}, {"--allow-fixed-prefix"}, {}};
   c["shared_library_not_linked"] = {
       with_extra("add_library(extra SHARED extra.cpp)\ninstall(TARGETS extra)\n"), 1, {"[undefined-symbols] target toy::toy", "is a shared library", "extra()"}, {}, {}, {}};
   c["shared_library_not_linked_below"] = {

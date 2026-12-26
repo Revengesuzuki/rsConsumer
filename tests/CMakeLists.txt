@@ -41,6 +41,7 @@ endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   # What GNU's linker and ar do.
   list(APPEND some_systems thin_archive shared_library_left_behind shared_library_in_folder healthy_shared_in_folder
+    shared_library_in_old_prefix shared_library_in_old_prefix_allowed
     shared_library_not_linked shared_library_not_linked_below dependency_of_a_dependency)
 endif()
 # The compilers that CMake can build modules with. It needs Ninja for that.
@@ -83,7 +84,7 @@ foreach(name IN ITEMS ${some_systems}
     macros_of_six_targets precompiled_header_forgotten headers_alone_lack_a_macro old_prefix_in_config
     find_modules_not_installed find_module_not_installed_quiet find_module_without_path component_unknown_and_optional_module
     library_file_gone library_file_misspelled mistake_in_linked_target mistakes_in_two_targets
-    mistake_in_another_package headers_in_another_include_dir
+    mistake_in_another_package dependency_in_expression headers_in_another_include_dir
     include_dir_without_headers relative_prefix_path relative_package_dir prefix_relative prefix_inner_folder
     options c_compiler_missing short_timeout unknown_generator keep
     headers_alone prefix_mode prefix_with_space source_untouched)

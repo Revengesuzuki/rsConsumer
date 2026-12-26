@@ -133,6 +133,8 @@ int main() {
 
   CHECK((targets_not_found("  The link interface of target \"A::a\" contains:\n\n    B::b\n\n  but the target was not\n  found.") == V{"B::b"}));
 
+  CHECK((targets_not_found("  Error evaluating generator expression:\n\n    $<TARGET_PROPERTY:A::a,TYPE>\n\n  Target \"A::a\" not found.\n") == V{"A::a"}));
+
   Report r;
   r.usable = {"a::a"};
   r.add({Level::Error, "k", "s\"\\", "50%\nline", {"bad \xff\xc3 byte \xc3\xa7", "\x01"}});
