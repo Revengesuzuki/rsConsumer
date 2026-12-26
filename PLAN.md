@@ -196,6 +196,16 @@ Done: 49 small packages for `external-header`, shared libraries with several con
 - If the library has only headers, no source file shows what they need, so the file stays "not checked".
 - Shared libraries with several configurations made no mistakes in 11 packages.
 
+## State on 26 December 2026, version 0.3.9
+
+Done: 142 small packages for places where rules meet: header-only libraries with a dependency, packages with several export sets, and dependencies that the config file finds only for a component. The expected answer was written down before each run. Version 0.3.8 gave another answer for 74 of them. In ten the expectation was wrong and the program was right. The others were false alarms, wrong advice or a missed problem, often the same one several times. They were run with GCC and Clang, and with CMake 3.20, 3.28 and 4.2.
+
+- If a target lacks another one, the consumer is built once more and also looks for every package that the installed CMake files name, conditions or not. If that helps and the package reads components, the target is "not checked". If it does not read components, it stays a finding, because no consumer can know the condition.
+- What a target that was not loaded would give to consumers is read from its exported file. The headers are tried with that too. It can only take an alarm away or lead to more headers, because a header is broken only if no target makes it work.
+- Only the source files of libraries that a consumer could link to show which folder of a dependency a header needs.
+- A header that needs another target's folder is a note, because no random sample has shown how often that is on purpose.
+- If `--components` names one component and the package needs a second one for it, the answer stays "not checked". Some packages expect the user to name both.
+
 ## What 1.0.0 needs
 
 1.0.0 promises that the exit codes, the names of the findings, the inputs and outputs of the action and `format` 1 of the JSON file stay as they are.
@@ -210,7 +220,7 @@ Done: 49 small packages for `external-header`, shared libraries with several con
 
 Without the sample, the last release on 23 January is a 0.x version, and the README goes on saying that the newer versions were tried on no real library.
 
-Next: until 20 January, more small packages where rules meet: a header-only library with a dependency, packages with several export sets, and dependencies that the config file finds only for a component. From 21 January only checks and bug fixes.
+Next: until 20 January, more small packages where rules meet: C libraries and libraries with C and C++ headers, packages that find their dependencies with pkg-config, and `--shared-and-static` with components. From 21 January only checks and bug fixes.
 
 ## Build and layout
 

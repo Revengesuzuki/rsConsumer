@@ -1,5 +1,22 @@
 # Changes
 
+## 0.3.9
+
+False alarms that are gone. Most of them were about packages with components, if the check was made without `--components`:
+
+- `forgotten-dependency` for a target if the config file looks for its dependency only when a component is asked for. It is under "Not checked" now, as `needs-components`, and the headers are checked with the dependency.
+- `missing-header` for a header of a component that was not loaded, if it includes a file of a dependency. Version 0.3.8 brought this one.
+- `needs-author-flags`, `missing-header` and `headers-unreachable` if the macro or the include folder comes from a target that was not loaded. The same findings also stood next to a real one about a target that does not build.
+- `undefined-symbols` if the library of a component that was not loaded defines the rest. This is a note.
+
+Problem that was missed: a header that includes a header of another target, if each target has its own include folder and the first does not link to the second. This is a `missing-header` note.
+
+Also changed:
+
+- `forgotten-dependency` says so if the target is in another exported file of the package or in another package of the prefix, and which file has to be included first or which package has to be looked for. Before, it always asked for a `find_dependency()` call.
+- It also says so if the mistake is in a dependency, or if the package looks for the target only under a condition that is not met.
+- No `left-behind` note about a header that a `missing-header` finding has already named.
+
 ## 0.3.8
 
 Problem that was missed: `missing-header` if an installed header includes a file of a dependency, and the library links to that dependency as `PRIVATE`. The library's own build finds the file, and no consumer does. It was reported as not checked, as if the dependency were not on this machine. It still is not checked if only a test or a tool of the project includes the header, or if you have named the folder in `CMAKE_CXX_FLAGS`.
