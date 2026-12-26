@@ -158,6 +158,17 @@ int main() {
   CHECK(plain_name("int __cdecl foo<int>(int)") == "foo");
   CHECK(plain_name("bar") == "bar");
   CHECK(plain_name("vtable for a::Foo") == "vtable for a::Foo");
+  CHECK(plain_name("a::name[abi:cxx11](int)") == "name");
+  CHECK(plain_name("std::ostream& a::operator<< <int>(std::ostream&, a::B<int> const&)") == "operator<<");
+  CHECK(plain_name("a::B::operator()(int) const") == "operator()");
+  CHECK(plain_name("a::B::operator bool() const") == "bool");
+  CHECK(plain_name("my_operator(int)") == "my_operator");
+  CHECK(outer_scope("std::ostream& a::operator<< <int>(std::ostream&, a::B<int> const&)") == "a");
+  CHECK(outer_scope("void __cdecl a::b::foo(class c::D &)") == "a");
+  CHECK(outer_scope("char const *const a::text") == "a");
+  CHECK(outer_scope("foo(a::b)").empty());
+  CHECK(has_word("a.h core.h", "core.h"));
+  CHECK(!has_word("a.h score.h core.hpp", "core.h"));
 
   CHECK(private_header("foo/detail/x.h"));
   CHECK(private_header("foo/_impl/x.h"));

@@ -35,6 +35,15 @@ unset(CMAKE_REQUIRED_FLAGS)
 if(have_coverage AND NOT MSVC)
   list(APPEND some_systems healthy_coverage healthy_coverage_release)
 endif()
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  list(APPEND some_systems private_library_forgotten_lto)
+endif()
+# The compilers that CMake can build modules with. It needs Ninja for that.
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.28 AND ninja AND
+    (MSVC OR (CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 14) OR
+     (CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND CMAKE_CXX_COMPILER_CLANG_SCAN_DEPS)))
+  list(APPEND some_systems healthy_module_file_set module_file_set_needs_missing_header)
+endif()
 foreach(name IN ITEMS ${some_systems}
     healthy healthy_static_dependency healthy_header_only healthy_components
     healthy_overwrites_dir healthy_install_code healthy_unreached_umbrella
@@ -63,6 +72,9 @@ foreach(name IN ITEMS ${some_systems}
     component_named component_unknown component_unknown_no_default component_broken
     package_without_components nobody_knows_components prefix_two_builds prefix_two_versions odd_temp_folder
     healthy_letters letters_missing_header
+    private_library_with_namesakes hooks_with_odd_names split_library_in_three
+    documented_header_in_longer_name documented_headers_of_options documented_header_at_another_path header_renamed
+    paths_that_do_no_harm include_leak_in_other_files module_in_cpp_file
     options c_compiler_missing short_timeout unknown_generator keep
     headers_alone prefix_mode prefix_with_space source_untouched)
   add_test(NAME case.${name} COMMAND cases $<TARGET_FILE:rsconsumer> ${name})
