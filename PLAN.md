@@ -238,11 +238,11 @@ One run on Windows and macOS, on 27 December: everything passed except `macro_fo
 
 ## After 0.3.11, not released yet
 
-Done: the three gaps that 20 packages which wrap another one had shown, then 56 small packages for config files made for the build folder, packages that bring a dependency along, installs with components, and dependencies fetched with `FetchContent`. The expected answer was written down before each run. The code from before gave another answer for 14 of the first 29. Of the other 27, two of my expectations were wrong, and four answers were right but did not say that a component had been left out, and one note was not needed. They were run with GCC and Clang, and with CMake 3.20, 3.28 and 4.5. Ten more for `--shared-and-static` with components, and six of these packages again with `--prefix`, showed no new mistake with GCC and CMake 3.28.
+Done: the three gaps that 20 packages which wrap another one had shown, then 56 small packages for config files made for the build folder, packages that bring a dependency along, installs with components, and dependencies fetched with `FetchContent`. The expected answer was written down before each run. The code from before gave another answer for 14 of the first 29. Of the other 27, two of my expectations were wrong, and four answers were right but did not say that a component had been left out, and one note was not needed. They were run with GCC and Clang, and with CMake 3.20, 3.28 and 4.5. Ten more for `--shared-and-static` with components, and six of these packages again with `--prefix`, showed no new mistake with GCC and CMake 3.28. The last twelve were for `EXCLUDE_FROM_ALL` in subfolders and for packages that bring others along and have components. They showed two mistakes in the new rules, and one more in an answer that I had expected wrongly myself.
 
 - If consumers get only include folders of the source or build folder, that path is the mistake. The headers are "not checked" then.
 - `ext_DIR` and `ext_ROOT` with a full path outside of the package are a note and not a finding, because `find_package` goes on looking if nothing is there. A full path after `HINTS` or in `CMAKE_PREFIX_PATH` does no harm and is not mentioned.
-- A package that find_package does not find is a note if another installed package says where it is and loads. If that one only looks for it and gets along without it, it stays a finding.
+- A package that find_package does not find is a note if another installed package says where it is and loads, or refuses only because no component was named. If that one only looks for it and gets along without it, it stays a finding.
 - A finding stays a finding if the missing file belongs to a component with `EXCLUDE_FROM_ALL`. A plain `cmake --install` gives consumers a broken package. The component is named under "Not checked".
 
 The test that found nothing with Visual Studio's compiler has the line `TOY_INT new;` in a C header. The log shows only that there was no finding, and no Visual Studio is at hand here, so this is a guess: with `/w`, the compiler may take that line for C++, because a missing type is a warning there (C4430) that is only treated as an error, and `new` is also a word that can follow a member. The header would then compile as C++, and nothing is missing. The healthy C header passed, so compiling as C works. `macro_forgotten_in_c_header` now has an array with a size from the macro, which no compiler accepts without it. It runs with Visual Studio's compiler again, also with project files. The old header is `type_forgotten_in_c_header`, for the other compilers only. The next run on Windows shows if the guess is right. Until then the README keeps the limit.
@@ -261,7 +261,7 @@ The test that found nothing with Visual Studio's compiler has the line `TOY_INT 
 
 Without the sample, the last release on 23 January is a 0.x version, and the README goes on saying that the newer versions were tried on no real library.
 
-Next: until 20 January, more small packages where rules meet (packages that bring others along and have components, `EXCLUDE_FROM_ALL` in subfolders, several of the notes in one package), then a run on Windows and macOS and the next release. From 21 January only checks and bug fixes.
+Next: until 20 January, more small packages where rules meet (several of the notes in one package, bundled packages with a version file, header-only libraries in several components), then a run on Windows and macOS and the next release. From 21 January only checks and bug fixes.
 
 ## Build and layout
 

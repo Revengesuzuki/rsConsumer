@@ -4,9 +4,13 @@
 
 False alarms that are gone:
 
-- `config-not-found` for a package that another installed one brings along and finds itself, with `ext_DIR`, `ext_ROOT`, `PATHS`, `HINTS` or `include()`. It is a note.
+- `config-not-found` for a package that another installed one brings along and finds itself, with `ext_DIR`, `ext_ROOT`, `CMAKE_PREFIX_PATH`, `PATHS`, `HINTS` or `include()`. It is a note.
 - `headers-unreachable` next to the real finding, if consumers get an include folder of the source or build folder. The headers are under "Not checked".
 - A `left-behind` note for a header that belongs to a component with `EXCLUDE_FROM_ALL`.
+
+Problems that were missed:
+
+- The `left-behind` note for a header, if others in its folder belong to such a component.
 
 New:
 
