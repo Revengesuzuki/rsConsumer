@@ -1,4 +1,4 @@
-# rsConsumer
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/images/art/banner-light.webp"><img width="100%" src="docs/images/art/banner-dark.webp" alt="rsConsumer. A tin labelled lib. Its ring pull has broken off."></picture>
 
 Your library builds and installs. Can anyone else use it?
 
@@ -20,6 +20,8 @@ That library compiled and installed without a warning. The first person to write
 
 rsConsumer is a command line tool for C++ libraries that install a CMake package. It installs the library in a temporary folder, plays the part of that first person, and exits with 1 if something is wrong. You do not have to change the library or write a test project.
 
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/images/art/how-light.webp"><img width="100%" src="docs/images/art/how-dark.webp" alt="Three steps. Your library is installed. A small project tries to use it. You see what the next person would run into."></picture>
+
 ## What happens to your library
 
 1. The source is copied to a temporary folder, then configured, built and installed there. CMake configures it only once, in an empty build folder. A second run can hide a mistake, because values from the first run are still in the cache.
@@ -33,6 +35,8 @@ rsConsumer is a command line tool for C++ libraries that install a CMake package
 Your source folder is only read. Building a project runs whatever its CMake files and install scripts contain, so check only code you would build anyway.
 
 ## Get it
+
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/images/art/install-light.webp"><img align="right" width="110" src="docs/images/art/install-dark.webp" alt=""></picture>
 
 You need CMake 3.20 or newer and a C++20 compiler, on Linux, macOS or Windows. The small projects need a C compiler too.
 
@@ -72,6 +76,8 @@ To check a static and a shared build in one go, add `--shared-and-static`. It bu
 
 ## In GitHub Actions
 
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/images/art/action-light.webp"><img align="right" width="110" src="docs/images/art/action-dark.webp" alt=""></picture>
+
 ```yaml
 - uses: actions/checkout@v5
 - uses: Revengesuzuki/rsConsumer@v0.3.11
@@ -83,6 +89,8 @@ To check a static and a shared build in one go, add `--shared-and-static`. It bu
 ```
 
 Both inputs take one argument per line. Findings appear as annotations on the run and fail the job. Set `fail: false` to only show them. The job still fails if there is no result. Install the library's own dependencies in an earlier step. The outputs `exit-code` and `json` are there for later steps.
+
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/images/art/divider-light.webp"><img width="100%" src="docs/images/art/divider-dark.webp" alt=""></picture>
 
 ## What it reports
 
@@ -133,7 +141,11 @@ Exit code 0 means nothing was found in the targets that were tried. Exit code 2 
 | `headers_followed` | Number of installed headers whose `#include` lines were followed |
 | `results` | A list. `level` is `finding`, `note` or `not-checked`, `kind` is the name in brackets in the normal output, and `subject`, `message` and `evidence` hold its text |
 
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/images/art/divider-light.webp"><img width="100%" src="docs/images/art/divider-dark.webp" alt=""></picture>
+
 ## Tried on real projects
+
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/images/art/measured-light.webp"><img align="right" width="110" src="docs/images/art/measured-dark.webp" alt=""></picture>
 
 Seven random samples of C++ projects were checked on Linux with GCC 13. The first three come from one public list, the next two from the ports of vcpkg, without the projects of the first list. The last two were drawn from both together, so some of their projects were in earlier samples too. Compiler optimization was off to save time, and tests and examples were off in the first, sixth and seventh sample. In the last two, options with INSTALL in their name were turned on.
 
@@ -195,6 +207,8 @@ CMake's own [VERIFY_INTERFACE_HEADER_SETS](https://cmake.org/cmake/help/latest/p
 
 ## Limits
 
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/images/art/limits-light.webp"><img align="right" width="110" src="docs/images/art/limits-dark.webp" alt=""></picture>
+
 - Headers are checked with GCC, Clang and Visual Studio's compiler, and with the Makefiles, Ninja, Ninja Multi-Config and Visual Studio generators. `-G` accepts no other generator. NMake and clang-cl have not been tried.
 - Only the folder you name is copied. A library that needs files from outside of it, for example through a symbolic link, does not build here, and there is no result.
 - No small project imports a C++20 module. CMake compiles the module files of a target that exports them in a `FILE_SET`. Of other installed module files, only the `#include` lines are followed. A module file that was left out of the install is not noticed.
@@ -209,5 +223,7 @@ CMake's own [VERIFY_INTERFACE_HEADER_SETS](https://cmake.org/cmake/help/latest/p
 - The install step is refused if one of CMake's install rules writes outside the temporary folder. Custom install scripts are not inspected.
 
 ## License
+
+<picture><source media="(prefers-color-scheme: light)" srcset="docs/images/art/license-light.webp"><img align="right" width="110" src="docs/images/art/license-dark.webp" alt=""></picture>
 
 GPL-3.0-or-later, Copyright (C) 2026 Revengesuzuki. Keep the [NOTICE](NOTICE) file in copies and changed versions.
