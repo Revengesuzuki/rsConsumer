@@ -146,6 +146,7 @@ Done: 111 small packages for five situations that the samples hardly contain, wi
 - `--package` also builds against dependencies of the package that are in the same prefix, because the package loads them. That was already so.
 - A temporary folder with `[`, `;`, `$` and the like gives no result. CMake's own exported files fail there.
 - On Windows a manifest asks for UTF-8. Without it, a letter such as `ğ` in the path of the temporary folder stopped the program. The tests have a folder with such letters. With MinGW they are letters that western Windows knows, because its assembler cannot open other paths.
+- Visual Studio's compiler writes paths in the code page of the system and changes letters that it lacks. So a path in its messages is compared letter by letter only where the letters are ASCII. A run on Windows showed this, wine had not.
 - The tests also pass with Ninja Multi-Config as the generator of all of them, on Linux.
 
 Next, in this order:
