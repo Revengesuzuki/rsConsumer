@@ -75,6 +75,8 @@ foreach(name IN ITEMS ${some_systems}
     private_library_with_namesakes hooks_with_odd_names split_library_in_three
     documented_header_in_longer_name documented_headers_of_options documented_header_at_another_path header_renamed
     paths_that_do_no_harm include_leak_in_other_files module_in_cpp_file
+    macros_of_six_targets precompiled_header_forgotten headers_alone_lack_a_macro old_prefix_in_config
+    find_modules_not_installed find_module_not_installed_quiet find_module_without_path component_unknown_and_optional_module
     options c_compiler_missing short_timeout unknown_generator keep
     headers_alone prefix_mode prefix_with_space source_untouched)
   add_test(NAME case.${name} COMMAND cases $<TARGET_FILE:rsconsumer> ${name})
