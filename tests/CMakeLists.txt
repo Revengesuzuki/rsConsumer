@@ -58,6 +58,8 @@ foreach(name IN ITEMS ${some_systems}
     external_header adapter_same_name absolute_destination install_option_off no_package broken_build
     config_reads_build_folder folder_outside_the_package components_not_given package_without_targets
     target_does_not_build target_only_on_request helper_config_file
+    library_gone_from_components_folder component_never_loaded optional_dependency_and_error dependency_not_here_by_hand
+    header_refuses_users header_alone_refuses_users header_asks_for_macro
     component_named component_unknown component_unknown_no_default component_broken
     package_without_components nobody_knows_components prefix_two_builds prefix_two_versions odd_temp_folder
     healthy_letters letters_missing_header

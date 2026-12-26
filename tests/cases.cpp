@@ -606,6 +606,36 @@ std::map<std::string, Case> cases() {
   c["nobody_knows_components"] = {second, 0, {"Nothing found in 1 target.", "[component-not-found]"}, {"Findings"},
                                   {"--package", "util", "--components", "core"}, {}};
 
+  // The word in the path or in the name of the package has nothing to say.
+  c["library_gone_from_components_folder"] = {
+      toy_with({{"CMakeLists.txt", kHead + kStatic + kInstall + kInstallConfig +
+                                       "install(CODE \"file(GLOB gone \\\"\\${CMAKE_INSTALL_PREFIX}/lib/*toy.*\\\")\nfile(REMOVE \\${gone})\")\n"}}),
+      1, {"[package-broken] find_package(toy)"}, {}, {}, {}};
+  c["component_never_loaded"] = {
+      toy_with({{"CMakeLists.txt", kHead + kStatic + "add_library(extra INTERFACE)\ninstall(TARGETS extra EXPORT extraTargets)\n"
+                                       "install(EXPORT extraTargets NAMESPACE toy:: DESTINATION lib/cmake/toy)\n" + kInstall + kInstallConfig}}),
+      0, {"Notes", "[targets-not-included] toy::extra", "extraTargets.cmake"}, {"Findings", "Not checked"}, {}, {}};
+  // CMake also says that it did not find an optional package.
+  c["optional_dependency_and_error"] = {
+      toy_with({{"toyConfig.cmake", "find_package(NoSuchThing)\ninclude(\"${CMAKE_CURRENT_LIST_DIR}/nope.cmake\")\n" + kConfig}}),
+      1, {"[package-broken] find_package(toy)", "nope.cmake"}, {"dependency-not-here"}, {}, {}};
+  c["dependency_not_here_by_hand"] = {
+      toy_with({{"toyConfig.cmake", "find_package(NoSuchThing)\nif(NOT NoSuchThing_FOUND)\n  set(toy_FOUND 0)\n  return()\nendif()\n" + kConfig}}),
+      2, {"[dependency-not-here]", "NoSuchThing"}, {"Findings"}, {}, {}};
+  // A header can say itself that it is not for users.
+  const std::string define = "target_compile_definitions(toy PRIVATE TOY_BUILDING=1)\n";
+  c["header_refuses_users"] = {
+      toy_with({{"CMakeLists.txt", kHead + kStatic + define + kInstall + kInstallConfig},
+                {"include/toy/inside.h", "#pragma once\n#ifndef TOY_BUILDING\n#error \"only the library itself includes this header\"\n#endif\n"}}),
+      0, {"Notes", "[needs-author-flags] #include <toy/inside.h>"}, {"Findings"}, {}, {}};
+  c["header_alone_refuses_users"] = {
+      toy_with({{"include/toy/inside.h", "#pragma once\n#ifndef TOY_H\n#error \"include toy.h instead\"\n#endif\n"}}),
+      0, {"[header-not-standalone] #include <toy/inside.h>", "stops with its own #error"}, {"Findings"}, {"--headers"}, {}};
+  c["header_asks_for_macro"] = {
+      toy_with({{"CMakeLists.txt", kHead + kStatic + define + kInstall + kInstallConfig},
+                {"include/toy/inside.h", "#pragma once\n#ifndef TOY_BUILDING\n#error \"TOY_BUILDING is not defined\"\n#endif\n"}}),
+      1, {"[needs-author-flags] #include <toy/inside.h>", "-DTOY_BUILDING=1"}, {}, {}, {}};
+
   // Several configurations in one build folder, and only one of them counts.
   const std::vector<std::string> multi{"-G", "Ninja Multi-Config"};
   auto debug = multi;
@@ -717,7 +747,7 @@ static int run_case(int argc, char** argv) {
   const Case& c = it->second;
 
   fs::path dir = make_temp_folder(fs::canonical(fs::temp_directory_path()));
-  if (std::string more = name == "prefix_with_space" ? " with space" : name == "odd_temp_folder" ? " [1]" : contains(name, "letters") ? kLetters : ""; !more.empty()) {
+  if (std::string more = name == "prefix_with_space" ? " with space" : name == "library_gone_from_components_folder" ? " components" : name == "odd_temp_folder" ? " [1]" : contains(name, "letters") ? kLetters : ""; !more.empty()) {
     fs::rename(dir, dir.string() + more);
     dir += more;
   }
