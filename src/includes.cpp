@@ -382,30 +382,80 @@ void check_author_flags(const Workspace& ws, const CompileCommands& commands, Re
   }
 }
 
-std::string plain_name(const std::string& symbol) {
-  if (contains(symbol, " for ")) return symbol;  // "vtable for Foo" is not something users write
-  std::string name;
+namespace {
+
+// Where the sign of an operator such as operator<< starts, or npos. Those with
+// a word instead, such as operator bool, count as ordinary names.
+size_t operator_sign(const std::string& name) {
+  const size_t at = name.find("operator");
+  if (at == name.npos || (at > 0 && name_char(name[at - 1])) || at + 8 >= name.size()) return name.npos;
+  return contains("+-*/%^&|~!=<>,[(", name.substr(at + 8, 1)) ? at + 8 : name.npos;
+}
+
+// "int a::b<int>::foo<int>(int)" is a::b::foo.
+std::string qualified_name(const std::string& symbol) {
+  std::string name = symbol, sign;
+  if (const size_t at = operator_sign(symbol); at != symbol.npos) {
+    const size_t end = symbol.compare(at, 2, "()") == 0 ? at + 2 : symbol.find_first_of(" (", at);
+    sign = symbol.substr(at, end - at);
+    name = symbol.substr(0, at);
+  }
+  std::string out;
   int depth = 0;
-  for (char c : symbol) {
+  for (char c : name) {
     if (c == '(' && depth == 0) break;
     if (c == '<') ++depth;
-    if (depth == 0) name += c;
+    if (depth == 0) out += c;
     if (c == '>' && depth > 0) --depth;
   }
+  if (const size_t tag = out.find("[abi:"); tag != out.npos) out.erase(tag);  // GCC, for std::string as the result
   // MSVC and templates put the return type in front.
-  if (size_t at = name.find_last_of(": *&"); at != name.npos) name.erase(0, at + 1);
+  if (const size_t at = out.find_last_of(" *&"); at != out.npos) out.erase(0, at + 1);
+  return out + sign;
+}
+
+// operator << (, with or without the spaces.
+bool declares_operator(const std::string& text, const std::string& sign) {
+  for (size_t at = 0; (at = text.find("operator", at)) != text.npos;) {
+    at = text.find_first_not_of(" \t\n", at + 8);
+    if (at == text.npos || text.compare(at, sign.size(), sign) != 0) continue;
+    const size_t next = text.find_first_not_of(" \t\n", at + sign.size());
+    if (next != text.npos && text[next] == '(') return true;
+  }
+  return false;
+}
+
+}  // namespace
+
+std::string plain_name(const std::string& symbol) {
+  if (contains(symbol, " for ")) return symbol;  // "vtable for Foo" is not something users write
+  std::string name = qualified_name(symbol);
+  if (const size_t at = operator_sign(name); at != name.npos) return name.substr(at - 8);
+  if (size_t at = name.rfind(':'); at != name.npos) name.erase(0, at + 1);
   return name;
 }
 
-bool named_in_headers(const Workspace& ws, const std::string& symbol) {
-  const std::string name = plain_name(symbol);
+std::string outer_scope(const std::string& symbol) {
+  const std::string name = qualified_name(symbol);
+  const size_t end = name.find("::");
+  return end == name.npos || contains(symbol, " for ") ? std::string() : name.substr(0, end);
+}
+
+bool named_in_headers(const Workspace& ws, const CompileCommands& commands, const std::string& symbol) {
+  const std::string name = plain_name(symbol), scope = outer_scope(symbol);
   if (name.empty()) return false;
-  auto word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
+  const size_t sign = operator_sign(name);
+  // Another library can have a function of the same name. Then the headers do
+  // not mention its namespace.
+  bool declared = false, scoped = scope.empty();
+  for (const auto& c : commands)  // namespace TOY_NAMESPACE, with -DTOY_NAMESPACE=toy
+    for (const auto& a : c) scoped = scoped || ((a.starts_with("-D") || a.starts_with("/D")) && has_word(a, scope));
   for (const auto& p : list_files(ws.prefix())) {
     if (!main_header(p)) continue;
     const std::string text = read_file(p);
-    for (size_t at = 0; (at = text.find(name, at)) != text.npos; at += name.size())
-      if ((at == 0 || !word(text[at - 1])) && (at + name.size() == text.size() || !word(text[at + name.size()]))) return true;
+    declared = declared || (sign == name.npos ? has_word(text, name) : declares_operator(text, name.substr(sign)));
+    scoped = scoped || has_word(text, scope);
+    if (declared && scoped) return true;
   }
   return false;
 }

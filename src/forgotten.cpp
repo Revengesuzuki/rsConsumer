@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <algorithm>
 #include <map>
+#include <set>
 
 #include "commands.h"
 #include "includes.h"
@@ -22,7 +23,28 @@ struct SourceHeaders {
   std::map<fs::path, Count> roots;
   std::string cmake;  // the text of all CMake files
 
-  bool named(const fs::path& header) const { return contains(cmake, header.filename().generic_string()); }
+  bool named(const fs::path& header) const {
+    if (has_word(cmake, header.filename().generic_string())) return true;
+    // foreach(name toy net) with ${name}.h
+    return contains(cmake, "}" + header.extension().generic_string()) && has_argument(header.stem().generic_string());
+  }
+
+  // True if a CMake file mentions the folder of the header and nothing from
+  // that folder was installed. It may belong to an option that is off.
+  bool folder_is_off(const fs::path& header) const {
+    const fs::path folder = header.parent_path();
+    if (folder.empty() || folders.at(folder).found) return false;
+    const fs::path above = folder.parent_path().filename();
+    return has_argument((above / folder.filename()).generic_string());
+  }
+
+  // True if name is an argument of a command, or some whole parts of a path.
+  bool has_argument(const std::string& name) const {
+    auto border = [&](size_t i) { return i >= cmake.size() || contains(" \t\r\n()\";/", cmake.substr(i, 1)); };
+    for (size_t at = 0; (at = cmake.find(name, at)) != cmake.npos; ++at)
+      if ((at == 0 || border(at - 1)) && border(at + name.size())) return true;
+    return false;
+  }
 
   size_t installed_below(const fs::path& folder) const {
     size_t n = 0;
@@ -59,7 +81,16 @@ SourceHeaders compare_headers(const Workspace& ws, const CompileCommands& comman
       installed[p.filename().generic_string()].emplace_back(p, p.lexically_relative(d).generic_string());
 
   SourceHeaders out;
-  for (const auto& p : list_files(ws.source_now())) {
+  const auto files = list_files(ws.source_now());
+  std::set<std::string> names;
+  for (const auto& p : files) names.insert(p.filename().generic_string());
+  std::set<std::string> renamed;  // the text of headers that have another name in the source
+  for (const auto& [name, places] : installed)
+    if (!names.count(name))
+      for (const auto& [file, below] : places)
+        if (main_header(file)) renamed.insert(read_file(file));
+
+  for (const auto& p : files) {
     const fs::path rel = p.lexically_relative(ws.source_now());
     if (rel.generic_string().starts_with(".git/")) continue;
     if (p.extension() == ".cmake" || p.filename() == "CMakeLists.txt") out.cmake += read_file(p) + "\n";
@@ -77,7 +108,7 @@ SourceHeaders compare_headers(const Workspace& ws, const CompileCommands& comman
           out.roots.try_emplace(rel.parent_path());
         }
       }
-    out.headers.emplace(rel, found);
+    out.headers.emplace(rel, found || (!renamed.empty() && renamed.count(read_file(p))));
   }
   for (const auto& [header, found] : out.headers) {
     ++(found ? out.folders[header.parent_path()].found : out.folders[header.parent_path()].missing);
@@ -97,8 +128,10 @@ std::vector<std::string> included_names(const std::string& text) {
 std::vector<std::string> quoted_includes(std::string text) {
   for (const auto& [from, to] : {std::pair{"&lt;", "<"}, {"&gt;", ">"}, {"&quot;", "\""}}) text = replace_all(std::move(text), from, to);
   std::vector<std::string> out;
-  for (size_t at = 0; (at = text.find("#include", at)) != text.npos;) {
-    at = text.find_first_not_of(" \t", at + 8);
+  for (size_t at = 0; (at = text.find('#', at)) != text.npos;) {
+    at = text.find_first_not_of(" \t", at + 1);
+    if (at == text.npos || text.compare(at, 7, "include") != 0) continue;
+    at = text.find_first_not_of(" \t", at + 7);
     if (at == text.npos || (text[at] != '<' && text[at] != '"')) continue;
     const size_t end = text.find_first_of(text[at] == '<' ? ">\n" : "\"\n", at + 1);
     if (end != text.npos && text[end] != '\n' && end > at + 1) out.push_back(text.substr(at + 1, end - at - 1));
@@ -148,14 +181,24 @@ void check_documented_headers(const Workspace& ws, const CompileCommands& comman
     return Finding{level, "documented-header", "#include <" + name + ">",
                    "is what <source>/" + place + " tells users to write. The file exists as " + file + " but was not installed" + end, {}};
   };
-  std::vector<Finding> notes;
+  std::vector<Finding> notes, elsewhere;
   for (const auto& [name, source] : wanted) {
     const auto& [kind, place] = source;
     if (contains(name, "..") || found(name)) continue;
     // It may be installed below another folder, next to a namesake that is not.
-    bool done = std::any_of(all.headers.begin(), all.headers.end(), [&](const auto& h) {
+    const auto moved = std::find_if(all.headers.begin(), all.headers.end(), [&](const auto& h) {
       return h.second && same_or_below(h.first.generic_string(), name);
     });
+    bool done = moved != all.headers.end();
+    // <toy.h> can mean several files, but a folder in the name says which one.
+    if (done && kind != Example && contains(name, "/"))
+      for (const auto& p : list_files(ws.prefix()))
+        if (p.filename() == moved->first.filename() && read_file(p) == read_file(ws.source_now() / moved->first)) {
+          elsewhere.push_back({Level::Note, "documented-header", "#include <" + name + ">",
+                               "is what <source>/" + place + " tells users to write. The file is installed as <prefix>/" +
+                                   p.lexically_relative(ws.prefix()).generic_string() + ", and consumers do not find it by that name.", {}});
+          break;
+        }
     for (const auto& [rel, installed] : all.headers) {
       if (done) break;
       const std::string path = rel.generic_string();
@@ -170,7 +213,7 @@ void check_documented_headers(const Workspace& ws, const CompileCommands& comman
       // The header may belong to an option that is off. Then this is only a note.
       const Count near = all.folders.at(rel.parent_path());
       const bool exception = (near.found && near.missing <= near.found) || all.mostly_installed(rel);
-      const bool forgotten = kind == Readme && exception && !all.named(rel);
+      const bool forgotten = kind == Readme && exception && !all.named(rel) && !all.folder_is_off(rel);
       if (forgotten)
         report.add(finding(Level::Error, name, place, "<source>/" + path,
                            ", unlike others from the same folder. No CMake file mentions it."));
@@ -185,6 +228,10 @@ void check_documented_headers(const Workspace& ws, const CompileCommands& comman
         notes.push_back(finding(Level::Note, name, place, "<build>/" + (d / name).lexically_relative(ws.build_now()).generic_string(), "."));
         break;
       }
+  }
+  if (!elsewhere.empty()) {
+    if (elsewhere.size() > 1) elsewhere[0].message += " The same goes for " + std::to_string(elsewhere.size() - 1) + " more.";
+    report.add(std::move(elsewhere[0]));
   }
   if (notes.size() <= 2) {
     for (auto& n : notes) report.add(std::move(n));

@@ -39,9 +39,10 @@ class ConsumerLab {
   std::set<std::pair<std::string, int>> executed(const PackageConfig& pkg, bool hint);
 
   // One executable per target, all in one project. With whole, the executable
-  // links every object of a static library, needed or not.
+  // links every object of a static library, needed or not, and those of whole_too.
   std::vector<TargetBuild> build(const PackageConfig& pkg, const std::vector<std::string>& targets, bool hint,
-                                 bool whole = false, const std::vector<std::string>& extra = {});
+                                 bool whole = false, const std::vector<std::string>& extra = {},
+                                 const std::vector<std::string>& whole_too = {});
 
  private:
   fs::path new_project(const std::string& cmake, size_t sources);

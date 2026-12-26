@@ -20,6 +20,10 @@ bool main_header(const fs::path& p) {
 
 bool module_file(const fs::path& p) {
   std::string e = lower(p.extension().generic_string());
+  if (e == ".cpp" || e == ".cc" || e == ".cxx") {
+    const auto lines = split_lines(read_file(p));
+    return std::any_of(lines.begin(), lines.end(), [](const auto& l) { return l.starts_with("export module "); });
+  }
   return e == ".cppm" || e == ".ixx" || e == ".ccm" || e == ".cxxm" || e == ".c++m" || e == ".mxx" || e == ".mpp";
 }
 
