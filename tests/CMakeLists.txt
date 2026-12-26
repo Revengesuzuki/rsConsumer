@@ -91,6 +91,7 @@ foreach(name IN ITEMS ${some_systems}
     adapter_in_a_test_library dependency_in_user_flags private_dependency_in_unity_build
     dependency_in_expression headers_in_another_include_dir
     include_dir_without_headers relative_prefix_path relative_package_dir prefix_relative prefix_inner_folder
+    other_package_misspelled private_dependency_with_component pkg_config_module_not_here pkg_config_module_not_here_3_20 pkg_config_target_forgotten
     header_left_behind_and_needed module_of_a_component component_with_dependency component_with_macro component_with_macro_named component_forgets_macro
     component_gives_headers component_has_other_half components_with_one_macro dependency_of_a_component
     dependency_of_a_component_named dependency_under_a_condition headers_of_a_broken_target

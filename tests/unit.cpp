@@ -25,6 +25,10 @@ int main() {
   CHECK(mentions_path("set(X \"/a/src/x.h\")", "/a/src"));
   CHECK(!mentions_path("/a/src2/x.h", "/a/src"));
   CHECK(mentions_path("/a/src2:/a/src", "/a/src"));
+  for (const char* name : {"liba.so", "liba.so.1", "/x/liba.so.1.2.3"}) CHECK(library_name(name) == "liba.so");
+  CHECK(library_name("liba.1.2.dylib") == "liba.dylib");
+  CHECK(library_name("liba-1.x.a") == "liba-1.x.a");
+  CHECK(library_name("a2.lib") == "a2.lib");
   CHECK(is_inside("/a/b/../b/c", "/a/b"));
   CHECK(!is_inside("/a/b/../c", "/a/b"));
   CHECK(!is_inside("/a/bc", "/a/b"));

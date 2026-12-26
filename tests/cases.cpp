@@ -1092,6 +1092,16 @@ std::map<std::string, Case> cases() {
   needs["toyConfig.cmake"] = "if(toy_FIND_COMPONENTS)\nendif()\n" + kConfig;
   c["headers_of_a_broken_target"] = {toy_with(needs), 1, {"[forgotten-dependency] target toy::net", "never finds it", "1 finding."}, {"needs-components"}, {}, {}};
 
+  // The module that a pkg-config call asks for is not on this machine.
+  c["pkg_config_module_not_here"] = {
+      toy_with({{"toyConfig.cmake", "message(FATAL_ERROR \"The following required packages were not found:\\n\\n - nosuch>=2\\n\")\n"}}),
+      2, {"[dependency-not-here] find_package(toy)", "asks for package nosuch, and"}, {"Findings"}, {}, {}};
+  c["pkg_config_module_not_here_3_20"] = c["pkg_config_module_not_here"];
+  c["pkg_config_module_not_here_3_20"].files["toyConfig.cmake"] = "message(STATUS \"Checking for module 'nosuch>=2'\")\nmessage(FATAL_ERROR \"A required package was not found\")\n";
+  c["pkg_config_target_forgotten"] = {
+      toy_with({{"CMakeLists.txt", kHead + "add_library(PkgConfig::EXT INTERFACE IMPORTED)\n" + kStatic + "target_link_libraries(toy PUBLIC PkgConfig::EXT)\n" + kInstall + kInstallConfig}}),
+      1, {"[forgotten-dependency] target toy::toy", "pkg_check_modules(EXT REQUIRED IMPORTED_TARGET ...)"}, {}, {}, {}};
+
   Files two_sets = toy_with({{"CMakeLists.txt", kHead + kStatic + net + net_set}, {"net.cpp", "int net() { return 3; }\n"},
                              {"toyConfig.cmake", "include(\"${CMAKE_CURRENT_LIST_DIR}/netTargets.cmake\")\n" + kConfig}});
   c["export_sets_in_wrong_order"] = {two_sets, 1, {"[forgotten-dependency] find_package(toy)", "need toy::toy. <prefix>/lib/cmake/toy/toyTargets.cmake defines it"}, {"find_dependency"}, {}, {}};
@@ -1102,6 +1112,15 @@ std::map<std::string, Case> cases() {
   two_sets["toyConfig.cmake"] = kConfig;
   two_sets["netConfig.cmake"] = "include(\"${CMAKE_CURRENT_LIST_DIR}/netTargets.cmake\")\n";
   c["other_package_not_looked_for"] = {two_sets, 1, {"[forgotten-dependency] find_package(net)", "a find_dependency(toy) call is probably missing"}, {}, {}, {}};
+
+  two_sets["netConfig.cmake"] = "include(\"${CMAKE_CURRENT_LIST_DIR}/../toyy/toyConfig.cmake\")\ninclude(\"${CMAKE_CURRENT_LIST_DIR}/netTargets.cmake\")\n";
+  c["other_package_misspelled"] = {two_sets, 1, {"[package-broken] find_package(net)", "../toyy/toyConfig.cmake"}, {"forgotten-dependency"}, {}, {}};
+  // A shared library with a version in its file name, and a target for a component.
+  c["private_dependency_with_component"] = {
+      toy_with({{"CMakeLists.txt", kHead + "set(CMAKE_WINDOWS_EXPORT_ALL_SYMBOLS ON)\n" + outside + replace_all(kStatic, "toy STATIC", "toy SHARED") +
+                                       "set_target_properties(toy PROPERTIES VERSION 1.2.3 SOVERSION 1)\ntarget_include_directories(toy PRIVATE ${EXT}/include)\n" + net + net_set},
+                {"toyConfig.cmake", on_request}, {"net.cpp", "int net() { return 3; }\n"}, {"include/toy/toy.h", asks}}),
+      1, {"[missing-header] #include <toy/toy.h>", "ext/include, but", "[targets-not-loaded] toy::net"}, {"external-header"}, {"--", "-DEXT=@SOURCE@/../ext"}, {}};
 
   // The mistake is in a dependency.
   c["dependency_forgets_its_own"] = {
