@@ -122,6 +122,7 @@ foreach(name IN ITEMS ${some_systems}
     dependency_at_a_full_path full_path_as_a_hint dependency_in_own_folder dependency_in_own_folder_included
     dependency_in_own_folder_not_loaded
     dependency_in_own_folder_by_prefix_path dependency_in_own_folder_asks_for_component component_next_to_a_forgotten_header
+    dependency_installed_too dependency_brought_along_too_old dependency_in_own_folder_too_old dependency_in_own_folder_with_version
     component_left_out component_with_everything_left_out component_with_a_header_left_out
     options c_compiler_missing short_timeout unknown_generator keep
     headers_alone prefix_mode prefix_with_space source_untouched)

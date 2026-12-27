@@ -1365,6 +1365,17 @@ std::map<std::string, Case> cases() {
                                                   {"Notes", "[config-not-found] find_package(ext)"}, {"Findings"}, {"--", "-Dext_DIR=ext"}, {}};
   c["dependency_in_own_folder_asks_for_component"] = {with_ext("if(NOT toy_FIND_COMPONENTS)\n  message(FATAL_ERROR \"name a component\")\nendif()\nset(ext_DIR \"${CMAKE_CURRENT_LIST_DIR}/ext\")\nfind_dependency(ext)\n", bundle), 0,
                                                       {"Notes", "[config-not-found] find_package(ext)", "[needs-components]"}, {"Findings"}, {"--", "-Dext_DIR=ext"}, {}};
+  // The library was built with a copy in another place. Consumers have the installed one.
+  c["dependency_installed_too"] = {with_ext("find_dependency(ext)\n", replace_all(bundle, "cmake/toy/ext", "cmake/ext")), 0, {"Nothing found in 2 targets."}, {"Notes", "Not checked"}, {"--", "-Dext_DIR=ext"}, {}};
+  // The package brings version 2.0 along and asks for 3.0.
+  const std::string is_2_0 = "set(PACKAGE_VERSION 2.0)\nif(PACKAGE_FIND_VERSION VERSION_GREATER 2.0)\n  set(PACKAGE_VERSION_COMPATIBLE FALSE)\nelse()\n  set(PACKAGE_VERSION_COMPATIBLE TRUE)\nendif()\n";
+  c["dependency_brought_along_too_old"] = {with_ext("find_dependency(ext 3.0)\n", replace_all(bundle, "cmake/toy/ext", "cmake/ext")), 1,
+                                           {"[package-broken] find_package(toy)", "<prefix>/lib/cmake/ext/extConfig.cmake", "1 finding."}, {"dependency-not-here", "config-not-found"}, {"--", "-Dext_DIR=ext"}, {}};
+  c["dependency_in_own_folder_too_old"] = {with_ext("set(ext_DIR \"${CMAKE_CURRENT_LIST_DIR}/ext\")\nfind_dependency(ext 3.0)\n", bundle), 1,
+                                           {"[package-broken] find_package(toy)", "1 finding.", "Notes", "[config-not-found] find_package(ext)"}, {"dependency-not-here"}, {"--", "-Dext_DIR=ext"}, {}};
+  for (const char* name : {"dependency_brought_along_too_old", "dependency_in_own_folder_too_old"}) c[name].files["ext/extConfigVersion.cmake"] = is_2_0;
+  c["dependency_in_own_folder_with_version"] = {c["dependency_in_own_folder_too_old"].files, 0, {"Notes", "[config-not-found] find_package(ext)"}, {"Findings", "Not checked"}, {"--", "-Dext_DIR=ext"}, {}};
+  c["dependency_in_own_folder_with_version"].files["toyConfig.cmake.in"] = replace_all(c["dependency_in_own_folder_too_old"].files["toyConfig.cmake.in"], "ext 3.0", "ext 1.5");
   c["dependency_in_own_folder_not_loaded"] = {with_ext("find_package(ext QUIET)\nif(NOT TARGET ext::ext)\n  " + an_ext + "endif()\n", bundle), 1, {"Findings", "[config-not-found] find_package(ext)"}, {},
                                               {"--", "-Dext_DIR=ext"}, {}};
   return c;
