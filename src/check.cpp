@@ -580,6 +580,23 @@ class Checker {
       }
     }
 
+    // Config files that work like a find module, without targets of their own.
+    const auto all = exported_targets(ws_.prefix());
+    const bool own = std::any_of(p.targets.begin(), p.targets.end(), [&](const auto& t) { return std::none_of(all.begin(), all.end(), [&](const auto& x) { return x.name == t.name; }); });
+    if (!own && moved.target_of_variables.empty() && exported_targets((ws_.prefix() / rel).parent_path()).empty() &&
+        !(p.library_variables.empty() && p.include_variables.empty())) {
+      moved.target_of_variables = p.library_variables.empty() ? p.include_variables.front().first : p.library_variables.front();
+      ws_.arrange(works);
+      if (Probe with = lab_.probe(here(moved, rel), names_, hint); with.found || !with.run.ok()) {
+        if (!with.found) {  // a target that nobody defines, for example
+          p.run = with.run;
+          p.targets.push_back({moved.target_of_variables, "INTERFACE_LIBRARY", {}, {}, {}, {}, {}, {}, {}});
+        } else {
+          p = std::move(with);
+        }
+      }
+    }
+
     tried_.emplace_back(moved.name, rel, p.config);
     if (works == Layout::Moved) loaded_.emplace_back(moved, hint);
     // Where the package loads now decides where its targets are built.
@@ -844,6 +861,7 @@ class Checker {
         if (!find_module_in_source(m).empty() && std::find(missing.begin(), missing.end(), m) == missing.end() &&
             !is_file(fs::path(cache_value(ws_.build_now(), "CMAKE_ROOT")) / "Modules" / ("Find" + m + ".cmake")))
           missing.push_back(m);
+    if (missing.empty() && searches_in_vain(moved, rel, failed.run)) return false;
     if (!missing.empty()) {
       const bool module = asks_pkg_config(text);
       for (const auto& m : missing) {
@@ -935,6 +953,109 @@ class Checker {
                          : "fails while loading " + relative(ws_, moved.file) + ".",
                  error_lines(ws_, failed.run)});
     return false;
+  }
+
+  // The names that find_library(variable NAMES a b HINTS ...) and the like look
+  // for in the CMake files next to the config file. The first one is the command.
+  std::vector<std::string> sought_by(const fs::path& config, const std::string& variable) const {
+    for (const auto& p : list_files(config.parent_path())) {
+      if (p.extension() != ".cmake") continue;
+      for (const auto& c : parse_cmake(read_file(p))) {
+        if ((c.name != "find_library" && c.name != "find_path" && c.name != "find_file" && c.name != "find_program") || c.args.size() < 2 || c.args[0] != variable) continue;
+        std::vector<std::string> out{c.name};
+        for (size_t i = 1; i < c.args.size(); ++i) {
+          const std::string& a = c.args[i];
+          if (a == "NAMES") continue;
+          if (a == "HINTS" || a == "PATHS" || a == "PATH_SUFFIXES" || a == "DOC" || a == "REQUIRED" || a == "ENV" || a == "VALIDATOR" || a == "REGISTRY_VIEW" || a.starts_with("NO_") || a == "NAMES_PER_DIR") break;
+          out.push_back(a);
+        }
+        return out;
+      }
+    }
+    return {};
+  }
+
+  // Why such a call does not find a file of the library itself, or an empty
+  // string if it can be somebody else's.
+  std::string own_file_sought(const std::vector<std::string>& sought, const std::string& package) const {
+    auto stem = [](const fs::path& p) {
+      std::string s = library_name(p);
+      s = s.substr(0, s.find_last_of('.'));
+      return s.starts_with("lib") ? s.substr(3) : s;
+    };
+    auto library = [](const fs::path& p) { return p.extension() == ".a" || p.extension() == ".so" || contains(p.filename().string(), ".so.") || p.extension() == ".dylib" || p.extension() == ".lib"; };
+    for (size_t i = 1; i < sought.size(); ++i) {
+      const std::string& n = sought[i];
+      if (sought[0] == "find_library") {
+        for (const auto& p : list_files(ws_.prefix()))
+          if (library(p) && (stem(p) == n || p.filename() == n)) return relative(ws_, p) + " is there, and the call does not look in that folder.";
+        if (ws_.own_prefix())
+          for (const auto& p : list_files(ws_.build_now()))
+            if (library(p) && (stem(p) == n || p.filename() == n)) return "The build makes " + p.filename().string() + ", and it was not installed.";
+        for (const auto& p : list_files(ws_.prefix()))
+          if (const std::string s = stem(p); library(p) && (letters_only(s) == letters_only(n) || (s.size() > 2 && n.size() + 2 >= s.size() && s.size() + 2 >= n.size() && (n.starts_with(s) || s.starts_with(n)))))
+            return "The installed library is " + relative(ws_, p) + ".";
+        if (n == package || part_of(n, package)) return "No library of that name was installed.";
+      } else if (sought[0] != "find_program") {
+        for (const auto& p : list_files(ws_.prefix()))
+          if (same_or_below(p.generic_string(), n)) return relative(ws_, p) + " is there, and the call does not look in that folder.";
+        if (ws_.own_prefix())
+          for (const auto& p : list_files(ws_.source_now()))
+            if (const fs::path rel = p.lexically_relative(ws_.source_now()); same_or_below(rel.generic_string(), n) && !third_party(rel))
+              return "<source>/" + rel.generic_string() + " was not installed.";
+        const fs::path first = *fs::path(n).begin();
+        if (lower(first.stem().string()) == lower(package)) return "No file of that name was installed.";
+      }
+    }
+    return {};
+  }
+
+  // find_package_handle_standard_args(toy ... TOY_LIBRARY EXT_LIBRARY) names the
+  // variables that find_library and the like left empty. Returns false if the
+  // package failed in another way.
+  bool searches_in_vain(const PackageConfig& moved, const fs::path& rel, const RunResult& failed) {
+    const std::string text = one_line(failed.output);
+    std::vector<std::string> variables;
+    if (const size_t at = text.find("Could NOT find " + moved.name + " (missing: "); at != text.npos) {
+      const size_t from = at + moved.name.size() + 26;
+      std::istringstream words(text.substr(from, text.find(')', from) - from));
+      for (std::string w; words >> w;) variables.push_back(w);
+    }
+    constexpr std::string_view key = "Could not find ";
+    for (size_t at = 0; (at = text.find(key, at)) != text.npos;) {
+      at += key.size();
+      const std::string word = text.substr(at, text.find(' ', at) - at);
+      if (text.compare(at + word.size(), 21, " using the following ") == 0) variables.push_back(word);
+    }
+    if (variables.empty()) return false;
+    const std::string subject = "find_package(" + moved.name + ")";
+    const auto evidence = error_lines(ws_, failed, 4);
+    if (std::all_of(variables.begin(), variables.end(), [&](const auto& v) { return std::find(opt_.components.begin(), opt_.components.end(), v) != opt_.components.end(); })) {
+      report_.add({Level::Unchecked, "component-not-found", subject, "does not load with the components " + join(opt_.components, ",") + ".", evidence});
+      return true;
+    }
+    std::vector<std::string> foreign;
+    bool known = true;
+    for (const auto& v : variables) {
+      const auto sought = sought_by(ws_.prefix() / rel, v);
+      if (sought.empty() || contains(join(sought, " "), "$")) {
+        // Only the name of the variable is left to tell whose file it is.
+        if (sought.empty() || v == moved.name || part_of(v, moved.name))
+          known = false;
+        else
+          foreign.push_back(v);
+        continue;
+      }
+      const std::string names = join({sought.begin() + 1, sought.end()}, " or ");
+      if (const std::string why = own_file_sought(sought, moved.name); !why.empty()) {
+        report_.add({Level::Error, "package-broken", subject, "calls " + sought[0] + "(" + v + ") for " + names + " and does not find it. " + why, evidence});
+        return true;
+      }
+      foreign.push_back(names);
+    }
+    if (!known) return false;
+    report_.add({Level::Unchecked, "dependency-not-here", subject, "looks for " + join(foreign, ", ") + ", which CMake does not find on this machine. Install it, or pass its location after --.", evidence});
+    return true;
   }
 
   // Another package here whose files define the target, or an empty string.
@@ -1051,6 +1172,20 @@ class Checker {
     return out;
   }
 
+  // Static libraries that these ones link to in the author's build, and that were
+  // not installed.
+  std::vector<std::string> left_in_build(const std::vector<std::string>& files) const {
+    std::vector<std::string> out;
+    if (!ws_.own_prefix()) return out;
+    std::set<std::string> installed, names;
+    for (const auto& f : files) names.insert(library_name(f));
+    const auto behind = libraries_behind(ws_, names);
+    for (const auto& p : list_files(ws_.prefix())) installed.insert(p.filename().string());
+    for (const auto& p : list_files(ws_.build_now()))
+      if ((p.extension() == ".a" || p.extension() == ".lib") && behind.count(p.filename().string()) && !installed.count(p.filename().string())) out.push_back(p.generic_string());
+    return out;
+  }
+
   // A library to look at: that of a target, or a file that the target names.
   struct Library {
     const ProbedTarget* target;
@@ -1145,7 +1280,10 @@ class Checker {
     for (const auto& l : libraries)
       if (!disordered.count(l.target->name))
         if (auto symbols = wrong_order(pkg, l, hint); !symbols.empty()) disordered[l.target->name] = std::move(symbols);
-    if (all.front().run.ok()) return;
+    if (all.front().run.ok()) {
+      c_programs(pkg, libraries, hint, works);
+      return;
+    }
     std::map<std::string, std::set<std::string>> blamed;  // symbols, by the target or file that lacks them
     for (const auto& library : libraries) {
       if (interrupted()) return;
@@ -1275,6 +1413,17 @@ class Checker {
           symbols.push_back(s);
           return true;
         });
+        // Or a library that this one links to in the author's build, and that was not installed.
+        if (const auto built = left_in_build(files); !hooks.empty() && !built.empty()) {
+          together = lab_.build(pkg, {n}, hint, {whole}, built).front().run;
+          left = undefined_symbols(without_other_libraries(together.output, own));
+          const bool links = together.ok() || !left.empty();
+          std::erase_if(hooks, [&](const std::string& s) {
+            if (!links || std::find(left.begin(), left.end(), s) != left.end()) return false;
+            symbols.push_back(s);
+            return true;
+          });
+        }
       }
       if (!hooks.empty())
         report_.add({Level::Note, "undefined-symbols", "target " + n,
@@ -1289,6 +1438,62 @@ class Checker {
                        (shared ? "It was probably not linked to a library that it needs." : "A private dependency is probably missing from the package."),
                    symbols});
     }
+  }
+
+  // Everything so far was linked as C++, and that adds the C++ runtime and libm.
+  // A C library is there for C programs, which do not get them by themselves.
+  void c_programs(const PackageConfig& pkg, const std::vector<Library>& libraries, bool hint, Layout works) {
+    for (const auto& l : libraries) {
+      const ProbedTarget& t = *l.target;
+      if ((!l.file.empty() && pkg.target_of_variables.empty()) || interrupted()) continue;
+      const std::vector<std::string> files = l.file.empty() ? t.files : std::vector<std::string>{l.file};
+      auto is_c = [](const auto& x) { return x == "C" || x == "ASM"; };
+      bool c = !t.languages.empty() && std::all_of(t.languages.begin(), t.languages.end(), is_c);
+      std::string header;  // of a C++ library, but for C programs too
+      if (t.languages.empty() && ws_.own_prefix()) {
+        std::set<std::string> names;
+        for (const auto& f : files) names.insert(library_name(f));
+        const auto sources = library_sources(ws_, &names);
+        const auto other = [](const fs::path& s) {
+          const std::string e = s.extension().string();
+          return e == ".C" || e == ".cc" || e == ".cpp" || e == ".cxx" || e == ".c++" || e == ".f" || e == ".F" || e == ".f90" || e == ".F90" || e == ".cu" || e == ".m" || e == ".mm";
+        };
+        c = std::any_of(sources.begin(), sources.end(), [](const auto& s) { return s.extension() == ".c"; }) && std::none_of(sources.begin(), sources.end(), other);
+        if (!c && !l.shared) header = c_header(sources);
+      }
+      if (!c && header.empty()) continue;
+      const TargetBuild b = lab_.build_c(pkg, t.name, hint, {l.file.empty() ? t.name : l.file});
+      if (!b.compile_command.empty() && c) {
+        auto command = compile_flags(b.compile_command);
+        for (auto& a : command) a = after_move(a, works);
+        if (std::find(c_commands_.begin(), c_commands_.end(), command) == c_commands_.end()) c_commands_.push_back(std::move(command));
+      }
+      auto symbols = undefined_symbols(without_other_libraries(b.run.output, l.shared ? files : std::vector<std::string>()));
+      if (symbols.empty()) continue;
+      const size_t count = symbols.size();
+      if (count > 5) symbols.resize(5);
+      if (c)
+        report_.add({Level::Error, "undefined-symbols", "target " + t.name,
+                     "is a C library, and a C program that links to it lacks " + std::to_string(count) + (count == 1 ? " symbol" : " symbols") +
+                         ". A C++ program gets " + (count == 1 ? "it" : "them") + " from a library that its linker adds, such as libm.", symbols});
+      else
+        report_.add({Level::Note, "undefined-symbols", "target " + t.name,
+                     "has C++ in it, and the package does not say so. C programs can include " + header + ", but their linker leaves out the C++ runtime. "
+                     "Exported targets have IMPORTED_LINK_INTERFACE_LANGUAGES for that.", symbols});
+    }
+  }
+
+  // An installed header for C programs that one of the source files includes.
+  std::string c_header(const std::set<fs::path>& sources) const {
+    std::vector<fs::path> installed;
+    for (const auto& p : list_files(ws_.prefix()))
+      if (header_for_c(ws_, p)) installed.push_back(p);
+    for (const auto& s : sources)
+      if (is_inside(s, ws_.source()) && !installed.empty())
+        for (const auto& i : include_lines(read_file(ws_.source_now() / s.lexically_relative(ws_.source()))))
+          for (const auto& p : installed)
+            if (same_or_below(p.generic_string(), without_dots(i.name))) return relative(ws_, p);
+    return {};
   }
 
   // The linker follows what a shared library needs, and it does not always know
@@ -1535,6 +1740,18 @@ class Checker {
       report_.add({Level::Error, "wrong-include-dir", subject, "names an include folder that was not installed.",
                    error_lines(ws_, first.run)});
     } else if (auto libraries = missing_libraries(first.run.output); !libraries.empty()) {
+      // find_library(EXT ...) leaves EXT-NOTFOUND, and the package does not ask for that.
+      const std::string end = "-NOTFOUND";
+      if (std::all_of(libraries.begin(), libraries.end(), [&](std::string l) {
+            if (!l.ends_with(end)) return false;
+            l = l.substr(l.starts_with("-l") ? 2 : 0);
+            const auto sought = sought_by(ws_.prefix() / rel, l.substr(0, l.size() - end.size()));
+            return !sought.empty() && own_file_sought(sought, moved.name).empty();
+          })) {
+        report_.add({Level::Unchecked, "dependency-not-here", subject, "links to a library that find_library() in the package does not find on this machine. Install it, or pass its location after --.",
+                     error_lines(ws_, first.run)});
+        return;
+      }
       if (explained(t.name, linked, {libraries.begin(), libraries.end()})) return;
       report_.add({Level::Error, "library-not-found", subject, "links to a library that is not there, or not where the linker looks for it.",
                    error_lines(ws_, first.run)});
@@ -1738,11 +1955,12 @@ class Checker {
       check_includes(ws_, commands_, libraries, target_names(), report_);  // of module files, they need no include folder
       if (installed.empty()) return;
       // The mistake is that path, and it has a finding of its own.
+      auto of_author = [&](const auto& d) { return is_inside(d, ws_.source()) || is_inside(d, ws_.build()); };
       if (std::any_of(report_.findings.begin(), report_.findings.end(), [](const auto& f) { return f.level == Level::Error && (f.kind == "leaked-path" || f.kind == "needs-author-tree"); }) &&
-          std::any_of(commands_.begin(), commands_.end(), [&](const auto& c) {
+          (std::any_of(variables_.begin(), variables_.end(), [&](const auto& v) { return of_author(v.second); }) || std::any_of(commands_.begin(), commands_.end(), [&](const auto& c) {
             const auto folders = include_dirs(c);
-            return std::any_of(folders.begin(), folders.end(), [&](const auto& d) { return is_inside(d, ws_.source()) || is_inside(d, ws_.build()); });
-          })) {
+            return std::any_of(folders.begin(), folders.end(), of_author);
+          }))) {
         report_.add({Level::Unchecked, "headers", "installed headers",
                      "consumers get include folders of your source or build folder and none of the package, so no header was tried. Run the check again after fixing that.", {}});
         return;
@@ -1763,7 +1981,7 @@ class Checker {
     });
     check_includes(ws_, commands_, libraries, target_names(), report_);
     check_other_targets_headers(ws_, tried, report_);
-    const auto needed = check_author_flags(ws_, commands_, report_);
+    const auto needed = check_author_flags(ws_, commands_, c_commands_, report_);
     check_documented_headers(ws_, commands_, report_);
     check_left_behind(ws_, commands_, report_);
     std::erase_if(installed, [&](const fs::path& p) {
@@ -1775,7 +1993,7 @@ class Checker {
       for (const auto& flags : needed)  // not a precompiled header, because "alone" is without one
         if (std::none_of(flags.begin(), flags.end(), [](const auto& f) { return f.starts_with("-include ") || f.starts_with("/FI"); }))
           explained.push_back(flags);
-      check_headers_alone(ws_, commands_, explained, ws_.own_prefix() || foreign_.empty() ? std::vector<std::string>() : opt_.packages, report_);
+      check_headers_alone(ws_, commands_, c_commands_, explained, ws_.own_prefix() || foreign_.empty() ? std::vector<std::string>() : opt_.packages, report_);
     }
   }
 
@@ -1790,7 +2008,7 @@ class Checker {
   Workspace& ws_;
   ConsumerLab lab_;
   Report report_;
-  CompileCommands commands_;
+  CompileCommands commands_, c_commands_;  // of C++ programs and of C programs
   std::vector<std::string> names_;  // targets the installed files define
   std::vector<std::pair<PackageConfig, bool>> loaded_;  // and if they needed a hint
   std::vector<std::tuple<std::string, fs::path, fs::path>> tried_;  // package, its config file, the file CMake took

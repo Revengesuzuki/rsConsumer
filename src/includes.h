@@ -26,7 +26,9 @@ void check_other_targets_headers(const Workspace& ws, const CompileCommands& com
 // Compiles the headers users start from, with the flags a consumer gets. If one
 // fails and the author's own -std and -D flags fix it, the package forgot them.
 // Returns the sets of flags that it reported.
-std::vector<std::vector<std::string>> check_author_flags(const Workspace& ws, const CompileCommands& commands, Report& report);
+// c_commands are those of C programs that use a C library. Its headers have to
+// compile as C too.
+std::vector<std::vector<std::string>> check_author_flags(const Workspace& ws, const CompileCommands& commands, const CompileCommands& c_commands, Report& report);
 
 // Headers that the README or the examples include, and consumers do not get.
 void check_documented_headers(const Workspace& ws, const CompileCommands& commands, Report& report);
@@ -53,5 +55,5 @@ void check_unreachable_headers(const Workspace& ws, const CompileCommands& comma
 // Compiles every public installed header alone. Those that need only one of the
 // explained sets of flags are not reported again. If packages has names, only
 // headers with such a name, or in a folder with it, surely belong to them.
-void check_headers_alone(const Workspace& ws, const CompileCommands& commands, const std::vector<std::vector<std::string>>& explained,
+void check_headers_alone(const Workspace& ws, const CompileCommands& commands, const CompileCommands& c_commands, const std::vector<std::vector<std::string>>& explained,
                          const std::vector<std::string>& packages, Report& report);

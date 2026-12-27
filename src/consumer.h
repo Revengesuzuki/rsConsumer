@@ -25,6 +25,7 @@ struct Probe {
   std::vector<ProbedTarget> targets;
   // Foo_INCLUDE_DIRS and the like, for old style packages, and their folders.
   std::vector<std::pair<std::string, std::vector<std::string>>> include_variables;
+  std::vector<std::string> library_variables;  // the names of Foo_LIBRARIES and the like that are set
 };
 
 struct TargetBuild {
@@ -59,6 +60,10 @@ class ConsumerLab {
                                  const std::vector<Whole>& whole = {}, const std::vector<std::string>& extra = {},
                                  const std::string& after_find = {});
 
+  // The same for one target and a C program. Its linker does not add the C++
+  // runtime and libm by itself, unless the target says that C++ is in it.
+  TargetBuild build_c(const PackageConfig& pkg, const std::string& target, bool hint, const Whole& whole);
+
   // Links every object of some of the named files, which stay at their place
   // between the others that the target names. One file can be left out.
   RunResult build_in_place(const PackageConfig& pkg, const ProbedTarget& target, Whole files, bool hint, const std::string& without = {});
@@ -85,6 +90,7 @@ class ConsumerLab {
   const Workspace& ws_;
   int count_ = 0;
   bool several_configs_ = false;
+  bool program_in_c_ = false;
   bool asked_msbuild_ = false;
   std::vector<std::string> msbuild_dirs_;
 };

@@ -35,6 +35,10 @@ std::string without_dots(std::string name);  // no leading ../
 // The include folders of the consumers that are in the prefix.
 std::set<fs::path> prefix_dirs(const Workspace& ws, const CompileCommands& commands);
 
+// True for an installed header that C programs can include: it asks for
+// __cplusplus and has extern "C", or a C file of the author includes it.
+bool header_for_c(const Workspace& ws, const fs::path& header);
+
 // The commands of the author's build, also those of the projects inside of it.
 CompileCommands author_commands(const Workspace& ws);
 
@@ -50,6 +54,10 @@ std::string library_name(const fs::path& file);
 // not only into tests or tools, with the paths they had then. With only, those of
 // the libraries with these names.
 std::set<fs::path> library_sources(const Workspace& ws, const std::set<std::string>* only = nullptr);
+
+// The files of the libraries with these names, and of those that they link to in
+// the author's build.
+std::set<std::string> libraries_behind(const Workspace& ws, const std::set<std::string>& names);
 
 // Folders the author's own build searched, where they are now.
 std::set<fs::path> author_include_dirs(const Workspace& ws);
