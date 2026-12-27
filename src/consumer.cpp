@@ -76,7 +76,9 @@ void ConsumerLab::write_project(const fs::path& dir, const std::string& cmake, s
 
 std::string ConsumerLab::find_line(const PackageConfig& pkg) const {
   std::string s = "find_package(" + pkg.name + " CONFIG REQUIRED";
-  if (pkg.components && !opt_.components.empty()) s += " COMPONENTS " + join(opt_.components, " ");
+  if (!pkg.ask.empty())
+    s += " COMPONENTS " + pkg.ask;
+  else if (pkg.components && !opt_.components.empty()) s += " COMPONENTS " + join(opt_.components, " ");
   return s + ")\n";
 }
 

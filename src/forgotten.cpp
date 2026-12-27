@@ -376,7 +376,7 @@ void check_left_behind(const Workspace& ws, const CompileCommands& commands, Rep
 
   // Source files of the author's build that include a header of their own name.
   std::map<std::string, std::vector<std::string>> compiled;  // stem, included names
-  for (const auto& c : build_commands(ws.build_now(), ws.build(), ws.config())) {
+  for (const auto& c : author_commands(ws)) {
     if (c.empty() || !is_inside(c.back(), ws.source())) continue;
     const fs::path file = ws.source_now() / fs::path(c.back()).lexically_relative(ws.source());
     auto [it, fresh] = compiled.try_emplace(file.stem().generic_string());

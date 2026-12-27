@@ -12,6 +12,16 @@
 
 namespace {
 
+// A variable of the environment that is set until the end of a block.
+struct Variable {
+  Variable(const char* n, const std::string& value) : name(n), old(get_env(n)) { set_env(n, value); }
+  ~Variable() { set_env(name, old); }
+  Variable(const Variable&) = delete;
+  Variable& operator=(const Variable&) = delete;
+  const char* name;
+  std::string old;
+};
+
 constexpr const char* kTempVariables[] = {"TMPDIR", "TMP", "TEMP"};
 
 void step(const Options& opt, std::string_view what) {
@@ -131,6 +141,7 @@ void Workspace::build_and_install() {
   args.push_back("-DCMAKE_INSTALL_PREFIX=" + prefix0_.generic_string());
   args.push_back("-DCMAKE_EXPORT_NO_PACKAGE_REGISTRY=ON");
   args.push_back("-DCMAKE_EXPORT_COMPILE_COMMANDS=ON");
+  const Variable for_inner_projects("CMAKE_EXPORT_COMPILE_COMMANDS", "ON");
 
   // Once only. Some install bugs disappear when CMake runs a second time,
   // because the first run left the missing value in the cache.
@@ -148,6 +159,11 @@ void Workspace::build_and_install() {
   args.insert(args.end(), which.begin(), which.end());
   if (auto r = run(args, root_, opt_.timeout); !r.ok())
     throw CheckStopped("the library does not build" + pretty(reason(r)));
+
+  for (const auto& p : list_files(build0_))
+    if (const fs::path dir = p.parent_path(); p.filename() == "CMakeCache.txt" && dir != build0_ && is_file(dir / "compile_commands.json") &&
+                                              is_inside(cache_value(dir, "CMAKE_HOME_DIRECTORY"), src0_))
+      inner_.push_back(dir.lexically_relative(build0_));
 
   if (auto bad = outside_destinations(build0_, prefix0_); !bad.empty())
     throw CheckStopped("nothing was installed, because an install rule writes outside the install prefix, or to a place "

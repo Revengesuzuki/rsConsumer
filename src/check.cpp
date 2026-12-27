@@ -117,6 +117,16 @@ std::vector<std::string> packages_not_found(const std::string& output, const std
   if (const size_t at = output.rfind("-- Checking for module"); at != output.npos && contains(s, "A required package was not found"))
     if (const size_t start = output.find('\'', at), end = output.find_first_of("'<>=", start + 1); start != output.npos && end != output.npos)
       names.insert(output.substr(start + 1, end - start - 1));
+  // pkg-config finds a module and not what that one needs: "Package 'b',
+  // required by 'a', not found", or "Package 'a' requires 'b >= 2' but ..."
+  for (const auto& l : split_lines(output)) {
+    const size_t start = l.find("Package '"), by = l.find("', required by '"), needs = l.find("' requires '");
+    if (start == l.npos || (by == l.npos && needs == l.npos)) continue;
+    std::string one = l.substr(start + 9, std::min(by, needs) - start - 9), other = l.substr(by != l.npos ? by + 16 : needs + 12);
+    other = other.substr(0, other.find_first_of("' <>=!"));
+    if (by != l.npos) std::swap(one, other);
+    if (names.erase(one)) names.insert(other);
+  }
   return {names.begin(), names.end()};
 }
 
@@ -171,6 +181,47 @@ std::string advice(const std::string& target) {
   constexpr std::string_view pkg = "PkgConfig::";
   if (!target.starts_with(pkg)) return "A find_dependency() call is probably missing.";
   return "find_dependency(PkgConfig) and pkg_check_modules(" + target.substr(pkg.size()) + " REQUIRED IMPORTED_TARGET ...) are probably missing.";
+}
+
+// True if pkg_check_modules() in a config file is what failed.
+bool asks_pkg_config(const std::string& text) {
+  return contains(text, "required packages were not found") || contains(text, "A required package was not found");
+}
+
+// The name without what people mix up: capital letters, - and _.
+std::string letters_only(const std::string& name) {
+  std::string out = lower(name);
+  std::erase_if(out, [](char c) { return c == '-' || c == '_' || c == '.'; });
+  return out;
+}
+
+// True for toy_net, toy-net and ToyNet if the package is toy, but not for toyota.
+bool part_of(const std::string& name, const std::string& package) {
+  if (name.size() <= package.size() || lower(name.substr(0, package.size())) != lower(package)) return false;
+  const char next = name[package.size()];
+  return !name_char(next) || next == '_' || (next >= 'A' && next <= 'Z');
+}
+
+// What ${c} has to be to make toy_net out of toy_${c}, or an empty string.
+std::string value_for(const std::string& pattern, const std::string& name) {
+  const size_t from = pattern.find("${"), to = pattern.find('}', from);
+  if (from == pattern.npos || to == pattern.npos || pattern.find("${", to) != pattern.npos) return {};
+  const std::string before = pattern.substr(0, from), after = pattern.substr(to + 1);
+  if (before.size() + after.size() == 0 || name.size() <= before.size() + after.size() || !name.starts_with(before) || !name.ends_with(after)) return {};
+  return name.substr(before.size(), name.size() - before.size() - after.size());
+}
+
+// True if a command of the package from looks for pkg or includes its config file.
+// With a variable in the name, component is what the variable has to be.
+bool looks_for(const CMakeCommand& c, const PackageConfig& from, const PackageConfig& pkg, std::string& component) {
+  if (c.args.empty()) return false;
+  const bool find = c.name == "find_package" || c.name == "find_dependency";
+  if (!find && c.name != "include") return false;
+  std::string arg = replace_all(c.args[0], "${CMAKE_FIND_PACKAGE_NAME}", from.name);
+  if (!find) arg = arg.substr(arg.rfind('/') + 1);
+  const std::string name = find ? pkg.name : pkg.file.filename().generic_string();
+  if (arg != name) component = value_for(arg, name);
+  return arg == name || !component.empty();
 }
 
 // The packages that a config file always looks for. Those inside of an if() may
@@ -232,7 +283,7 @@ class Checker {
     for (const auto& t : exported_targets(ws_.prefix())) names_.push_back(t.name);
     auto configs = select(package_configs(ws_.prefix()));
     if (!opt_.packages.empty()) find_foreign_targets(configs);
-    for (const auto& c : configs) {
+    for (const auto& c : parts_first(configs)) {
       if (interrupted()) break;
       package(c);
     }
@@ -311,6 +362,30 @@ class Checker {
     }
   }
 
+  // Packages that others look for come before those, so that a target is tried
+  // with its own package. Another one can hide what that one forgets.
+  static std::vector<PackageConfig> parts_first(const std::vector<PackageConfig>& all) {
+    std::vector<std::vector<CMakeCommand>> commands(all.size());
+    for (size_t i = 0; i < all.size(); ++i)
+      for (const auto& p : list_files(all[i].file.parent_path()))
+        if (p.extension() == ".cmake" && (p == all[i].file || std::none_of(all.begin(), all.end(), [&](const auto& other) {
+              return other.file != all[i].file && is_inside(p, other.file.parent_path()) && is_inside(other.file, all[i].file.parent_path());
+            })))
+          for (auto& c : parse_cmake(read_file(p))) commands[i].push_back(std::move(c));
+    std::vector<PackageConfig> out;
+    std::vector<bool> seen(all.size());
+    const std::function<void(size_t)> add = [&](size_t i) {
+      if (seen[i]) return;
+      seen[i] = true;
+      std::string component;
+      for (size_t k = 0; k < all.size(); ++k)
+        if (!seen[k] && std::any_of(commands[i].begin(), commands[i].end(), [&](const auto& c) { return looks_for(c, all[i], all[k], component); })) add(k);
+      out.push_back(all[i]);
+    };
+    for (size_t i = 0; i < all.size(); ++i) add(i);
+    return out;
+  }
+
   // Another config file in the same folder carries the folder's name, so this
   // one is probably a helper that the main one includes.
   bool looks_like_helper(const PackageConfig& c) const {
@@ -318,6 +393,17 @@ class Checker {
     if (folder.starts_with(lower(c.name))) return false;
     for (const auto& other : package_configs(c.file.parent_path()))
       if (other.file != c.file && folder.starts_with(lower(other.name))) return true;
+    return false;
+  }
+
+  // Another package that calls find_package for this one takes it for a package too.
+  bool found_by_another(const PackageConfig& pkg) const {
+    for (const auto& other : package_configs(ws_.prefix())) {
+      if (other.name == pkg.name) continue;
+      std::string component;
+      for (const auto& c : parse_cmake(read_file(other.file)))
+        if (c.name != "include" && looks_for(c, other, pkg, component)) return true;
+    }
     return false;
   }
 
@@ -462,10 +548,8 @@ class Checker {
       Probe hinted = lab_.probe(moved, names_, true);
       if (hinted.found) {
         hint = true;
-        if (const std::string loader = package_that_places(moved); !loader.empty())
-          report_.add({Level::Note, "config-not-found", "find_package(" + moved.name + ")",
-                       relative(ws_, moved.file) + " is not where find_package looks, but package " + loader +
-                       " says where it is. Consumers get it only by way of that package.", {}});
+        if (const PackageConfig loader = package_that_places(moved); !loader.name.empty())
+          placed_by(loader, moved);
         else if (std::string inner = nested_prefix(rel); !inner.empty())
           report_.add({Level::Note, "nested-prefix", "package " + moved.name,
                        "is in a prefix of its own, <prefix>/" + inner + ". Consumers have to add that folder to "
@@ -475,12 +559,21 @@ class Checker {
         else
           report_.add({Level::Error, "config-not-found", "find_package(" + moved.name + ")",
                      relative(ws_, moved.file) + " is not where find_package looks for \"" + moved.name +
-                         "\". It loads only when the consumer sets HINTS or " + moved.name + "_DIR. " + searched_places,
+                         "\". It loads only when the consumer sets HINTS or " + moved.name + "_DIR. " + searched_places +
+                         (rel.begin()->string() == "lib64" ? " Some systems, and this is one, do not use lib64." : ""),
                      error_lines(ws_, p.run, 3)});
         p = std::move(hinted);
-      } else if (looks_like_helper(moved)) {
+      } else if (looks_like_helper(moved) && !found_by_another(moved)) {
         report_.add({Level::Unchecked, "config-file", relative(ws_, moved.file),
                      "looks like a helper of another package and does not load alone.", {}});
+        return;
+      } else if (const PackageConfig loader = package_with_component(moved); !loader.name.empty()) {
+        if (contains(one_line(p.run.output), "Could not find a package configuration file provided by \"" + moved.name + "\""))
+          placed_by(loader, moved);
+        else
+          report_.add({Level::Note, only_lacks_targets(hinted.run) ? "forgotten-dependency" : "package-broken", "find_package(" + moved.name + ")",
+                       "fails, but works by way of " + way(loader) + ".", error_lines(ws_, hinted.run)});
+        package(loader);
         return;
       } else if (!retry_package(moved, rel, hinted, p, works)) {
         return;
@@ -557,15 +650,20 @@ class Checker {
       report_.add({Level::Error, "target-broken", "target " + t.name, "is a program, and its file is not there.", {ws_.pretty(file)}});
   }
 
+  // True for a file of pkg, which can be in the folder of the other package.
+  static bool of_package(const fs::path& p, const PackageConfig& pkg, const PackageConfig& other) {
+    return pkg.file.parent_path() == other.file.parent_path() ? p == pkg.file : is_inside(p, pkg.file.parent_path());
+  }
+
   // A package can bring another one along and tell find_package where it is.
-  // Returns the name of a package that does this for pkg and loads.
-  std::string package_that_places(const PackageConfig& pkg) {
+  // Returns a package that does this for pkg and loads.
+  PackageConfig package_that_places(const PackageConfig& pkg) {
     const std::string file = pkg.file.filename().generic_string();
     for (const auto& other : package_configs(ws_.prefix())) {
       if (other.name == pkg.name) continue;
       bool places = false, asks = false, adds_path = false;
       for (const auto& p : list_files(other.file.parent_path())) {
-        if (p.extension() != ".cmake" || is_inside(p, pkg.file.parent_path())) continue;
+        if (p.extension() != ".cmake" || of_package(p, pkg, other)) continue;
         for (const auto& c : parse_cmake(read_file(p))) {
           if (c.args.empty()) continue;
           const auto has = [&](const char* word) { return std::find(c.args.begin(), c.args.end(), word) != c.args.end(); };
@@ -580,9 +678,52 @@ class Checker {
       if (!places && !(asks && adds_path)) continue;
       const Probe p = lab_.probe(other, names_, false);
       // Or it finds the file and does not want that version.
-      if (p.found || mentions_components(one_line(errors_only(p.run.output)), other.name) || mentions_path(p.run.output, pkg.file.generic_string())) return other.name;
+      if (p.found || mentions_components(one_line(errors_only(p.run.output)), other.name) || mentions_path(p.run.output, pkg.file.generic_string())) return other;
+    }
+    return package_with_component(pkg);
+  }
+
+  // A package that loads pkg, or another file in its folder, if one of its
+  // components is asked for, and with nothing else. ask is that component.
+  PackageConfig package_with_component(const PackageConfig& pkg) {
+    const auto own = exported_targets(pkg.file.parent_path());
+    if (own.empty() || !pkg.ask.empty()) return {};
+    auto gives_it = [&](const PackageConfig& loader) {
+      const Probe p = lab_.probe(loader, names_, false);
+      const auto t = std::find_if(p.targets.begin(), p.targets.end(), [&](const auto& x) { return std::any_of(own.begin(), own.end(), [&](const auto& o) { return o.name == x.name; }); });
+      // A target that lacks what it links to shows that only when it is used.
+      return p.found && t != p.targets.end() && targets_not_found(lab_.build(loader, {t->name}, false).front().run.output).empty();
+    };
+    for (auto other : package_configs(ws_.prefix())) {
+      if (other.name == pkg.name) continue;
+      for (const auto& p : list_files(other.file.parent_path())) {
+        if (p.extension() != ".cmake" || of_package(p, pkg, other)) continue;
+        for (const auto& c : parse_cmake(read_file(p))) {
+          std::string component;
+          if (!looks_for(c, other, pkg, component)) continue;
+          if (component.empty() && part_of(pkg.name, other.name))  // net for toy_net
+            component = pkg.name.substr(name_char(pkg.name[other.name.size()]) && pkg.name[other.name.size()] != '_' ? other.name.size() : other.name.size() + 1);
+          if (component.empty() || component == other.ask) continue;
+          other.ask = component;
+          if (!gives_it(other)) continue;
+          PackageConfig plain = other;  // maybe it loads every part anyway
+          plain.ask.clear();
+          plain.components = false;
+          return gives_it(plain) ? plain : other;
+        }
+      }
     }
     return {};
+  }
+
+  static std::string way(const PackageConfig& loader) {
+    return "package " + loader.name + (loader.ask.empty() ? "" : " with the component " + loader.ask);
+  }
+
+  void placed_by(const PackageConfig& loader, const PackageConfig& pkg) {
+    report_.add({Level::Note, "config-not-found", "find_package(" + pkg.name + ")",
+                 relative(ws_, pkg.file) + " is not where find_package looks, but package " + loader.name +
+                     " says where it is. Consumers get it only by way of " + (loader.ask.empty() ? "that package" : way(loader)) + ".", {}});
   }
 
   // The folder that the user probably meant, if --prefix is a folder in it such as lib.
@@ -669,6 +810,12 @@ class Checker {
     return false;
   }
 
+  // If something else went wrong first, a missing target can be what follows from it.
+  static bool only_lacks_targets(const RunResult& r) {
+    const std::string errors = one_line(errors_only(r.output)), first = errors.substr(0, errors.find("CMake Error", 1));
+    return !referenced_targets(one_line(r.output)).empty() && (contains(first, "_FOUND to FALSE") || !referenced_targets(first).empty());
+  }
+
   // The package does not load after the move. Finds out where it does load.
   // Returns false if it loads nowhere.
   bool retry_package(const PackageConfig& moved, const fs::path& rel, const Probe& failed, Probe& out,
@@ -698,11 +845,12 @@ class Checker {
             !is_file(fs::path(cache_value(ws_.build_now(), "CMAKE_ROOT")) / "Modules" / ("Find" + m + ".cmake")))
           missing.push_back(m);
     if (!missing.empty()) {
+      const bool module = asks_pkg_config(text);
       for (const auto& m : missing) {
-        std::string module = find_module_in_source(m);
-        if (!module.empty())
+        std::string find_module = find_module_in_source(m);
+        if (!find_module.empty())
           report_.add({Level::Error, "find-module-not-installed", subject,
-                       "needs package " + m + ". The library finds it with its own " + module +
+                       "needs package " + m + ". The library finds it with its own " + find_module +
                            ", which was not installed.",
                        gave_up || contains(text, m) ? error_lines(ws_, failed.run) : std::vector<std::string>{}});
         else if (const std::string here = module_in_prefix(m); !here.empty() && contains(text, "By not providing \"Find" + m + ".cmake\""))
@@ -714,6 +862,21 @@ class Checker {
           report_.add({Level::Error, "package-broken", subject,
                        "asks for a version of " + m + " that is not here, and " + own + ", which is installed with it, has another one.",
                        error_lines(ws_, failed.run)});
+        else if (const std::string file = module ? pc_file(m, moved.name) : std::string(); !file.empty())
+          report_.add({Level::Error, "package-broken", subject, "asks pkg-config for " + m + ". " + file, error_lines(ws_, failed.run, 4)});
+        else if (const std::string place = module ? std::string() : installed_config(m); !place.empty())
+          report_.add({Level::Error, "package-broken", subject,
+                       "asks for package " + m + ", which is installed as " + place + ". CMake does not look there without HINTS or PATHS.", error_lines(ws_, failed.run, 4)});
+        else if (const std::string near = module ? std::string() : similar_package(m); !near.empty())
+          report_.add({Level::Error, "package-broken", subject,
+                       "asks for package " + m + ". The one that is installed with it is called " + near + ".", error_lines(ws_, failed.run, 4)});
+        else if (part_of(m, moved.name) && works_without_components(moved, m))
+          report_.add({Level::Unchecked, "component-not-found", subject,
+                       "does not load with the components " + join(opt_.components, ",") + ". It looks for package " + m + ", which was not installed.",
+                       error_lines(ws_, failed.run, 4)});
+        else if (const std::string config = !module && part_of(m, moved.name) ? config_in_source(m) : std::string(); !config.empty())
+          report_.add({Level::Error, "package-broken", subject,
+                       "asks for package " + m + ". The source has " + config + " for it, but it was not installed.", error_lines(ws_, failed.run, 4)});
         else if (built_with(m, failed.run.output))
           report_.add({Level::Error, "package-broken", subject,
                        "asks for a version that is not here, but the library itself was built with another version of " + m + ".",
@@ -744,10 +907,7 @@ class Checker {
                    error_lines(ws_, failed.run, 4)});
       return false;
     }
-    // If something else went wrong first, a missing target can be what follows from it.
-    const std::string errors = one_line(errors_only(failed.run.output)), first = errors.substr(0, errors.find("CMake Error", 1));
-    const bool only_targets = contains(first, "_FOUND to FALSE") || !referenced_targets(first).empty();
-    if (const auto targets = referenced_targets(text); !targets.empty() && only_targets) {
+    if (const auto targets = referenced_targets(text); only_lacks_targets(failed.run)) {
       const std::string where = where_defined(targets.front(), ws_.prefix() / rel);
       const std::string other = defining_package(targets.front(), ws_.prefix() / rel);
       if (!other.empty() && folder_asks_for(moved, other)) {
@@ -809,10 +969,61 @@ class Checker {
   // The config file of a package that the library installs too, if CMake says
   // that it has considered it and not accepted it.
   std::string refused_file(const std::string& dependency, const std::string& output) const {
-    if (!ws_.own_prefix()) return {};
+    if (!ws_.own_prefix() || asks_pkg_config(one_line(output))) return {};
     for (const auto& c : package_configs(ws_.prefix()))
       if (lower(c.name) == lower(dependency) && mentions_path(output, c.file.generic_string())) return relative(ws_, c.file);
     return {};
+  }
+
+  // The config file of a package that the library installs.
+  std::string installed_config(const std::string& name) const {
+    if (ws_.own_prefix())
+      for (const auto& c : package_configs(ws_.prefix()))
+        if (c.name == name) return relative(ws_, c.file);
+    return {};
+  }
+
+  // A package that the library installs, with nearly the same name.
+  std::string similar_package(const std::string& name) const {
+    if (!ws_.own_prefix() || is_file(fs::path(cache_value(ws_.build_now(), "CMAKE_ROOT")) / "Modules" / ("Find" + name + ".cmake"))) return {};
+    for (const auto& c : package_configs(ws_.prefix()))
+      if (c.name != name && letters_only(c.name) == letters_only(name)) return c.name;
+    return {};
+  }
+
+  // True if a component that the user named is the only reason to look for it.
+  bool works_without_components(PackageConfig pkg, const std::string& wanted) {
+    if (!pkg.components || std::none_of(opt_.components.begin(), opt_.components.end(), [&](const auto& c) { return contains(lower(wanted), lower(c)); })) return false;
+    pkg.components = false;
+    return lab_.probe(pkg, names_, false).found;
+  }
+
+  // The config file of a package in the source, or what it is made from.
+  std::string config_in_source(const std::string& package) const {
+    if (!ws_.own_prefix()) return {};
+    for (const auto& p : list_files(ws_.source_now())) {
+      std::string file = p.filename().generic_string();
+      if (file.ends_with(".in")) file.resize(file.size() - 3);
+      if (file != package + "Config.cmake" && file != lower(package) + "-config.cmake") continue;
+      if (const fs::path rel = p.lexically_relative(ws_.source_now()); !third_party(rel)) return "<source>/" + rel.generic_string();
+    }
+    return {};
+  }
+
+  // Where the pkg-config file of the library itself is, if a config file asks
+  // for it and pkg-config does not see it. Empty if it may be somebody else's.
+  std::string pc_file(const std::string& module, const std::string& package) const {
+    for (const auto& p : list_files(ws_.prefix()))
+      if (p.filename() == module + ".pc") {
+        const std::string folder = p.parent_path().filename().generic_string();
+        return folder == "pkgconfig" ? "It does not accept " + relative(ws_, p) + "." : relative(ws_, p) + " is not where pkg-config looks. That is lib/pkgconfig or share/pkgconfig.";
+      }
+    const auto configs = package_configs(ws_.prefix());
+    if (!ws_.own_prefix() || (module != package && std::none_of(configs.begin(), configs.end(), [&](const auto& c) { return part_of(module, c.name); }))) return {};
+    for (const auto& p : list_files(ws_.source_now()))
+      if (const fs::path rel = p.lexically_relative(ws_.source_now()); !third_party(rel) && (p.filename() == module + ".pc" || p.filename() == module + ".pc.in"))
+        return "<source>/" + rel.generic_string() + " was not installed.";
+    return module == package || !installed_config(module).empty() ? "The library installs that package without a " + module + ".pc." : std::string();
   }
 
   // True if CMake refused the same copy of the dependency that the library found.
@@ -952,6 +1163,7 @@ class Checker {
       auto symbols = undefined_symbols(without_other_libraries(one.output, own));
       if (symbols.empty()) {
         if (shared || !undefined_symbols(one.output).empty()) continue;
+        if (later_.count(n)) continue;  // it does not link here at all, and that has been reported
         // A library with its own main() is no reason to say something.
         if (!one.ok() && !contains(one.output, "multiple definition") && !contains(one.output, "duplicate symbol") && !contains(one.output, "LNK2005"))
           report_.add({Level::Unchecked, "undefined-symbols", "target " + n,
@@ -1159,7 +1371,7 @@ class Checker {
     for (const auto& p : list_files(ws_.prefix()))
       if (same_or_below(p.generic_string(), without_dots(m.name))) return {};
     for (const auto& p : list_files(ws_.source_now()))
-      if (const fs::path rel = p.lexically_relative(ws_.source_now()); same_or_below(rel.generic_string(), without_dots(m.name)) && !third_party(rel))
+      if (const fs::path rel = p.lexically_relative(ws_.source_now()); same_or_below(rel.generic_string(), without_dots(m.name)) && (!third_party(rel) || same_project(ws_, rel, m.from)))
         return rel.generic_string();
     return {};
   }
@@ -1269,6 +1481,7 @@ class Checker {
         ws_.arrange(l);
         auto again = lab_.build(here(moved, rel), {t.name}, hint).front();
         if (!again.run.ok()) continue;
+        later_.insert(t.name);
         depends_on_place("target " + t.name, l, first.run);
         accept(moved.name, t, again, l);
         return;
@@ -1282,6 +1495,17 @@ class Checker {
       conditional = found_by_lookups(here(moved, rel), t, hint, from, missing, failed);
       if (missing.empty()) return;
     }
+    if (!missing.empty())
+      if (const PackageConfig loader = package_with_component(here(moved, rel)); from == Layout::Moved && !loader.name.empty())
+        if (const auto by = lab_.build(loader, {t.name}, false).front(); by.run.ok()) {
+          report_.add({Level::Note, "forgotten-dependency", "target " + t.name,
+                       "links to " + join(missing, ", ") + ", and find_package(" + moved.name + ") never finds it. It works by way of " + way(loader) + ".",
+                       error_lines(ws_, about(failed, missing.front()))});
+          accept(loader.name, t, by, from);
+          whole_library(loader, {t}, false, from);
+          later_.insert(t.name);
+          return;
+        }
     report_.unusable.push_back(t.name + " (package " + moved.name + ")");
     broken_ = true;
     const std::string subject = "target " + t.name;
@@ -1574,6 +1798,7 @@ class Checker {
   std::vector<ProbedTarget> seen_;  // every target that was tried
   size_t refused_ = 0;  // packages that were asked for without the components
   std::set<std::string> handled_, accepted_;
+  std::set<std::string> later_;  // targets that do not build with their package alone or after the move
   std::set<std::string> foreign_;  // targets of packages that --package leaves out
   std::set<std::string> with_command_, not_included_;
   std::set<std::string> files_;  // names of the libraries of targets in commands_
@@ -1697,6 +1922,16 @@ static bool only_asks(const std::vector<CMakeCommand>& commands, int line, const
   return asks;
 }
 
+// True if a line of a pkg-config file, or the one that it goes on from after a
+// backslash, sets a variable or gives flags to consumers.
+static bool pc_uses(const std::vector<std::string>& lines, size_t i) {
+  while (i > 0 && trim(lines[i - 1]).ends_with("\\")) --i;
+  const size_t end = lines[i].find_first_of(":=");
+  if (end == std::string::npos) return false;
+  const std::string name = lower(trim(std::string_view(lines[i]).substr(0, end)));
+  return lines[i][end] == '=' || name.starts_with("libs") || name.starts_with("cflags");
+}
+
 static std::string without_pc_comment(const std::string& line) {
   for (size_t i = 0; i < line.size(); ++i)
     if (line[i] == '#' && (i == 0 || line[i - 1] != '\\')) return line.substr(0, i);
@@ -1732,7 +1967,7 @@ void check_leaked_paths(const Workspace& ws, const std::function<bool(const fs::
         if (asks || of_module) matters = false;
         const bool skipped = matters && !reached(p, number);
         if (skipped) matters = false;
-        if (pc) matters = mentions_path(without_pc_comment(t), path) && (t.starts_with("Libs") || t.starts_with("Cflags") || contains(t.substr(0, t.find(path)), "="));
+        if (pc) matters = mentions_path(without_pc_comment(t), path) && pc_uses(code, static_cast<size_t>(number) - 1);
         if (header)
           matters = std::any_of(includes.begin(), includes.end(), [&](const auto& i) { return i.line == number && mentions_path(i.name, path); });
         std::string shown = ws.pretty(t);
