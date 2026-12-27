@@ -1449,6 +1449,91 @@ std::map<std::string, Case> cases() {
                                 {"Notes", "[documented-header] #include <toy/one/more.h>", "<source>/one/README.md"}, {"Findings"}, {}, {}};
   for (const char* h : {"more", "other"}) c["readme_of_a_subfolder"].files["one/include/toy/one/" + std::string(h) + ".h"] = "#pragma once\n";
   c["readme_of_a_subfolder"].files["one/README.md"] = "Write `#include <toy/one/more.h>` first.\n";
+
+  // Components that are packages of their own: toy looks for toy_core and toy_net.
+  auto with_parts = [](const std::string& config, const std::string& folder, const std::string& net_config, const std::string& more = "") {
+    auto part = [&](const std::string& n, const std::string& link) {
+      return "add_library(" + n + " STATIC " + n + ".cpp)\ntarget_include_directories(" + n + " PUBLIC $<INSTALL_INTERFACE:include>)\n" + link + "install(TARGETS " + n + " EXPORT " + n +
+             ")\ninstall(EXPORT " + n + " NAMESPACE " + n + ":: DESTINATION " + folder + n + ")\ninstall(FILES " + n + "Config.cmake DESTINATION " + folder + n + ")\n";
+    };
+    return Files{{"CMakeLists.txt", kHead + part("toy_core", "") + more + part("toy_net", "target_link_libraries(toy_net PUBLIC $<INSTALL_INTERFACE:toy_core::toy_core>)\n") +
+                                        "install(DIRECTORY include/ DESTINATION include)\n" + kInstallConfig},
+                 {"toyConfig.cmake", "include(CMakeFindDependencyMacro)\n" + config},
+                 {"toy_coreConfig.cmake", "include(\"${CMAKE_CURRENT_LIST_DIR}/toy_core.cmake\")\n"},
+                 {"toy_netConfig.cmake", net_config + "include(\"${CMAKE_CURRENT_LIST_DIR}/toy_net.cmake\")\n"},
+                 {"toy.cpp", ""}, {"toy_core.cpp", "int toy_core() { return 1; }\n"}, {"toy_net.cpp", "int toy_net() { return 2; }\n"},
+                 {"include/toy.h", "#pragma once\nint toy_core();\nint toy_net();\n"}};
+  };
+  const std::string by_default = "if(NOT toy_FIND_COMPONENTS)\n  set(toy_FIND_COMPONENTS core net)\nendif()\n", beside = "lib/cmake/", below = "lib/cmake/toy/parts/";
+  const std::string each = "foreach(c IN LISTS toy_FIND_COMPONENTS)\n  find_dependency(toy_${c})\nendforeach()\n";
+  const std::string needs_core = "include(CMakeFindDependencyMacro)\nfind_dependency(toy_core)\n";
+  // toy knows that net needs core, and where the parts are.
+  const std::string with_order = "set(_needs_net core)\nforeach(c IN LISTS toy_FIND_COMPONENTS)\n  foreach(n IN LISTS _needs_${c} ITEMS ${c})\n"
+                                 "    find_dependency(toy_${n} PATHS \"${CMAKE_CURRENT_LIST_DIR}/parts/toy_${n}\")\n  endforeach()\nendforeach()\n";
+  c["healthy_parts"] = {with_parts(by_default + each, beside, needs_core), 0, {"Nothing found in 2 targets."}, {"Notes", "Not checked"}, {}, {}};
+  c["healthy_parts_named"] = {with_parts(each, beside, needs_core), 0, {"Nothing found in 2 targets."}, {"Notes", "Not checked"}, {"--components", "net"}, {}};
+  c["part_forgets_another"] = {with_parts(by_default + each, beside, ""), 1, {"[forgotten-dependency] target toy_net::toy_net", "a find_dependency(toy_core) call", "1 finding."}, {}, {}, {}};
+  c["part_works_by_way_of_toy"] = {with_parts(with_order, beside, ""), 0,
+                                   {"Notes", "[forgotten-dependency] target toy_net::toy_net", "It works by way of package toy with the component net."}, {"Findings", "undefined-symbols"}, {}, {}};
+  c["parts_in_folder_of_toy"] = {with_parts(with_order, below, ""), 0, {"Notes", "[config-not-found] find_package(toy_net)", "by way of package toy with the component net."}, {"Findings"}, {}, {}};
+  // All config files in one folder.
+  const std::string in_place = replace_all(each, "toy_${c}", "toy_${c} PATHS \"${CMAKE_CURRENT_LIST_DIR}\"");
+  c["part_looks_in_wrong_folder"] = {with_parts(in_place, "lib/cmake/toy/", replace_all(needs_core, "toy_core", "toy_core PATHS \"${CMAKE_CURRENT_LIST_DIR}\"")), 1,
+                                     {"[package-broken] find_package(toy_net)", "asks for package toy_core, which is installed as <prefix>/lib/cmake/toy/toy_core/toy_coreConfig.cmake."}, {"dependency-not-here"}, {}, {}};
+  c["parts_beside_toy"] = {c["part_looks_in_wrong_folder"].files, 0,
+                           {"[config-not-found] find_package(toy_core)", "[config-not-found] find_package(toy_net)", "Nothing found in 2 targets."}, {"Findings", "config-file"}, {}, {}};
+  for (const char* n : {"/toy_core)", "/toy_net)"})
+    c["parts_beside_toy"].files["CMakeLists.txt"] = replace_all(c["parts_beside_toy"].files["CMakeLists.txt"], "lib/cmake/toy" + std::string(n), "lib/cmake/toy)");
+  c["parts_in_folder_always_loaded"] = {with_parts(by_default + with_order, below, ""), 0, {"[config-not-found] find_package(toy_net)", "Consumers get it only by way of that package."}, {"Findings"}, {}, {}};
+  c["part_named_in_a_condition"] = {with_parts("if(\"net\" IN_LIST toy_FIND_COMPONENTS)\n  find_dependency(toy_core PATHS \"${CMAKE_CURRENT_LIST_DIR}/parts\")\n"
+                                               "  find_dependency(toy_net PATHS \"${CMAKE_CURRENT_LIST_DIR}/parts\")\nendif()\n", below, ""), 0,
+                                    {"[config-not-found] find_package(toy_net)", "[forgotten-dependency] target toy_net::toy_net", "with the component net"}, {"Findings"}, {}, {}};
+  c["parts_in_folder_not_found"] = {with_parts(replace_all(with_order, "/parts/", "/part/"), below, ""), 1, {"[config-not-found] find_package(toy_core)", "sets HINTS"}, {}, {}, {}};
+  c["part_misspelled"] = {with_parts(by_default + replace_all(each, "toy_${c}", "toy-${c}"), beside, needs_core), 1,
+                          {"[package-broken] find_package(toy)", "asks for package toy-core.", "is called toy_core", "1 finding."}, {"dependency-not-here"}, {}, {}};
+  c["part_left_behind"] = {with_parts(by_default + each, beside, needs_core, "option(TOY_NET \"\" OFF)\nif(NOT TOY_NET)\n  install(DIRECTORY include/ DESTINATION include)\n  " + kInstallConfig + "  return()\nendif()\n"), 1,
+                           {"[package-broken] find_package(toy)", "asks for package toy_net. The source has <source>/toy_netConfig.cmake for it, but it was not installed."}, {"dependency-not-here"}, {}, {}};
+  c["part_named_left_behind"] = {c["part_left_behind"].files, 0, {"[component-not-found] find_package(toy)", "components net. It looks for package toy_net, which was not installed."}, {"Findings"}, {"--components", "net"}, {}};
+  c["part_named_left_behind"].files["toyConfig.cmake"] = "include(CMakeFindDependencyMacro)\n" + each;
+  c["foreign_package_with_similar_name"] = {toy_with({{"toyConfig.cmake", "include(CMakeFindDependencyMacro)\nfind_dependency(toyota)\n" + kConfig}, {"toyota/toyotaConfig.cmake", "#\n"}}), 2,
+                                            {"[dependency-not-here] find_package(toy)", "asks for package toyota"}, {"Findings"}, {}, {}};
+
+  // pkg-config files next to the CMake package.
+  const std::string pc = "prefix=${pcfiledir}/../..\nName: toy\nVersion: 1\n";
+  auto with_pc = [&](const std::string& lines) {
+    return toy_with({{"CMakeLists.txt", kHead + "configure_file(toy.pc.in toy.pc @ONLY)\n" + kStatic + kInstall + kInstallConfig + "install(FILES ${CMAKE_BINARY_DIR}/toy.pc DESTINATION lib/pkgconfig)\n"},
+                     {"toy.pc.in", pc + lines}});
+  };
+  c["healthy_pc_file"] = {with_pc("Description: old path @CMAKE_INSTALL_PREFIX@\nLibs: -L${prefix}/lib -ltoy\nCflags: -I${prefix}/include\n"), 0, {"Nothing found"}, {"Notes", "Not checked"}, {}, {}};
+  c["paths_in_pc_flags"] = {with_pc("Description: a toy\nCFlags: -I@CMAKE_SOURCE_DIR@/include\nLibs: -ltoy \\\n  -L@CMAKE_BINARY_DIR@\n"), 1,
+                            {"[leaked-path] <prefix>/lib/pkgconfig/toy.pc:5", "[leaked-path] <prefix>/lib/pkgconfig/toy.pc:7", "2 findings."}, {}, {}, {}};
+  c["paths_in_pc_description"] = {with_pc("Description: a toy, made with -DN=1 \\\n  in @CMAKE_BINARY_DIR@\nURL: https://example.invalid/?from=@CMAKE_SOURCE_DIR@\nLibs: -ltoy\n"), 0,
+                                  {"Notes", "[leaked-path]"}, {"Findings"}, {}, {}};
+  const std::string no_module = "message(FATAL_ERROR \"The following required packages were not found:\\n\\n - toy\\n\")\n";
+  c["pc_file_needs_another"] = {toy_with({{"toyConfig.cmake", "message(STATUS \"  Package 'nosuch', required by 'toy', not found\")\n" + no_module}}), 2,
+                                {"[dependency-not-here] find_package(toy)", "asks for package nosuch, and"}, {"Findings"}, {}, {}};
+  c["pc_file_left_behind"] = {toy_with({{"toyConfig.cmake", no_module}, {"toy.pc.in", pc}}), 1, {"[package-broken] find_package(toy)", "asks pkg-config for toy. <source>/toy.pc.in was not installed."}, {"another one"}, {}, {}};
+  c["pc_file_in_wrong_folder"] = {with_pc(""), 1, {"[package-broken] find_package(toy)", "toy.pc is not where pkg-config looks"}, {}, {}, {}};
+  c["pc_file_in_wrong_folder"].files["toyConfig.cmake"] = no_module;
+  c["pc_file_in_wrong_folder"].files["CMakeLists.txt"] = replace_all(c["pc_file_in_wrong_folder"].files["CMakeLists.txt"], "lib/pkgconfig", "lib/cmake/toy");
+
+  // Another project builds the library with ExternalProject.
+  auto wrapped = [](const Files& library, const std::string& folder) {
+    Files f{{"CMakeLists.txt", "cmake_minimum_required(VERSION 3.20)\nproject(all LANGUAGES CXX)\ninclude(ExternalProject)\nExternalProject_Add(inner SOURCE_DIR ${CMAKE_SOURCE_DIR}/" + folder +
+                                   "\n  CMAKE_ARGS -DCMAKE_INSTALL_PREFIX=${CMAKE_INSTALL_PREFIX} -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER} -DEXT=${EXT})\n"},
+            {"toy.cpp", ""}};
+    for (const auto& [name, text] : library) f[folder + "/" + name] = text;
+    return f;
+  };
+  c["healthy_external_project"] = {wrapped(toy(), "toy"), 0, {"Nothing found in 1 target."}, {"Notes", "Not checked"}, {}, {}};
+  c["external_project_header_missing"] = {wrapped(c["missing_header"].files, "external/toy"), 1, {"[missing-header] #include <toy/toy.h>", "<source>/external/toy/include/toy/part.h"}, {"belongs to a dependency"}, {}, {}};
+  c["external_project_macro_forgotten"] = {
+      wrapped(toy_with({{"CMakeLists.txt", kHead + kStatic + "target_compile_definitions(toy PRIVATE TOY_N=3)\n" + kInstall + kInstallConfig}, {"include/toy/part.h", "#pragma once\nextern int parts[TOY_N];\n"}}), "toy"), 1,
+      {"[needs-author-flags] #include <toy/toy.h>", "-DTOY_N=3"}, {}, {}, {}};
+  c["external_project_private_dependency"] = {
+      wrapped(toy_with({{"CMakeLists.txt", kHead + kStatic + "target_include_directories(toy PRIVATE ${EXT}/include)\n" + kInstall + kInstallConfig}, {"include/toy/part.h", "#pragma once\n#include <ext.h>\n"}}), "toy"), 1,
+      {"[missing-header]", "/ext/include, but the package does not give consumers that folder"}, {"external-header"}, {"--", "-DEXT=@SOURCE@/../ext"}, {}};
+  c["external_project_private_dependency"].files["../ext/include/ext.h"] = "#define EXT 1\n";
   return c;
 }
 

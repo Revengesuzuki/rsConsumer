@@ -129,6 +129,12 @@ foreach(name IN ITEMS ${some_systems}
     bundled_dependency_of_a_component bundled_dependency_under_a_condition bundled_dependency_too_late prefix_other_copy_named
     healthy_subfolder_projects header_of_a_subfolder_has_namesake header_installed_in_another_folder
     subfolder_installs_no_header subfolder_only_for_the_linker readme_of_a_subfolder
+    healthy_parts healthy_parts_named part_forgets_another part_works_by_way_of_toy parts_in_folder_of_toy
+    parts_beside_toy part_looks_in_wrong_folder
+    parts_in_folder_always_loaded part_named_in_a_condition parts_in_folder_not_found part_misspelled part_left_behind part_named_left_behind
+    foreign_package_with_similar_name healthy_pc_file paths_in_pc_flags paths_in_pc_description pc_file_needs_another
+    pc_file_left_behind pc_file_in_wrong_folder healthy_external_project external_project_header_missing
+    external_project_macro_forgotten external_project_private_dependency
     component_left_out component_with_everything_left_out component_with_a_header_left_out
     options c_compiler_missing short_timeout unknown_generator keep
     headers_alone prefix_mode prefix_with_space source_untouched)
