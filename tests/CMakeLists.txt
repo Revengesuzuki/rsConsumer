@@ -22,7 +22,7 @@ if(ninja)
 endif()
 if(NOT MSVC)
   list(APPEND some_systems library_of_unknown_type named_library_lacks named_library_by_configuration
-    named_library_by_flag healthy_named_libraries named_library_split)
+    c_header_of_cpp_library variables_and_private_library named_library_by_flag healthy_named_libraries named_library_split)
   # Visual Studio's compiler gives no finding for TOY_INT new; in a C header, see PLAN.md.
   list(APPEND some_systems type_forgotten_in_c_header)
 endif()
@@ -50,7 +50,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   list(APPEND some_systems thin_archive shared_library_left_behind shared_library_in_folder healthy_shared_in_folder
     shared_library_in_old_prefix shared_library_in_old_prefix_allowed
     shared_library_not_linked shared_library_not_linked_below dependency_of_a_dependency
-    named_libraries_in_wrong_order named_shared_library_lacks system_name_for_consumers)
+    c_library_lacks_libm named_libraries_in_wrong_order named_shared_library_lacks system_name_for_consumers)
   find_program(fortran gfortran)
   if(fortran)
     list(APPEND some_systems fortran_runtime)
@@ -135,6 +135,9 @@ foreach(name IN ITEMS ${some_systems}
     foreign_package_with_similar_name healthy_pc_file paths_in_pc_flags paths_in_pc_description pc_file_needs_another
     pc_file_left_behind pc_file_in_wrong_folder healthy_external_project external_project_header_missing
     external_project_macro_forgotten external_project_private_dependency
+    healthy_c_library c_header_lacks_macro c_header_lacks_include c_part_left_behind hook_in_a_sample healthy_variables
+    healthy_variable_for_headers variables_and_missing_header variable_with_bare_name search_for_foreign_library
+    search_misspelled search_for_library_left_behind search_refuses_component search_result_not_checked
     component_left_out component_with_everything_left_out component_with_a_header_left_out
     options c_compiler_missing short_timeout unknown_generator keep
     headers_alone prefix_mode prefix_with_space source_untouched)
