@@ -578,7 +578,8 @@ class Checker {
       }
       if (!places && !(asks && adds_path)) continue;
       const Probe p = lab_.probe(other, names_, false);
-      if (p.found || mentions_components(one_line(errors_only(p.run.output)), other.name)) return other.name;
+      // Or it finds the file and does not want that version.
+      if (p.found || mentions_components(one_line(errors_only(p.run.output)), other.name) || mentions_path(p.run.output, pkg.file.generic_string())) return other.name;
     }
     return {};
   }
@@ -708,6 +709,10 @@ class Checker {
                        "needs package " + m + ". Its module is installed as " + here +
                            ", but the config file does not add that folder to CMAKE_MODULE_PATH.",
                        error_lines(ws_, failed.run)});
+        else if (const std::string own = refused_file(m, failed.run.output); !own.empty())
+          report_.add({Level::Error, "package-broken", subject,
+                       "asks for a version of " + m + " that is not here, and " + own + ", which is installed with it, has another one.",
+                       error_lines(ws_, failed.run)});
         else if (built_with(m, failed.run.output))
           report_.add({Level::Error, "package-broken", subject,
                        "asks for a version that is not here, but the library itself was built with another version of " + m + ".",
@@ -766,6 +771,15 @@ class Checker {
             return "Package " + c.name + " defines it, so a find_dependency(" + c.name + ") call is probably missing.";
       return relative(ws_, t.file) + " defines it, and the config file has to include that file first.";
     }
+    return {};
+  }
+
+  // The config file of a package that the library installs too, if CMake says
+  // that it has considered it and not accepted it.
+  std::string refused_file(const std::string& dependency, const std::string& output) const {
+    if (!ws_.own_prefix()) return {};
+    for (const auto& c : package_configs(ws_.prefix()))
+      if (lower(c.name) == lower(dependency) && mentions_path(output, c.file.generic_string())) return relative(ws_, c.file);
     return {};
   }
 

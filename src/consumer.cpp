@@ -102,6 +102,10 @@ std::vector<std::string> ConsumerLab::settings() const {
   std::vector<std::string> args;
   const std::string toolchain = toolchain_text();
   if (!opt_.generator.empty()) args = {"-G", opt_.generator};
+  // A dependency that the library installs too is taken from there.
+  std::set<std::string> own;
+  if (ws_.own_prefix())
+    for (const auto& c : package_configs(ws_.prefix())) own.insert({lower(c.name) + "_dir", lower(c.name) + "_root"});
   for (const auto& a : opt_.cmake_args) {
     // The same compiler and the same places to look for dependencies, but no
     // library options.
@@ -110,6 +114,7 @@ std::vector<std::string> ConsumerLab::settings() const {
     size_t eq = a.find('=');
     if (eq == a.npos) continue;
     std::string name = a.substr(2, a.find_first_of(":=") - 2), value = a.substr(eq + 1);
+    if (own.count(lower(name))) continue;
     if (name == "CMAKE_MODULE_PATH" || name.ends_with("_ROOT") || name.ends_with("_DIR"))
       args.push_back(a.substr(0, eq + 1) + full_paths(value));
     else if (shared_setting(name) || (!name.starts_with("CMAKE_") && !name.starts_with("BUILD_") && has_word(toolchain, name)))
