@@ -305,6 +305,27 @@ The Windows tests have two jobs now, `windows-cl` and `windows-other`, and each 
 
 The runs on Windows and macOS, on 27 December, showed one mistake in the code and two in the tests. Visual Studio's linker writes `EXT_LIBRARY-NOTFOUND.lib`, and the rule for `-NOTFOUND` did not know that ending. GCC 15 takes C23, where `bool` needs no header, so that test has `wchar_t` now. And Apple's compiler had turned a `std::string` of a test into a number, so nothing was missing in the C program. After that all three jobs passed. The last change, in that one test, was run on macOS and Linux only.
 
+## State on 27 December 2026, version 0.3.16
+
+Written, tested on Linux, and not released. It is in the branch `next-0.3.16`. The run on Windows and macOS that belongs before a release could not be started: on the page of the workflow GitHub says "Your account's billing is currently locked. Please update your payment information." Only the owner can change that.
+
+Done: 112 small packages for the three subjects that 0.3.15 had left open. 46 for programs and plugins that need libraries or take plugins, 34 for version files that CMake's own function has not written, and 32 for languages and policies. The expected answer was written down before each first run. 0.3.16 gives another answer than 0.3.15 for 30 of them. 19 of these had a mistake that a consumer runs into, and 0.3.15 ended with "Nothing found". 5 more had no result at all.
+
+- Programs and plugins: nobody links to them, so the linker never looks at what they need. Now the program reads that from the ELF files itself, on Linux, and searches where the system would: the RPATH, the folders of the system, and `lib` in the prefix, because a system that has the prefix in its search path finds that one.
+- Nothing is said if a library is in another folder and an installed file mentions `LD_LIBRARY_PATH`. The same goes for a plugin if a program or library of the package finds the library before.
+- A program with `ENABLE_EXPORTS` is a target if it gives an include folder or if headers are installed. The first try took each of them, and then a program that has it only for backtraces got `no-headers`.
+- Version files: the package is asked for the version that it names. If that is still `@PROJECT_VERSION@`, or none at all, it is the version of the CMake project. A version that is no number, such as `1.2-beta`, is not asked for.
+- Version files with the text of CMake's own function are not asked, to save time. Somebody who has edited such a file gets no finding.
+- Languages: a config file that enables a language without a compiler here was a false alarm. A package that needs C from a project with only C++ gets a note. If the library is a C library, it gets none.
+- Policies: no mistake found. `cmake_minimum_required()`, unknown policies and a `PUSH` without `POP` are all reported already.
+- Not noticed: a config file that changes `CMAKE_CXX_STANDARD` or `CMAKE_CXX_FLAGS` of its consumers.
+
+In 7 packages my expectation was wrong, or the package was not what I meant, and I corrected that. Among them are two languages without a compiler, where the answer is exit code 2 and not 0, because nothing could be tried.
+
+They were run with GCC 13, GCC 14 and Clang, as Release and Debug builds, with Makefiles, Ninja and Ninja Multi-Config, and with CMake 3.20, 3.28 and 4.5. The answers differ for four of them, because of the CMake version that the package asks for or because Clang has no OpenMP here. All tests passed on Linux with GCC 13, GCC 14 and Clang, and those about C also with `-std=gnu23`. For Windows the sources were only compiled, with a MinGW cross compiler.
+
+To do before the release: the workflow "Windows and macOS" with `all`. It also has to show the last change of 0.3.15, in one test, with MinGW. Then the number of MinGW tests in README.md has to be corrected, and the branch can be merged.
+
 ## What 1.0.0 needs
 
 1.0.0 promises that the exit codes, the names of the findings, the inputs and outputs of the action and `format` 1 of the JSON file stay as they are.
@@ -328,7 +349,7 @@ As a small step before it, all 110 packages made for 0.3.12 were checked once mo
 
 Without the sample, the last release on 23 January is a 0.x version, and the README goes on saying that the newer versions were tried on no real library.
 
-Next: the sample, if the owner allows it. Until 20 January also more small packages, for places where few have been tried: libraries that install plugins or programs which need their own libraries, version files that are not written by CMake's own function, and packages that enable languages or set policies for their consumers. A run on Windows and macOS only before a release. From 21 January only checks and bug fixes.
+Next: the sample, if the owner allows it. Before that, the release of 0.3.16, as soon as GitHub Actions runs again. Until 20 January also more small packages, for places where few have been tried: packages that change settings of their consumers, programs and plugins on macOS and Windows, and version files that are installed at another place than the config file. A run on Windows and macOS only before a release. From 21 January only checks and bug fixes.
 
 ## Build and layout
 
