@@ -1,15 +1,17 @@
 # Changes
 
-## Not released yet
+## 0.3.12
 
 False alarms that are gone:
 
 - `config-not-found` for a package that another installed one brings along and finds itself, with `ext_DIR`, `ext_ROOT`, `CMAKE_PREFIX_PATH`, `PATHS`, `HINTS` or `include()`. It is a note.
 - `headers-unreachable` next to the real finding, if consumers get an include folder of the source or build folder. The headers are under "Not checked".
+- `config-not-found` for a package that the library installs too, if the options after `--` give another place for it with `ext_DIR` or `ext_ROOT`. Consumers get the installed copy now.
 - A `left-behind` note for a header that belongs to a component with `EXCLUDE_FROM_ALL`.
 
 Problems that were missed:
 
+- `package-broken` if the config file asks for a version of a package that the library installs too, in another version. It was `dependency-not-here`, with the advice to install it.
 - The `left-behind` note for a header, if others in its folder belong to such a component.
 
 New:
