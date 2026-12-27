@@ -88,7 +88,7 @@ To check a static and a shared build in one go, add `--shared-and-static`. It bu
       --shared-and-static
 ```
 
-Both inputs take one argument per line. Findings appear as annotations on the run and fail the job. Set `fail: false` to only show them. The job still fails if there is no result. Install the library's own dependencies in an earlier step. The outputs `exit-code` and `json` are there for later steps.
+`cmake-args` and `options` take one argument per line. `path` is the folder of the library, if it is not the top of the repository. Findings appear as annotations on the run and fail the job. Set `fail: false` to only show them. The job still fails if there is no result. Install the library's own dependencies in an earlier step. The outputs `exit-code` and `json` are there for later steps.
 
 <picture><source media="(prefers-color-scheme: light)" srcset="docs/images/art/divider-light.webp"><img width="100%" src="docs/images/art/divider-dark.webp" alt=""></picture>
 
@@ -127,6 +127,24 @@ Under "Not checked" you find what could not be tried here, for example a header 
 Exit code 0 means nothing was found in the targets that were tried. Exit code 2 means there is no result: the library did not build, it installed nothing, or no target could be tried.
 
 `--headers` also compiles every public header alone, and reports `header-not-standalone` for those that fail, unless `needs-author-flags` has already named the macro or the standard that they lack. It is off because many good libraries have headers that are not meant to be used that way.
+
+These names appear only under "Notes" or "Not checked". Some of the names above appear there too, if the case is less certain:
+
+| Notes | |
+|---|---|
+| `left-behind` | A header that was not installed, and most others around it were |
+| `machine-path` | A full path to a library or package outside of yours |
+| `nested-prefix` | A config file in a prefix of its own, which consumers have to add |
+| `same-build` | `BUILD_SHARED_LIBS` made no difference |
+
+| Not checked | |
+|---|---|
+| `needs-components`, `component-not-found` | A component has to be named, or the package refuses the one you named |
+| `targets-not-loaded`, `no-targets` | Targets in the installed files that `find_package` did not give, or no library at all |
+| `component-not-installed` | A component that a plain `cmake --install` leaves out |
+| `dependency-not-here`, `external-header` | A package or header of somebody else is not on this machine |
+| `config-file` | A helper of another package, or one of two versions |
+| `headers` | No installed header could be tried |
 
 ## JSON
 
@@ -167,8 +185,8 @@ Version 0.3.1 fixes false alarms that the samples could not show, for example wi
 |---|---|
 | Linux, GCC 13 and Clang 18, CMake 3.20, 3.28 and 4.5 | The tests, and the samples above with GCC 13 and CMake 3.28 or 3.31 |
 | macOS 15, Apple Clang 17 | The tests |
-| Windows Server 2025, Visual Studio 2026 (MSVC 19.52) | The tests with Ninja, 18 of them also with Visual Studio's own project files |
-| Windows Server 2025, MinGW GCC 15 | 94 of the tests with Ninja, one healthy library with Makefiles |
+| Windows Server 2025, Visual Studio 2026 (MSVC 19.52) | The tests with Ninja, 19 of them also with Visual Studio's own project files |
+| Windows Server 2025, MinGW GCC 15 | 97 of the tests with Ninja, one healthy library with Makefiles |
 
 The GitHub Action was run on `ubuntu-24.04`, `macos-15` and `windows-2025`, on a healthy library and on one without its header.
 
@@ -217,7 +235,7 @@ CMake's own [VERIFY_INTERFACE_HEADER_SETS](https://cmake.org/cmake/help/latest/p
 - If the headers of a dependency are in a folder that the compiler searches by itself, such as `/usr/include`, every consumer here finds them. A dependency that should be `PUBLIC` is then not noticed.
 - Nothing is run. A library that builds and links but behaves differently for consumers looks fine here. That goes for installed programs too, and for functions of the package that call a program which was not installed.
 - Library files that a target names are not looked at with Visual Studio, or if they are named only in `INTERFACE_LINK_OPTIONS`. With `--prefix` the name of the file has to contain the name of the package.
-- The small projects are written in C++. Headers of a C library that are no C++ are compiled as C. With Visual Studio's compiler, a macro that such a header lacks is not reported. Fortran module files are not checked.
+- The small projects are written in C++. Headers of a C library that are no C++ are compiled as C. CMake tells Visual Studio's compiler that the headers of an installed package are external, and then it accepts a few mistakes, such as a missing type in some places. Consumers get no error there, and rsConsumer does not report one. Fortran module files are not checked.
 - The dependencies of your library have to be installed. A dependency that is missing on this machine, or here only in a wrong version, is reported as not checked.
 - CMake cannot work in a folder with one of the characters `[ ] ; " $ \ | < >` in its path. If the temporary folder or the folder after `--prefix` is one, there is no result.
 - The install step is refused if one of CMake's install rules writes outside the temporary folder. Custom install scripts are not inspected.

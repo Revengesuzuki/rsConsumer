@@ -249,7 +249,15 @@ Then 32 for bundled packages with a version file, header-only libraries in sever
 - A package that asks with `QUIET` for a version that its bundled copy does not have, and goes on without it, gets the note only.
 - A finding stays a finding if the missing file belongs to a component with `EXCLUDE_FROM_ALL`. A plain `cmake --install` gives consumers a broken package. The component is named under "Not checked".
 
-The test that found nothing with Visual Studio's compiler has the line `TOY_INT new;` in a C header. The log shows only that there was no finding, and no Visual Studio is at hand here, so this is a guess: with `/w`, the compiler may take that line for C++, because a missing type is a warning there (C4430) that is only treated as an error, and `new` is also a word that can follow a member. The header would then compile as C++, and nothing is missing. The healthy C header passed, so compiling as C works. `macro_forgotten_in_c_header` now has an array with a size from the macro, which no compiler accepts without it. It runs with Visual Studio's compiler again, also with project files. The old header is `type_forgotten_in_c_header`, for the other compilers only. The next run on Windows shows if the guess is right. Until then the README keeps the limit.
+The test that found nothing with Visual Studio's compiler for 0.3.11 has the line `TOY_INT new;` in a C header. My guess was that `/w` hides the missing type. That was half right. The run on Windows asked the compiler itself:
+
+- As C++ the line has one error only, C4430, the missing type. The word `new` after a member is accepted.
+- `/w` does not hide C4430. `/external:W0` does, and CMake gives that option for the headers of an installed package. So the header compiles as C++, for rsConsumer and for every consumer.
+- `TOY_INT size;` is an error (C3646) for external headers too, and as C both lines are errors.
+
+So no finding is the right answer there, and nothing in the rules was changed. `macro_forgotten_in_c_header` has an array with a size from the macro now. It passes with Visual Studio's compiler, also with project files. The old header is `type_forgotten_in_c_header`, for the other compilers only.
+
+The first run on Windows and macOS failed, because `tests/unit.cpp` used `std::find` without `<algorithm>`. GCC 13 and Clang 18 let that go, and GCC 15 on Windows does not, so no test ran with MinGW. GCC 14 shows the error on Linux too. All tests had passed on macOS and with Visual Studio's compiler in that run. A second, shorter run had only the MinGW step, and it passed.
 
 ## What 1.0.0 needs
 
@@ -257,15 +265,24 @@ The test that found nothing with Visual Studio's compiler has the line `TOY_INT 
 
 | | State |
 |---|---|
-| Names, exit codes, action and JSON described in the README | Done |
-| A random sample of real projects with the rules since 0.3.1, half of it as Debug builds, with at most one false alarm in 50 projects | Open. It is not started without the owner's permission |
+| Names, exit codes, action and JSON described in the README | Done in 0.3.12. The names of 13 notes and of things not checked, and the input `path`, were missing. The test `names` compares the sources and `action.yml` with the README now |
+| A random sample of real projects with the rules since 0.3.1, half of it as Debug builds, with at most one false alarm in 50 projects | Open. It is not started without the owner's permission. How it will be done is written below |
 | No change to the rules after that sample, except for mistakes that it shows | Open |
 | The tests on Linux, Windows and macOS with the last code | Before each release |
 | `uses: Revengesuzuki/rsConsumer@...` tried from another repository, and a `v1` tag | Only possible when the repository is public. The owner decides that |
 
+The sample, decided before it is drawn:
+
+- Projects are drawn with a written down seed from the two lists of the earlier samples, without the projects that were in one of them, until 100 have given a result. Every second one is built as Debug.
+- The version, compiler, CMake version and options are fixed first, and are the same for all.
+- Every project with exit code 1 is read by hand and tried with a consumer that rsConsumer did not write. A finding is a false alarm if that consumer works and the message is not true. One wrong finding next to real ones counts too.
+- More than two false alarms in the 100 mean that the rules have to change, and then a new sample is needed.
+
+As a small step before it, all 110 packages made for 0.3.12 were checked once more as Debug builds. Exit code, names and subjects were the same as with Release for each of them. That does not replace the sample.
+
 Without the sample, the last release on 23 January is a 0.x version, and the README goes on saying that the newer versions were tried on no real library.
 
-Next: until 20 January, more small packages where rules meet (several of the notes in one package, bundled packages with a version file, header-only libraries in several components), then a run on Windows and macOS and the next release. From 21 January only checks and bug fixes.
+Next: the sample, if the owner allows it. Until 20 January also more small packages, for places where few have been tried: `external-header` with components, toolchain files with bundled packages, and libraries that install a part of their headers in a subfolder project. A run on Windows and macOS only before a release. From 21 January only checks and bug fixes.
 
 ## Build and layout
 

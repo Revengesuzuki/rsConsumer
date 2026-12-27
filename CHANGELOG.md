@@ -21,7 +21,9 @@ New:
 
 Also changed:
 
-- For a library with `LANGUAGES C` only, the options of its build are read from Visual Studio's project files. So far only a unit test shows this.
+- For a library with `LANGUAGES C` only, the options of its build are read from Visual Studio's project files. A test with Visual Studio 2026 shows this too.
+- The README lists the names of all notes and of things not checked, and the input `path` of the action.
+- The limit about macros in C headers with Visual Studio's compiler is gone from the README. That compiler accepts the header of the old test for every consumer.
 
 ## 0.3.11
 
