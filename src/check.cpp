@@ -1743,8 +1743,9 @@ class Checker {
       // find_library(EXT ...) leaves EXT-NOTFOUND, and the package does not ask for that.
       const std::string end = "-NOTFOUND";
       if (std::all_of(libraries.begin(), libraries.end(), [&](std::string l) {
+            if (l.starts_with("-l")) l.erase(0, 2);
+            if (l.ends_with(".lib")) l.resize(l.size() - 4);  // in the message of Visual Studio's linker
             if (!l.ends_with(end)) return false;
-            l = l.substr(l.starts_with("-l") ? 2 : 0);
             const auto sought = sought_by(ws_.prefix() / rel, l.substr(0, l.size() - end.size()));
             return !sought.empty() && own_file_sought(sought, moved.name).empty();
           })) {
