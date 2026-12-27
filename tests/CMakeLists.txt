@@ -50,6 +50,9 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   list(APPEND some_systems thin_archive shared_library_left_behind shared_library_in_folder healthy_shared_in_folder
     shared_library_in_old_prefix shared_library_in_old_prefix_allowed
     shared_library_not_linked shared_library_not_linked_below dependency_of_a_dependency
+    program_lacks_library program_library_in_folder program_library_in_old_prefix program_library_in_old_prefix_allowed
+    plugin_lacks_library plugin_library_beside_it healthy_program_with_library healthy_library_in_lib healthy_program_by_script
+    healthy_plugin_of_a_program
     c_library_lacks_libm named_libraries_in_wrong_order named_shared_library_lacks system_name_for_consumers)
   find_program(fortran gfortran)
   if(fortran)
@@ -117,6 +120,10 @@ foreach(name IN ITEMS ${some_systems}
     headers_alone_component headers_alone_component_named headers_alone_component_fails
     object_library_lacks toolchain_with_own_root toolchain_replaces_prefix_path toolchain_asks_for_variable
     healthy_program healthy_program_by_hand program_not_there program_in_old_prefix program_never_included
+    healthy_program_with_plugins program_with_plugins_forgets program_with_plugins_header_missing program_with_exports_only plugin_not_there
+    healthy_version_file healthy_version_beta version_file_only_the_number version_file_not_filled_in version_file_not_looked_for
+    version_file_with_wrong_name version_file_in_wrong_order healthy_version_for_the_config
+    language_without_compiler config_needs_c config_asks_for_c_compiler healthy_config_enables_c source_for_consumers_in_c
     package_with_programs_only target_by_function_in_old_prefix
     healthy_c_header macro_forgotten_in_c_header healthy_macro_in_c_header
     config_of_the_build_folder source_folder_in_an_option source_folder_in_a_variable
