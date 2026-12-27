@@ -186,7 +186,7 @@ Version 0.3.1 fixes false alarms that the samples could not show, for example wi
 | Linux, GCC 13 and Clang 18, CMake 3.20, 3.28 and 4.5 | The tests, and the samples above with GCC 13 and CMake 3.28 or 3.31 |
 | macOS 15, Apple Clang 17 | The tests |
 | Windows Server 2025, Visual Studio 2026 (MSVC 19.52) | The tests with Ninja, 19 of them also with Visual Studio's own project files |
-| Windows Server 2025, MinGW GCC 15 | 99 of the tests with Ninja, one healthy library with Makefiles |
+| Windows Server 2025, MinGW GCC 15 | 106 of the tests with Ninja, one healthy library with Makefiles |
 
 The GitHub Action was run on `ubuntu-24.04`, `macos-15` and `windows-2025`, on a healthy library and on one without its header.
 

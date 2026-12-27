@@ -286,6 +286,8 @@ In 10 of them I had written down a wrong exit code, and in 13 more another name 
 - Projects inside of the build get `CMAKE_EXPORT_COMPILE_COMMANDS` from the environment. They have no answer of CMake's file API, so the object files tell which sources belong to a library.
 - What such a project installs while it is built is not looked at first. If its prefix is a real folder, it writes there, as it would without rsConsumer. The README says so.
 
+One run on Windows and macOS, on 27 December, and everything passed. The Windows job took 38 of its 45 minutes, 10 more than for 0.3.13. If more tests come, the steps for MinGW and for Visual Studio's project files have to run fewer of them.
+
 ## What 1.0.0 needs
 
 1.0.0 promises that the exit codes, the names of the findings, the inputs and outputs of the action and `format` 1 of the JSON file stay as they are.
