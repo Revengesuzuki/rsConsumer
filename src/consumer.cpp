@@ -82,7 +82,7 @@ void ConsumerLab::write_project(const fs::path& dir, const std::string& cmake, s
 }
 
 std::string ConsumerLab::find_line(const PackageConfig& pkg) const {
-  std::string s = "find_package(" + pkg.name + " CONFIG REQUIRED";
+  std::string s = "find_package(" + pkg.name + (pkg.version.empty() ? "" : " " + pkg.version) + " CONFIG REQUIRED";
   if (!pkg.ask.empty())
     s += " COMPONENTS " + pkg.ask;
   else if (pkg.components && !opt_.components.empty()) s += " COMPONENTS " + join(opt_.components, " ");
@@ -211,7 +211,8 @@ Probe ConsumerLab::probe(const PackageConfig& pkg, const std::vector<std::string
   std::string cm = find_line(pkg);
   std::string mark(kMark);
   // Not _DIR, some config files overwrite that one.
-  cm += "message(STATUS \"" + mark + "config|${" + pkg.name + "_CONFIG}\")\n";
+  cm += "message(STATUS \"" + mark + "config|${" + pkg.name + "_CONFIG}\")\n"
+        "message(STATUS \"" + mark + "version|${" + pkg.name + "_CONSIDERED_VERSIONS}\")\n";
   const std::string upper = capitals(pkg.name);
   std::vector<std::string> variables{pkg.name + "_INCLUDE_DIRS", pkg.name + "_INCLUDE_DIR"};
   if (upper != pkg.name) variables.insert(variables.end(), {upper + "_INCLUDE_DIRS", upper + "_INCLUDE_DIR"});
@@ -236,7 +237,8 @@ Probe ConsumerLab::probe(const PackageConfig& pkg, const std::vector<std::string
         "    if(language)\n      list(APPEND languages ${language})\n    endif()\n  endforeach()\n"
         "  get_target_property(file \"${t}\" IMPORTED_LOCATION)\n  if(file)\n    list(APPEND files \"${file}\")\n  endif()\n"
         "  get_target_property(dirs \"${t}\" INTERFACE_LINK_DIRECTORIES)\n"
-        "  message(STATUS \"" + mark + "target|${own}|${t}|${type}|${inc}|${lib}|${files}|${dirs}|${languages}|\")\n"
+        "  get_target_property(exports \"${t}\" ENABLE_EXPORTS)\n  if(exports)\n    set(exports 1)\n  endif()\n"
+        "  message(STATUS \"" + mark + "target|${own}|${t}|${type}|${inc}|${lib}|${files}|${dirs}|${languages}|${exports}|\")\n"
         "endforeach()\n";
   fs::path dir = new_project(cm, 0);
 
@@ -259,6 +261,9 @@ Probe ConsumerLab::probe(const PackageConfig& pkg, const std::vector<std::string
     if (rest.starts_with("config|")) {
       p.config = fs::path(rest.substr(7)).lexically_relative(ws_.prefix());
       p.found = is_inside(fs::path(rest.substr(7)), ws_.prefix());
+    } else if (rest.starts_with("version|")) {
+      // The last one is that of the file it took.
+      if (const auto all = split(rest.substr(8), ';'); !all.empty()) p.version = trim(all.back());
     } else if (rest.starts_with("variable|")) {
       const size_t end = rest.find('|', 9);
       if (auto dirs = split(rest.substr(end + 1), ';'); !dirs.empty())
@@ -268,14 +273,14 @@ Probe ConsumerLab::probe(const PackageConfig& pkg, const std::vector<std::string
     } else if (rest.starts_with("target|")) {
       // Fields can be empty, so cut by hand.
       std::vector<std::string> f;
-      for (size_t start = 7; f.size() < 8;) {
+      for (size_t start = 7; f.size() < 9;) {
         size_t end = rest.find('|', start);
         if (end == rest.npos) break;
         f.emplace_back(rest.substr(start, end - start));
         start = end + 1;
       }
-      if (f.size() < 8) continue;
-      ProbedTarget t{f[1], f[2], {}, {}, {}, split(f[7], ';'), split(f[5], ';'), {}, {}};
+      if (f.size() < 9) continue;
+      ProbedTarget t{f[1], f[2], {}, {}, {}, split(f[7], ';'), split(f[5], ';'), {}, f[8] == "1", {}};
       // Config files written by hand often say UNKNOWN. The file name says more,
       // but not for .lib and .dll.a, which can belong to a DLL.
       if (t.type == "UNKNOWN_LIBRARY" && !t.files.empty()) {
@@ -382,6 +387,21 @@ std::string ConsumerLab::traced_targets(const PackageConfig& pkg, bool hint, std
   return out;
 }
 
+WithoutC ConsumerLab::without_c(const PackageConfig& pkg, const std::vector<std::string>& targets, bool hint) {
+  const std::string mark = std::string(kMark) + "source|";
+  std::string cm = find_line(pkg) + "get_property(languages GLOBAL PROPERTY ENABLED_LANGUAGES)\nforeach(t IN ITEMS";
+  for (const auto& t : targets) cm += " \"" + t + "\"";
+  cm += ")\n  get_target_property(sources \"${t}\" INTERFACE_SOURCES)\n  if(sources MATCHES \"([^;]*[.]c)(>|;|$)\" AND NOT \"C\" IN_LIST languages)\n"
+        "    message(STATUS \"" + mark + "${t}|${CMAKE_MATCH_1}\")\n  endif()\nendforeach()\n";
+  const fs::path dir = new_project(cm, 0);
+  write_file(dir / "CMakeLists.txt", replace_all(read_file(dir / "CMakeLists.txt"), "project(consumer LANGUAGES C CXX)", "project(consumer LANGUAGES CXX)"));
+  WithoutC out{configure(dir, &pkg, hint, {"-UCMAKE_C_COMPILER*"}), {}};
+  for (const auto& line : split_lines(out.run.output))
+    if (const size_t at = line.find(mark); at != line.npos)
+      if (const auto parts = split(std::string_view(line).substr(at + mark.size()), '|'); parts.size() == 2) out.sources.emplace_back(parts[0], trim(parts[1]));
+  return out;
+}
+
 std::set<std::pair<std::string, int>> ConsumerLab::executed(const PackageConfig& pkg, bool hint) {
   fs::path dir = new_project(find_line(pkg), 0);
   std::set<std::pair<std::string, int>> out;
@@ -412,7 +432,10 @@ std::vector<TargetBuild> ConsumerLab::build(const PackageConfig& pkg, const std:
   const std::string ending = program_in_c_ ? ".c" : ".cpp";
   for (size_t i = 0; i < targets.size(); ++i) {
     std::string n = std::to_string(i);
-    cm += "add_executable(rsconsumer_use" + n + " use" + n + ending + ")\n";
+    // Only plugins can link to a program.
+    cm += "set(type)\nif(TARGET \"" + targets[i] + "\")\n  get_target_property(type \"" + targets[i] + "\" TYPE)\nendif()\n"
+          "if(type STREQUAL \"EXECUTABLE\")\n  add_library(rsconsumer_use" + n + " MODULE use" + n + ending + ")\n"
+          "else()\n  add_executable(rsconsumer_use" + n + " use" + n + ending + ")\nendif()\n";
     if (!whole.empty()) {
       std::string msvc, apple, files;
       for (const auto& w : whole[i]) {

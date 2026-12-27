@@ -12,6 +12,7 @@
 
 #include "commands.h"
 #include "consumer.h"
+#include "elf_files.h"
 #include "includes.h"
 
 namespace {
@@ -310,6 +311,7 @@ class Checker {
     if (!configs.empty() && refused_ == configs.size())
       report_.add({Level::Unchecked, "component-not-found", join(opt_.components, ","),
                    "no package here knows components, so the check was made without.", {}});
+    loaded_libraries();
     leaks();
     thin_archives();
     old_prefix_in_files();
@@ -590,7 +592,7 @@ class Checker {
       if (Probe with = lab_.probe(here(moved, rel), names_, hint); with.found || !with.run.ok()) {
         if (!with.found) {  // a target that nobody defines, for example
           p.run = with.run;
-          p.targets.push_back({moved.target_of_variables, "INTERFACE_LIBRARY", {}, {}, {}, {}, {}, {}, {}});
+          p.targets.push_back({moved.target_of_variables, "INTERFACE_LIBRARY", {}, {}, {}, {}, {}, {}, false, {}});
         } else {
           p = std::move(with);
         }
@@ -602,6 +604,7 @@ class Checker {
     // Where the package loads now decides where its targets are built.
     ws_.arrange(works);
     PackageConfig pkg = here(moved, rel);
+    if (works == Layout::Moved) own_version(pkg, p, hint);
     std::set<std::string> loaded;
     for (const auto& t : p.targets) loaded.insert(t.name);
     if (forgets_targets(pkg, loaded) && loaded.empty()) return;
@@ -609,8 +612,10 @@ class Checker {
     std::vector<ProbedTarget> targets;
     for (auto& t : p.targets) {
       if (foreign_.count(t.name) || !handled_.insert(t.name).second) continue;
-      if (t.type == "EXECUTABLE") program(t);
-      if (t.type == "EXECUTABLE" || t.type == "MODULE_LIBRARY") continue;
+      const bool plugin = t.type == "MODULE_LIBRARY", is_program = t.type == "EXECUTABLE";
+      if (plugin || is_program) program_or_plugin(t);
+      // Many programs have ENABLE_EXPORTS only for the names in a backtrace.
+      if (plugin || (is_program && !(t.takes_plugins && (!t.include_dirs.empty() || installs_headers())))) continue;
       report_.types.insert(t.name + " " + t.type);
       for (const auto& f : t.named_files) report_.types.insert(t.name + (shared_file(f) ? " shared file" : " static file"));
       usable.push_back(t.name);
@@ -626,6 +631,7 @@ class Checker {
       return;
     }
 
+    if (works == Layout::Moved) in_a_project_without_c(pkg, usable, hint);
     seen_.insert(seen_.end(), targets.begin(), targets.end());
     auto together = lab_.build(pkg, usable, hint);
     if (together.front().run.ok()) {
@@ -654,17 +660,82 @@ class Checker {
     whole_library(pkg, targets, hint, works);
   }
 
-  // Programs are not run. CMake checks that they are there only in the files that it exports.
-  void program(const ProbedTarget& t) {
+  bool installs_headers() const {
+    const auto files = list_files(ws_.prefix());
+    return std::any_of(files.begin(), files.end(), main_header);
+  }
+
+  // Consumers write find_package(toy 1.2). CMake asks the version file then, and a
+  // wrong one refuses even the version that it names.
+  void own_version(const PackageConfig& pkg, const Probe& p, bool hint) {
+    const fs::path config = ws_.prefix() / p.config, folder = config.parent_path();
+    const std::string stem = config.stem().string(), first = stem + "Version.cmake", second = stem + "-version.cmake";
+    fs::path file = is_file(folder / second) ? folder / second : folder / first;
+    std::string version = p.version;
+    const bool ignored = !is_file(file);
+    if (ignored) {
+      // A file with another name, which nothing in the folder reads.
+      const std::string own = letters_only(pkg.name);
+      std::string all;
+      std::vector<fs::path> candidates;
+      std::error_code ec;
+      for (const auto& e : fs::directory_iterator(folder, ec)) {
+        if (e.path().extension() != ".cmake" || !is_file(e.path())) continue;
+        const std::string text = read_file(e.path()), name = letters_only(e.path().stem().string());
+        if ((name == own + "version" || name == own + "configversion" || name == own + "versionconfig") && has_word(cmake_code(text), "PACKAGE_VERSION_COMPATIBLE"))
+          candidates.push_back(e.path());
+        else
+          all += text;
+      }
+      if (candidates.size() != 1 || contains(all, candidates[0].stem().string())) return;
+      file = candidates[0];
+      version.clear();
+      for (const auto& c : parse_cmake(read_file(file)))
+        if (c.name == "set" && c.args.size() == 2 && c.args[0] == "PACKAGE_VERSION") version = c.args[1];
+    } else if (contains(read_file(file), "# This is a basic version file for the Config-mode of find_package()")) {
+      return;
+    }
+    const bool not_filled_in = contains(version, "@");
+    auto number = [](const std::string& s) {
+      return !s.empty() && s.find_first_not_of("0123456789.") == s.npos && s.front() != '.' && s.back() != '.' && !contains(s, "..") && std::count(s.begin(), s.end(), '.') < 4;
+    };
+    if (not_filled_in || version.empty() || version == "unknown" || contains(version, "$")) version = cache_value(ws_.build_now(), "CMAKE_PROJECT_VERSION");
+    if (!number(version)) return;
+    PackageConfig asks = pkg;
+    asks.version = version;
+    const Probe with = lab_.probe(asks, {}, hint);
+    if (with.found) return;
+    const std::string where = relative(ws_, file);
+    report_.add({Level::Error, "version-refused", "find_package(" + pkg.name + " " + version + ")",
+                 ignored         ? "fails. The version is in " + where + ", and find_package only looks for " + first + " or " + second + " there."
+                 : not_filled_in ? "fails. " + where + " still has " + p.version + " in it. configure_file() would fill that in, install() does not."
+                                 : "fails, although that is the version of the package. See " + where + ".",
+                 error_lines(ws_, with.run)});
+  }
+
+  // The small projects enable C and C++. Many C++ projects enable only that.
+  void in_a_project_without_c(const PackageConfig& pkg, const std::vector<std::string>& targets, bool hint) {
+    if (ws_.own_prefix() && cache_value(ws_.build_now(), "CMAKE_CXX_COMPILER").empty()) return;  // a C library
+    const WithoutC r = lab_.without_c(pkg, targets, hint);
+    if (!r.run.ok())
+      report_.add({Level::Note, "needs-language", "find_package(" + pkg.name + ")",
+                   "fails in a project without C, such as project(app LANGUAGES CXX). With enable_language(C) in the config file it would not.", error_lines(ws_, r.run)});
+    for (const auto& [target, file] : r.sources)
+      report_.add({Level::Note, "needs-language", "target " + target,
+                   "gives its consumers a C file to compile. A project without C, such as project(app LANGUAGES CXX), leaves it out, and CMake does not say so.", {ws_.pretty(file)}});
+  }
+
+  // Programs and plugins are not run. CMake checks that they are there only in the files that it exports.
+  void program_or_plugin(const ProbedTarget& t) {
     if (t.files.empty() || std::any_of(t.files.begin(), t.files.end(), [](const auto& f) { return fs::path(f).is_relative() || is_file(f) || is_file(f + ".exe"); })) return;
     const std::string file = t.files.front(), old = ws_.original_prefix().generic_string();
     if (is_inside(file, ws_.source()) || is_inside(file, ws_.build())) return;  // a leaked path
     if (ws_.own_prefix() && is_inside(file, old) && is_file(ws_.prefix() / fs::path(file).lexically_relative(old)))
       report_.add({opt_.allow_fixed_prefix ? Level::Note : Level::Error, "fixed-prefix", "target " + t.name,
-                   "is a program that is only found while the prefix stays at the path given when the library was configured.",
+                   (t.type == "EXECUTABLE" ? "is a program" : "is a plugin") + std::string(" that is only found while the prefix stays at the path given when the library was configured."),
                    {replace_all(file, old, "<old prefix>")}});
     else
-      report_.add({Level::Error, "target-broken", "target " + t.name, "is a program, and its file is not there.", {ws_.pretty(file)}});
+      report_.add({Level::Error, "target-broken", "target " + t.name, std::string(t.type == "EXECUTABLE" ? "is a program" : "is a plugin") + ", and its file is not there.", {ws_.pretty(file)}});
   }
 
   // True for a file of pkg, which can be in the folder of the other package.
@@ -833,10 +904,29 @@ class Checker {
     return !referenced_targets(one_line(r.output)).empty() && (contains(first, "_FOUND to FALSE") || !referenced_targets(first).empty());
   }
 
+  // From "No CMAKE_Fortran_COMPILER could be found" and 'Swift language not
+  // supported by "Unix Makefiles" generator'. Empty if the errors begin with another one.
+  static std::string language_not_here(const std::string& text) {
+    const std::string first = text.substr(0, text.find("CMake Error", text.find("CMake Error") + 1));
+    constexpr std::string_view compiler = "No CMAKE_", generator = " language not supported by ";
+    if (const size_t at = first.find(compiler), end = first.find("_COMPILER could be found"); at != first.npos && end != first.npos && at < end)
+      return first.substr(at + compiler.size(), end - at - compiler.size());
+    if (const size_t end = first.find(generator); end != first.npos && end > 0)
+      return first.substr(first.rfind(' ', end - 1) + 1, end - first.rfind(' ', end - 1) - 1);
+    return {};
+  }
+
   // The package does not load after the move. Finds out where it does load.
   // Returns false if it loads nowhere.
   bool retry_package(const PackageConfig& moved, const fs::path& rel, const Probe& failed, Probe& out,
                      Layout& works) {
+    if (const std::string language = language_not_here(one_line(failed.run.output)); !language.empty()) {
+      report_.unusable.push_back("package " + moved.name);
+      broken_ = true;
+      report_.add({Level::Unchecked, "dependency-not-here", "find_package(" + moved.name + ")",
+                   "enables the language " + language + ", and CMake finds no compiler for it here, or the generator does not know it.", error_lines(ws_, failed.run, 4)});
+      return false;
+    }
     if (ws_.own_prefix()) {
       for (Layout l : {Layout::OldPrefix, Layout::AuthorTree}) {
         ws_.arrange(l);
@@ -1532,6 +1622,85 @@ class Checker {
       else if (!find(ws_.build_now()).empty() || !find(ws_.source_now()).empty())
         report_.add({Level::Error, "library-not-found", subject, "needs " + n.name + ", which the library's build made but which was not installed.", {ws_.pretty(n.line)}});
     }
+  }
+
+  // The linker does not look at programs and at plugins, which nobody links to. So
+  // this looks for what they need in the places where the system's loader looks.
+  void loaded_libraries() {
+    if (!kSharedToo || !ws_.own_prefix() || !opt_.packages.empty() || interrupted()) return;
+    struct Loaded {
+      fs::path path;
+      ElfFile elf;
+      std::vector<fs::path> search;
+    };
+    std::vector<Loaded> all;
+    std::map<std::string, fs::path> installed;  // by name
+    bool other_way = false;  // a script or a file for ldconfig can name more folders
+    std::error_code ec;
+    for (const auto& p : list_files(ws_.prefix())) {
+      installed.emplace(p.filename().string(), p);
+      if (fs::is_symlink(p, ec)) continue;
+      if (auto elf = read_elf(p)) {
+        Loaded l{p, std::move(*elf), {}};
+        for (const auto& s : l.elf.search) {
+          const std::string folder = replace_all(replace_all(s, "${ORIGIN}", "$ORIGIN"), "$ORIGIN", p.parent_path().string());
+          other_way = other_way || contains(folder, "$");  // $LIB, which depends on the system
+          l.search.push_back(fs::path(folder).lexically_normal());
+        }
+        all.push_back(std::move(l));
+      } else if (fs::file_size(p, ec) < 1000000) {
+        other_way = other_way || contains(p.generic_string(), "ld.so.conf") || contains(read_file(p), "LD_LIBRARY_PATH");
+      }
+    }
+    std::vector<fs::path> usual;
+    for (const char* folder : {"/lib", "/usr/lib", "/usr/local/lib"}) {
+      usual.insert(usual.end(), {folder, folder + std::string("64"), folder + std::string("32")});
+      for (const auto& e : fs::directory_iterator(folder, ec))
+        if (contains(e.path().filename().string(), "-linux-")) usual.push_back(e.path());
+    }
+    const std::string libdir = cache_value(ws_.build_now(), "CMAKE_INSTALL_LIBDIR");
+    auto usual_in_prefix = [&](const fs::path& file) {
+      const std::string folder = file.lexically_relative(ws_.prefix()).parent_path().generic_string();
+      return folder == "lib" || folder == "lib64" || folder == "lib32" || folder == libdir || (folder.starts_with("lib/") && contains(folder, "-linux-") && folder.find('/', 4) == folder.npos);
+    };
+    for (const auto& l : all) {
+      const std::string subject = relative(ws_, l.path);
+      if (std::any_of(report_.findings.begin(), report_.findings.end(), [&](const auto& f) { return f.subject == subject && (f.kind == "library-not-found" || f.kind == "fixed-prefix"); }))
+        continue;  // the linker has said it
+      for (const auto& name : l.elf.needed) {
+        auto has = [&](const fs::path& folder) { return is_file(folder / name); };
+        if (contains(name, "/") || std::any_of(l.search.begin(), l.search.end(), has) || std::any_of(usual.begin(), usual.end(), has)) continue;
+        const auto it = installed.find(name);
+        if (it != installed.end()) {
+          const fs::path file = it->second, folder = file.parent_path();
+          if (other_way || usual_in_prefix(file)) continue;
+          // What the program or another library has loaded before is not looked for again.
+          if (!l.elf.program && std::any_of(all.begin(), all.end(), [&](const auto& o) {
+                return std::find(o.search.begin(), o.search.end(), folder) != o.search.end() &&
+                       (o.elf.old_rpath || std::find(o.elf.needed.begin(), o.elf.needed.end(), name) != o.elf.needed.end());
+              }))
+            continue;
+          const std::string old = (ws_.original_prefix() / folder.lexically_relative(ws_.prefix())).lexically_normal().generic_string();
+          if (std::any_of(l.search.begin(), l.search.end(), [&](const auto& s) { return s.generic_string() == old; }))
+            report_.add({opt_.allow_fixed_prefix ? Level::Note : Level::Error, "fixed-prefix", subject,
+                         "finds " + name + " only while the prefix stays at the path given when the library was configured. An INSTALL_RPATH "
+                         "with $ORIGIN would not need it.", {}});
+          else
+            report_.add({Level::Error, "library-not-found", subject,
+                         "needs " + name + ", which is installed as " + relative(ws_, file) + ", and nothing tells the system to look there when it starts or loads this file. An "
+                         "INSTALL_RPATH with $ORIGIN would.", {}});
+        } else if (made_by_author(name)) {
+          report_.add({Level::Error, "library-not-found", subject, "needs " + name + ", which the library's build made but which was not installed.", {}});
+        }
+      }
+    }
+  }
+
+  bool made_by_author(const std::string& name) const {
+    for (const auto& root : {ws_.build_now(), ws_.source_now()})
+      for (const auto& p : list_files(root))
+        if (p.filename() == name) return true;
+    return false;
   }
 
   // Without the symbols that a shared library lacks, unless it is this one. A
