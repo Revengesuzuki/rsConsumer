@@ -29,8 +29,8 @@ rsConsumer is a command line tool for C++ libraries that install a CMake package
 3. For every package and every target it exports, a small project calls `find_package`, links the target and builds.
 4. If one of them fails, it is tried again at the old path, then with the source and build folders back. This separates a broken package from one that only works in its original place.
 5. The `#include` lines of the installed headers are followed. When a header asks for a file you have but did not install, the compiler has to confirm it before it is reported.
-6. Every object of a static library is linked, which shows symbols that a forgotten private dependency should define. That includes library files that a target only names, by path or with `-L` and `-l`. On Linux every shared library is linked too, so that the linker looks for the libraries it needs.
-7. The headers users start from, at most 25 of them, are compiled with a consumer's flags. If one fails and your own `-D` or `-std` flags fix it, your package forgot to pass them on.
+6. Every object of a static library is linked, which shows symbols that a forgotten private dependency should define. That includes library files that a target only names, by path or with `-L` and `-l`. On Linux every shared library is linked too, so that the linker looks for the libraries it needs. A C library is linked to a C program too, because C++ programs get libm by themselves.
+7. The headers users start from, at most 25 of them, are compiled with a consumer's flags. If one fails and your own `-D` or `-std` flags fix it, your package forgot to pass them on. The headers of a C library are compiled as C too.
 
 Your source folder is only read. Building a project runs whatever its CMake files and install scripts contain, so check only code you would build anyway.
 
@@ -80,7 +80,7 @@ To check a static and a shared build in one go, add `--shared-and-static`. It bu
 
 ```yaml
 - uses: actions/checkout@v5
-- uses: Revengesuzuki/rsConsumer@v0.3.14
+- uses: Revengesuzuki/rsConsumer@v0.3.15
   with:
     cmake-args: |
       -DTOY_INSTALL=ON
@@ -108,7 +108,7 @@ These make the exit code 1:
 | `find-module-not-installed` | The package needs the project's own `FindX.cmake`, which stayed behind |
 | `wrong-include-dir` | A target names an include folder that is not there |
 | `library-not-found` | A target, or on Linux a shared library, needs a library that is not there or that the linker cannot find |
-| `package-broken`, `target-broken` | It fails in some other way, with CMake's or the compiler's message. Also if the file of an imported program is not there, or if the package looks for another one of yours that was not installed or has a slightly different name |
+| `package-broken`, `target-broken` | It fails in some other way, with CMake's or the compiler's message. Also if the file of an imported program is not there, or if the package looks for another one of yours that was not installed or has a slightly different name. The same goes for a file of yours that its `find_library()` or `find_path()` does not find |
 | `undefined-symbols` | A static library, or on Linux a shared one, uses functions that nothing in the package defines. Also if a target names static libraries in an order in which GNU's linker does not find them |
 | `needs-author-flags` | A header compiles only with a macro from your own build |
 | `leaked-path` | An installed CMake or pkg-config file uses the path of your source or build folder, or an `#include` line does |
@@ -118,9 +118,11 @@ Use `--allow-fixed-prefix` if your package is not meant to be moved.
 
 If a target fails only because it links to a broken one, the finding is about the broken one and names the other.
 
-Notes never change the exit code. They cover broken headers in folders such as `detail` or `experimental`, full paths to libraries or packages on your machine, packages that yours brings along and finds itself, parts that work only by way of the package that loads them for a component, paths of your source folder in comments, macros, conditions, messages and descriptions, packages that give their include folder only in a variable such as `TOY_INCLUDE_DIR`, headers that need a newer C++ standard than the package asks for, or a flag such as `-mavx2` or a precompiled header that only your own build has, the old install path in a CMake file, headers that stop with their own `#error` for everybody but the library, targets in a file that no config file includes, headers that find another header only in the include folder of a target they do not link to, headers below `include` that no target leads to, headers that consumers find only by a name with a version in it, such as `<toy-1.0/toy/toy.h>`, libraries that lack symbols which the library of a component defines, library files that need each other, so that no order is right for the linker, and libraries with Fortran in them, which need its runtime libraries.
+Notes never change the exit code. They cover broken headers in folders such as `detail` or `experimental`, full paths to libraries or packages on your machine, packages that yours brings along and finds itself, parts that work only by way of the package that loads them for a component, paths of your source folder in comments, macros, conditions, messages and descriptions, packages that give their include folder only in a variable such as `TOY_INCLUDE_DIR`, headers that need a newer C++ standard than the package asks for, or a flag such as `-mavx2` or a precompiled header that only your own build has, the old install path in a CMake file, headers that stop with their own `#error` for everybody but the library, targets in a file that no config file includes, headers that find another header only in the include folder of a target they do not link to, headers below `include` that no target leads to, headers that consumers find only by a name with a version in it, such as `<toy-1.0/toy/toy.h>`, libraries that lack symbols which the library of a component defines, library files that need each other, so that no order is right for the linker, libraries with Fortran in them, which need its runtime libraries, and C++ libraries with a header for C programs, if the package does not say that C++ is in them.
 
 Headers that may have been forgotten are notes too, because some are left out on purpose. You see one when your README, manual or examples include a header that was not installed or that consumers find only by another path, when nearly everything around it was, or when its source file was compiled into the library. A README in a subfolder counts too, if the headers around that one were installed. There is also a note if a subfolder makes a library for consumers and none of the headers in its own `include` folder was installed. The note says if no CMake file mentions the header.
+
+A package can define no targets and only variables, such as `TOY_LIBRARIES` and `TOY_INCLUDE_DIRS`. Then the small projects use those, and the output calls them by the name of the first one.
 
 Under "Not checked" you find what could not be tried here, for example a header that needs a library you do not have, or a target that the package loads only for a component or in a function that you have to call. The same goes for a target whose dependency the package looks for only then. `--components` names components to ask for. A package that has no components is asked without them, and a name that the package refuses is "not checked", not a finding. Like a plain `cmake --install`, the check leaves out components with `EXCLUDE_FROM_ALL`. If something is wrong, their names are listed too, because a missing file may belong to one of them.
 
@@ -177,7 +179,7 @@ The others did not configure, build or install here, ran out of time, or needed 
 
 The first five samples showed four false alarms, and in two more projects a wrong finding stood next to real ones. The rules were changed each time and the table is from after that. The last two samples showed none. The table was made with version 0.3.0, always with a Release build.
 
-Version 0.3.1 fixes false alarms that the samples could not show, for example with `-DCMAKE_BUILD_TYPE=Debug`. It was compared with 0.3.0 on 36 well-known libraries. The output was the same for 34 of them. In the other two, a note about a header that has an installed namesake is gone. Ten of these libraries were also checked as Debug builds: 0.3.0 had wrong findings for all ten, 0.3.1 has one finding, and that one is real. Version 0.3.2 gave the same output as 0.3.1 in all 46 of these runs. Versions 0.3.3 to 0.3.14 were tried on about 1650 small packages written for that purpose, and on no real library. Still, expect an occasional false alarm on a project with an unusual layout.
+Version 0.3.1 fixes false alarms that the samples could not show, for example with `-DCMAKE_BUILD_TYPE=Debug`. It was compared with 0.3.0 on 36 well-known libraries. The output was the same for 34 of them. In the other two, a note about a header that has an installed namesake is gone. Ten of these libraries were also checked as Debug builds: 0.3.0 had wrong findings for all ten, 0.3.1 has one finding, and that one is real. Version 0.3.2 gave the same output as 0.3.1 in all 46 of these runs. Versions 0.3.3 to 0.3.15 were tried on about 1800 small packages written for that purpose, and on no real library. Still, expect an occasional false alarm on a project with an unusual layout.
 
 ### Systems
 
@@ -236,7 +238,7 @@ CMake's own [VERIFY_INTERFACE_HEADER_SETS](https://cmake.org/cmake/help/latest/p
 - A header is fine here if one of the targets makes it work. If two targets share an include folder, and only one of them passes a dependency on that both need, the mistake in the other is not noticed.
 - Nothing is run. A library that builds and links but behaves differently for consumers looks fine here. That goes for installed programs too, and for functions of the package that call a program which was not installed.
 - Library files that a target names are not looked at with Visual Studio, or if they are named only in `INTERFACE_LINK_OPTIONS`. With `--prefix` the name of the file has to contain the name of the package.
-- The small projects are written in C++. Headers of a C library that are no C++ are compiled as C. CMake tells Visual Studio's compiler that the headers of an installed package are external, and then it accepts a few mistakes, such as a missing type in some places. Consumers get no error there, and rsConsumer does not report one. Fortran module files are not checked.
+- The small projects are written in C++, and for a C library one of them in C. Headers of a C library that are no C++ are compiled as C. CMake tells Visual Studio's compiler that the headers of an installed package are external, and then it accepts a few mistakes, such as a missing type in some places. Consumers get no error there, and rsConsumer does not report one. Fortran module files are not checked.
 - The dependencies of your library have to be installed. A dependency that is missing on this machine, or here only in a wrong version, is reported as not checked.
 - CMake cannot work in a folder with one of the characters `[ ] ; " $ \ | < >` in its path. If the temporary folder or the folder after `--prefix` is one, there is no result.
 - The install step is refused if one of CMake's install rules writes outside the temporary folder. Custom install scripts are not inspected, and neither is what a project installs while it is built, as `ExternalProject` does.
