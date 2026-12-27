@@ -131,6 +131,15 @@ void read_usage(const CMakeCommand& c, const fs::path& prefix, std::vector<Expor
   const auto t = std::find_if(targets.begin(), targets.end(), [&](const auto& x) { return x.name == c.args[0]; });
   if (t == targets.end()) return;
   for (size_t i = 2; i + 1 < c.args.size(); i += 2) {
+    if (c.args[i] == "INTERFACE_LINK_LIBRARIES") {
+      std::istringstream list(c.args[i + 1]);
+      constexpr std::string_view only = "$<LINK_ONLY:";
+      for (std::string x; std::getline(list, x, ';');)
+        if (x.starts_with(only) && x.ends_with(">"))
+          t->linker_only.push_back(x.substr(only.size(), x.size() - only.size() - 1));
+        else if (!x.empty())
+          t->links.push_back(x);
+    }
     std::vector<std::string>* to = c.args[i] == "INTERFACE_INCLUDE_DIRECTORIES"  ? &t->include_dirs
                                    : c.args[i] == "INTERFACE_COMPILE_DEFINITIONS" ? &t->definitions
                                    : c.args[i] == "INTERFACE_COMPILE_FEATURES"    ? &t->features
@@ -163,7 +172,7 @@ std::vector<ExportedTarget> exported_targets(const fs::path& prefix, std::string
       if (c.name != command || c.args.size() < 2) continue;
       if (std::find(c.args.begin(), c.args.end(), "IMPORTED") == c.args.end()) continue;
       if (contains(c.args[0], "${") || !seen.insert(c.args[0]).second) continue;
-      out.push_back({c.args[0], p, c.line, {}, {}, {}});
+      out.push_back({c.args[0], p, c.line, {}, {}, {}, {}, {}});
     }
   }
   return out;
