@@ -1552,7 +1552,7 @@ std::map<std::string, Case> cases() {
   const std::string made_by_hand = "get_filename_component(root \"${CMAKE_CURRENT_LIST_DIR}/../../..\" ABSOLUTE)\nadd_library(toy::toy STATIC IMPORTED)\n"
                               "set_target_properties(toy::toy PROPERTIES IMPORTED_LOCATION \"${root}/lib/libtoy.a\" INTERFACE_INCLUDE_DIRECTORIES \"${root}/include\")\n";
   c["c_header_of_cpp_library"] = {c_library("", ""), 0, {"Notes", "[undefined-symbols] target toy::toy", "C programs can include <prefix>/include/toy/toy.h"}, {"Findings"}, {}, {}};
-  c["c_header_of_cpp_library"].files["toy.cpp"] = "#include <toy/toy.h>\n#include <string>\nint toy(void) { return (int)std::string(99, 'a').size(); }\n";
+  c["c_header_of_cpp_library"].files["toy.cpp"] = "#include <toy/toy.h>\nstatic volatile int failed;\nint toy(void) {\n  if (failed) throw 1;\n  return 1;\n}\n";
   c["c_header_of_cpp_library"].files["toyConfig.cmake"] = made_by_hand;
   c["c_header_of_cpp_library"].files["CMakeLists.txt"] = kHead + kStatic + kInstall + kInstallConfig;
   // The header declares toy(). That is no hook if the library itself has it.
