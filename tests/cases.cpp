@@ -1546,9 +1546,9 @@ std::map<std::string, Case> cases() {
   c["c_library_lacks_libm"] = {c_library(needs_libm, ""), 1, {"[undefined-symbols] target toy::toy", "a C program that links to it lacks 1 symbol.", "> pow"}, {}, {}, {}};
   c["c_header_lacks_macro"] = {c_library(plain, "#ifdef __cplusplus\n#define TOY_N 1\n#endif\nextern int toy_all[TOY_N];\n", "target_compile_definitions(toy PRIVATE $<$<COMPILE_LANGUAGE:C>:TOY_N=1>)\n"), 1,
                                {"[needs-author-flags] #include <toy/toy.h>", "as C only with -DTOY_N=1"}, {}, {}, {}};
-  c["c_header_lacks_include"] = {c_library("#include <stdbool.h>\n" + plain, "bool toy_ok(void);\n"), 1,
+  // wchar_t is a keyword of C++ only. bool is one of C23 too, which is what GCC 15 takes.
+  c["c_header_lacks_include"] = {c_library("#include <stddef.h>\n" + plain, "const wchar_t *toy_name(void);\n"), 1,
                                  {"[header-not-standalone] #include <toy/toy.h>", "in a C file, although it does in C++"}, {}, {"--headers"}, {}};
-  c["c_header_lacks_include"].files["CMakeLists.txt"] += "set_target_properties(toy PROPERTIES C_STANDARD 11)\n";
   const std::string made_by_hand = "get_filename_component(root \"${CMAKE_CURRENT_LIST_DIR}/../../..\" ABSOLUTE)\nadd_library(toy::toy STATIC IMPORTED)\n"
                               "set_target_properties(toy::toy PROPERTIES IMPORTED_LOCATION \"${root}/lib/libtoy.a\" INTERFACE_INCLUDE_DIRECTORIES \"${root}/include\")\n";
   c["c_header_of_cpp_library"] = {c_library("", ""), 0, {"Notes", "[undefined-symbols] target toy::toy", "C programs can include <prefix>/include/toy/toy.h"}, {"Findings"}, {}, {}};
