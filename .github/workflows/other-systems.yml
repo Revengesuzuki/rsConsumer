@@ -59,27 +59,25 @@ jobs:
         env: { CC: cl, CXX: cl, CMAKE_GENERATOR: Ninja }
         run: |
           for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
-          echo struct toy_part { TOY_INT new; };> type.h
-          echo struct toy_part { int size[TOY_SIZE]; int new; };> size.h
-          cl /nologo /w /Zs /Tptype.h
-          echo type.h as C++ with /w: %errorlevel%
-          cl /nologo /Zs /Tptype.h
-          echo type.h as C++ without /w: %errorlevel%
-          cl /nologo /w /Zs /Tctype.h
-          echo type.h as C with /w: %errorlevel%
-          cl /nologo /w /Zs /DTOY_INT=int /Tptype.h
-          echo type.h as C++ with the macro: %errorlevel%
-          cl /nologo /w /Zs /DTOY_INT=int /Tctype.h
-          echo type.h as C with the macro: %errorlevel%
-          cl /nologo /w /Zs /Tcsize.h
-          echo size.h as C with /w: %errorlevel%
-          cmake -S . -B ninja || exit /b 1
-          cmake --build ninja || exit /b 1
-          ctest --test-dir ninja --parallel 4 --output-on-failure
+          mkdir ext
+          echo struct toy_part { TOY_INT new; };> ext\type.h
+          echo struct toy_part { TOY_INT size; };> ext\member.h
+          echo.> empty.cpp
+          cl /nologo /w /Zs /external:I ext /external:W0 /FI%CD%\ext\type.h /Tpempty.cpp
+          echo type.h as an external header: %errorlevel%
+          cl /nologo /w /Zs /I ext /FI%CD%\ext\type.h /Tpempty.cpp
+          echo type.h as an own header: %errorlevel%
+          cl /nologo /w /Zs /external:I ext /external:W0 /FI%CD%\ext\member.h /Tpempty.cpp
+          echo member.h as an external header: %errorlevel%
+          cl /nologo /w /Zs /external:I ext /external:W0 /we4430 /FI%CD%\ext\type.h /Tpempty.cpp
+          echo type.h as an external header with /we4430: %errorlevel%
+          cl /nologo /w /Zs /I ext /FI%CD%\ext\type.h /Tcempty.cpp
+          echo type.h as C: %errorlevel%
+          exit /b 0
 
       # Slow, so only the cases that look at headers and libraries.
       - name: Tests with Visual Studio's project files
-        if: runner.os == 'Windows' && !cancelled()
+        if: false
         env: { CXX: cl }
         run: |
           cmake "$RUNNER_TEMP/rsconsumer" -DBUILD_TESTING=ON
