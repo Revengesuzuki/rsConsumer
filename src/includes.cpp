@@ -5,6 +5,7 @@
 #include <cctype>
 #include <deque>
 #include <map>
+#include <optional>
 #include <set>
 #include <unordered_map>
 
@@ -105,6 +106,13 @@ HeaderGraph read_graph(const Workspace& ws, const CompileCommands& commands) {
   return g;
 }
 
+// How many parts at the end of two paths are the same.
+size_t same_parts(const fs::path& a, const fs::path& b) {
+  size_t n = 0;
+  for (auto x = a.end(), y = b.end(); x != a.begin() && y != b.begin() && *--x == *--y;) ++n;
+  return n;
+}
+
 fs::path shortest_name(const fs::path& header, const std::set<fs::path>& dirs) {
   fs::path best = header;
   for (const auto& d : dirs)
@@ -117,7 +125,7 @@ fs::path shortest_name(const fs::path& header, const std::set<fs::path>& dirs) {
 
 }  // namespace
 
-void check_includes(const Workspace& ws, const CompileCommands& commands, const std::set<std::string>* libraries, Report& report) {
+void check_includes(const Workspace& ws, const CompileCommands& commands, const std::set<std::string>* libraries, const TargetNames& names, Report& report) {
   if (commands.empty()) return;
   const std::set<fs::path> dirs = prefix_dirs(ws, commands);
   const Compiler cc{ws};
@@ -212,7 +220,46 @@ void check_includes(const Workspace& ws, const CompileCommands& commands, const 
     return {};
   };
 
+  // The file that the author's compiler took for this line, if it is one of the
+  // project. Two folders of the source can have a version.h each.
+  auto meant = [&](const HeaderGraph::Hole& hole) -> std::string {
+    auto full = [&](const std::string& p) {
+      const auto& [root, label] = p.starts_with(roots[0].second) ? roots[0] : roots[1];
+      return root / p.substr(label.size());
+    };
+    if (const auto it = author.find(hole.header.filename().generic_string()); hole.include.quoted && it != author.end())
+      for (const auto& p : it->second) {
+        const fs::path next = (full(p).parent_path() / hole.include.name).lexically_normal();
+        if (!is_file(next) || read_file(full(p)) != read_file(hole.header)) continue;
+        for (const auto& [root, label] : roots)
+          if (is_inside(next, root)) return label + next.lexically_relative(root).generic_string();
+      }
+    for (const auto& d : author_dirs)
+      for (const auto& [root, label] : roots)
+        if (const fs::path p = (d / hole.include.name).lexically_normal(); is_inside(p, root) && is_file(p)) return label + p.lexically_relative(root).generic_string();
+    return {};
+  };
+  // Where that file is installed. Another one with its name does not count.
+  auto installed_as = [&](const std::string& file, std::string best) {
+    const std::string name = fs::path(file).filename().generic_string();
+    const auto places = installed.find(name), sources_of = author.find(name);
+    if (places == installed.end() || sources_of == author.end()) return best;
+    auto is_it = [&](const std::string& p) {
+      const size_t same = same_parts(p, file);
+      return std::none_of(sources_of->second.begin(), sources_of->second.end(), [&](const auto& s) { return same_parts(p, s) > same; });
+    };
+    if (!best.empty() && is_it(best)) return best;
+    best.clear();
+    std::string text;
+    for (const auto& [root, label] : roots)
+      if (file.starts_with(label)) text = read_file(root / file.substr(label.size()));
+    for (const auto& p : places->second)
+      if ((best.empty() || p.size() < best.size()) && is_it(p) && read_file(ws.prefix() / p.substr(std::string_view("<prefix>/").size())) == text) best = p;
+    return best;
+  };
+
   std::map<std::string, std::set<std::string>> external;  // missing file, headers
+  std::set<std::string> perhaps_given;                    // files that an untried target may give
   for (const auto& hole : holes) {
     std::string have = lookup(author, hole.include.name), elsewhere = lookup(installed, hole.include.name);
     // Of several files with that name, show the one the author's build used.
@@ -230,6 +277,12 @@ void check_includes(const Workspace& ws, const CompileCommands& commands, const 
       elsewhere.clear();
     }
 
+    if (!have.empty())
+      if (const std::string file = meant(hole); !file.empty()) {
+        elsewhere = installed_as(file, elsewhere);
+        if (third_party(file) == third_party(have)) have = file;
+      }
+
     // Headers that lead to this line, nearest first. Public ones come first.
     std::vector<fs::path> open, closed;
     std::deque<fs::path> queue{hole.header};
@@ -246,11 +299,20 @@ void check_includes(const Workspace& ws, const CompileCommands& commands, const 
     size_t open_count = open.size();
     open.insert(open.end(), closed.begin(), closed.end());
 
+    std::optional<fs::path> by_library;
+    std::string unclear;  // a header that may belong to a target that was not tried
     for (size_t i = 0; i < open.size(); ++i) {
       const MissingFile& m = ask(open[i]);
       if (!same_except_letters(m.name, hole.include.name) || !same_file(m.from, hole.header) || m.number != hole.include.line) continue;
       std::string entry = relative(open[i]).generic_string();
-      const fs::path outside = have.empty() && elsewhere.empty() ? found_by_library(hole) : fs::path();
+      if (!by_library) by_library = have.empty() && elsewhere.empty() ? found_by_library(hole) : fs::path();
+      const fs::path& outside = *by_library;
+      const std::string stem = lower(open[i].stem().generic_string());
+      if (!outside.empty() && !names.untried.empty() && (!names.tried.count(stem) || names.untried.count(stem))) {
+        if (unclear.empty()) unclear = entry;
+        continue;
+      }
+      unclear.clear();
       if (have.empty() && elsewhere.empty() && outside.empty()) {
         external[hole.include.name].insert(entry);
         break;
@@ -287,12 +349,16 @@ void check_includes(const Workspace& ws, const CompileCommands& commands, const 
       report.add(std::move(f));
       break;
     }
+    if (unclear.empty()) continue;
+    external[hole.include.name].insert(unclear);
+    perhaps_given.insert(hole.include.name);
   }
 
   for (const auto& [name, users] : external) {
     Finding f{Level::Unchecked, "external-header", name, "", {}};
     f.message = std::to_string(users.size()) + (users.size() == 1 ? " header needs" : " headers need") +
                 " this file, and the compiler does not find it here: " + *users.begin() + (users.size() > 1 ? ", ..." : "");
+    if (perhaps_given.count(name)) f.message += ". The library's build finds it. A target that was not tried may give it to consumers.";
     report.add(std::move(f));
   }
 }

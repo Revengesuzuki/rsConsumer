@@ -1,5 +1,24 @@
 # Changes
 
+## 0.3.13
+
+False alarms that are gone:
+
+- `missing-header` with the advice to make a dependency `PUBLIC`, if the header may belong to a target for a component that was not asked for, and that target links to something outside of the package. It is `external-header` under "Not checked" now. The finding stays if the header, or one that includes it, has the name of a target that was tried.
+- `config-not-found` for a package that the library installs too, if the toolchain file or the environment names another copy with `ext_DIR` or `ext_ROOT`. The same goes for `--prefix`, there also with these names in the options.
+- `forgotten-dependency` for a config file that looks for a package next to it only if a component is asked for. It is `needs-components` now.
+
+Wrong advice that is gone:
+
+- If two folders of the source have a `version.h`, and only one of them was installed, the `missing-header` finding named the installed one as the file at a wrong path. It names the one that was left behind.
+- A header that was installed in another folder was "not installed". The finding says where it is.
+- A `find_dependency()` call that comes after the targets file, or stands under a condition, was "probably missing".
+
+New notes:
+
+- `left-behind`, if a subfolder makes a library for consumers and none of the headers in its own `include` folder was installed.
+- `documented-header` for the README of a subfolder.
+
 ## 0.3.12
 
 False alarms that are gone:

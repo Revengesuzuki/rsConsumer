@@ -259,6 +259,19 @@ So no finding is the right answer there, and nothing in the rules was changed. `
 
 The first run on Windows and macOS failed, because `tests/unit.cpp` used `std::find` without `<algorithm>`. GCC 13 and Clang 18 let that go, and GCC 15 on Windows does not, so no test ran with MinGW. GCC 14 shows the error on Linux too. All tests had passed on macOS and with Visual Studio's compiler in that run. A second, shorter run had only the MinGW step, and it passed.
 
+## State on 27 December 2026, version 0.3.13
+
+Done: the three subjects that 0.3.12 had left open. 92 small packages first: 28 for headers of others in packages with components, 30 for toolchain files with bundled packages, 34 for projects in subfolders that install their own headers. Then 54 against the new rules and with the subjects mixed. The expected answer was written down before each first run. 0.3.13 gives another answer than 0.3.12 for 37 of the 146.
+
+In 13 of them my package or what I had written down was wrong. Five packages did not configure, a sixth did not build, and I corrected them. In seven the answer was right and the text or the note was not the one I had expected. All 146 were run with GCC and Clang, as Release and Debug builds, and with CMake 3.20, 3.28 and 4.2. Two need CMake 3.23.
+
+- A target that was not tried can be the one that gives a dependency to its consumers. If it links to something outside of the package that no tried target links to, a header without that dependency is "not checked". `Threads::Threads` does not count, because it gives no folder.
+- The finding stays if the header, or one that includes it, has the name of a target that was tried. `core.h` belongs to `core`.
+- This loses one kind of real mistake: `toy/toy.h` includes the headers of all components, and consumers of `core` alone cannot use it. rsConsumer 0.3.12 reported that by accident, with the same message as for the false alarm. Now it is "not checked".
+- Not noticed before and not now: `core` hides a dependency, `net` passes it on, both give the folder `include`, and `net` was asked for. The README says so.
+- The names `ext_DIR` and `ext_ROOT` are dropped in the small projects if they lead out of the prefix, for the package that is looked at, and for every package that the library installs. A place inside the prefix stays, because it selects one of two versions there.
+- A private static library in a subfolder is often exported only because the linker needs it. If all others link to it only for the linker, nothing is said about its headers. The same goes for a target without an include folder.
+
 ## What 1.0.0 needs
 
 1.0.0 promises that the exit codes, the names of the findings, the inputs and outputs of the action and `format` 1 of the JSON file stay as they are.
@@ -282,7 +295,7 @@ As a small step before it, all 110 packages made for 0.3.12 were checked once mo
 
 Without the sample, the last release on 23 January is a 0.x version, and the README goes on saying that the newer versions were tried on no real library.
 
-Next: the sample, if the owner allows it. Until 20 January also more small packages, for places where few have been tried: `external-header` with components, toolchain files with bundled packages, and libraries that install a part of their headers in a subfolder project. A run on Windows and macOS only before a release. From 21 January only checks and bug fixes.
+Next: the sample, if the owner allows it. Until 20 January also more small packages, for places where few have been tried: libraries whose components are packages of their own, `pkg-config` files next to a CMake package, and installs that another project wraps with `ExternalProject`. A run on Windows and macOS only before a release. From 21 January only checks and bug fixes.
 
 ## Build and layout
 

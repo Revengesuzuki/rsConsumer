@@ -4,6 +4,7 @@
 #include <map>
 #include <set>
 
+#include "cmake_files.h"
 #include "commands.h"
 #include "includes.h"
 
@@ -136,6 +137,44 @@ SourceHeaders compare_headers(const Workspace& ws, const CompileCommands& comman
   return out;
 }
 
+// Public headers of libraries that are made in a subfolder and given to
+// consumers with an include folder, by target, if none of them was installed.
+std::map<std::string, std::vector<fs::path>> headers_of_parts(const Workspace& ws, const SourceHeaders& all) {
+  if (!all.installed_below({})) return {};
+  const auto targets = exported_targets(ws.prefix());
+  auto linked = [&](const std::string& name, auto list) {
+    return std::any_of(targets.begin(), targets.end(), [&](const auto& t) { return std::find((t.*list).begin(), (t.*list).end(), name) != (t.*list).end(); });
+  };
+  std::map<fs::path, std::string> parts;  // folder, target
+  for (const auto& p : list_files(ws.source_now())) {
+    const fs::path folder = p.parent_path().lexically_relative(ws.source_now());
+    if (p.filename() != "CMakeLists.txt" || folder == "." || third_party(folder) || !is_file(ws.build_now() / folder / "cmake_install.cmake")) continue;
+    std::string project;
+    for (const auto& c : parse_cmake(read_file(p))) {
+      if (c.args.empty()) continue;
+      if (c.name == "project") project = c.args[0];
+      if (c.name != "add_library") continue;
+      const std::string name = project.empty() ? c.args[0] : replace_all(c.args[0], "${PROJECT_NAME}", project);
+      for (const auto& t : targets)
+        if ((t.name == name || t.name.ends_with("::" + name)) && !t.include_dirs.empty() &&
+            (!linked(t.name, &ExportedTarget::linker_only) || linked(t.name, &ExportedTarget::links)))
+          parts.emplace(folder, t.name);
+    }
+  }
+  std::map<std::string, std::vector<fs::path>> out;
+  std::set<std::string> installed;
+  for (const auto& [header, found] : all.headers) {
+    if (!public_folder(header.parent_path())) continue;
+    auto part = parts.end();
+    for (fs::path folder = header.parent_path(); part == parts.end() && !folder.empty(); folder = folder.parent_path()) part = parts.find(folder);
+    if (part == parts.end()) continue;
+    out[part->second].push_back(header);
+    if (found) installed.insert(part->second);
+  }
+  for (const auto& name : installed) out.erase(name);
+  return out;
+}
+
 std::vector<std::string> included_names(const std::string& text) {
   std::vector<std::string> out;
   for (const auto& inc : include_lines(text)) out.push_back(inc.name);
@@ -174,7 +213,7 @@ void check_documented_headers(const Workspace& ws, const CompileCommands& comman
   const SourceHeaders all = compare_headers(ws, commands);
   // What the README, the manual and the examples tell users to include. A later
   // kind replaces the place that an earlier one gave.
-  enum Kind { Example, Manual, Readme };
+  enum Kind { Example, Part, Manual, Readme };
   std::map<std::string, std::pair<Kind, std::string>> wanted;  // header, where it is asked for
   for (const auto& p : list_files(ws.source_now())) {
     const fs::path rel = p.lexically_relative(ws.source_now()), folder = rel.parent_path();
@@ -184,6 +223,8 @@ void check_documented_headers(const Workspace& ws, const CompileCommands& comman
     Kind kind = Example;
     if (folder.empty() && lower(rel.generic_string()).starts_with("readme"))
       kind = Readme;
+    else if (lower(p.filename().generic_string()).starts_with("readme") && is_file(p.parent_path() / "CMakeLists.txt"))
+      kind = Part;  // of the project, in a folder of its own
     else if (any_part(folder.empty() ? folder : *folder.begin(), {"doc", "docs", "documentation", "man", "manual"}) &&
              (ext == ".md" || ext == ".rst" || ext == ".txt" || ext == ".adoc" || ext == ".html" || ext == ".3"))
       kind = Manual;
@@ -230,7 +271,7 @@ void check_documented_headers(const Workspace& ws, const CompileCommands& comman
       size_t siblings = 0;
       for (const auto& d : dirs)
         for (const auto& p : list_files(d)) siblings += main_header(p) && fs::exists(from / p.lexically_relative(d));
-      if (!siblings && kind == Example) continue;
+      if (!siblings && kind < Manual) continue;
       // The header may belong to an option that is off. Then this is only a note.
       const Count near = all.folders.at(rel.parent_path());
       const bool exception = (near.found && near.missing <= near.found) || all.mostly_installed(rel);
@@ -243,7 +284,7 @@ void check_documented_headers(const Workspace& ws, const CompileCommands& comman
       done = true;
     }
     // Headers that CMake writes, such as foo.hpp from foo.hpp.in.
-    if (done || kind == Example || fs::path(name).is_absolute()) continue;
+    if (done || kind < Manual || fs::path(name).is_absolute()) continue;
     for (const auto& d : author)
       if (is_inside(d, ws.build_now()) && is_file(d / name)) {
         notes.push_back(finding(Level::Note, name, place, "<build>/" + (d / name).lexically_relative(ws.build_now()).generic_string(), "."));
@@ -375,6 +416,20 @@ void check_left_behind(const Workspace& ws, const CompileCommands& commands, Rep
     // most of the folder is missing.
     else if (near.missing <= near.found && has_source(header))
       built[folder].push_back(header);
+  }
+  for (const auto& [target, headers] : headers_of_parts(ws, all)) {
+    const fs::path folder = headers.front().parent_path();
+    if (std::any_of(headers.begin(), headers.end(), [&](const fs::path& h) {
+          return reported(h) || left_out(ws, h) || std::any_of(exceptions.begin(), exceptions.end(), [&](const auto& e) { return is_inside(h, e.first); });
+        }))
+      continue;
+    fs::path shown;  // one/include for one/include/toy/one
+    for (const auto& part : folder) {
+      shown /= part;
+      if (public_folder(part)) break;
+    }
+    report.add({Level::Note, "left-behind", "<source>/" + shown.generic_string(),
+                "has the headers of target " + target + ", and " + (headers.size() == 1 ? "its only one was not" : "none of them was") + " installed.", {}});
   }
   for (const auto* notes : {&exceptions, &built})
     for (const auto& [folder, headers] : *notes) {

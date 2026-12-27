@@ -69,7 +69,7 @@ class ConsumerLab {
 
  private:
   fs::path new_project(const std::string& cmake, size_t sources);
-  static void write_project(const fs::path& dir, const std::string& cmake, size_t sources);
+  void write_project(const fs::path& dir, const std::string& cmake, size_t sources) const;
   std::vector<std::string> settings() const;
   std::string toolchain_text() const;
   std::string full_paths(const std::string& value) const;

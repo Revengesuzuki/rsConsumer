@@ -124,6 +124,11 @@ foreach(name IN ITEMS ${some_systems}
     dependency_in_own_folder_not_loaded
     dependency_in_own_folder_by_prefix_path dependency_in_own_folder_asks_for_component component_next_to_a_forgotten_header
     dependency_installed_too dependency_brought_along_too_old dependency_in_own_folder_too_old dependency_in_own_folder_with_version
+    component_header_used_inside own_header_next_to_a_component
+    toolchain_names_a_dependency toolchain_names_a_dependency_in_cache
+    bundled_dependency_of_a_component bundled_dependency_under_a_condition bundled_dependency_too_late prefix_other_copy_named
+    healthy_subfolder_projects header_of_a_subfolder_has_namesake header_installed_in_another_folder
+    subfolder_installs_no_header subfolder_only_for_the_linker readme_of_a_subfolder
     component_left_out component_with_everything_left_out component_with_a_header_left_out
     options c_compiler_missing short_timeout unknown_generator keep
     headers_alone prefix_mode prefix_with_space source_untouched)

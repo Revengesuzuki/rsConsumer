@@ -1378,6 +1378,77 @@ std::map<std::string, Case> cases() {
   c["dependency_in_own_folder_with_version"].files["toyConfig.cmake.in"] = replace_all(c["dependency_in_own_folder_too_old"].files["toyConfig.cmake.in"], "ext 3.0", "ext 1.5");
   c["dependency_in_own_folder_not_loaded"] = {with_ext("find_package(ext QUIET)\nif(NOT TARGET ext::ext)\n  " + an_ext + "endif()\n", bundle), 1, {"Findings", "[config-not-found] find_package(ext)"}, {},
                                               {"--", "-Dext_DIR=ext"}, {}};
+
+  // A header of a component that was not asked for. toy uses it inside, and net gives its dependency to consumers.
+  const std::string dep = "file(WRITE ${EXT}/include/ext.h \"#pragma once\\n\")\nadd_library(dep::dep INTERFACE IMPORTED)\nset_target_properties(dep::dep PROPERTIES INTERFACE_INCLUDE_DIRECTORIES ${EXT}/include)\n";
+  const std::string shared_toy = replace_all(kStatic, "STATIC", "SHARED"), net_gives_dep = "add_library(net INTERFACE)\ntarget_link_libraries(net INTERFACE dep::dep)\ntarget_link_libraries(toy PRIVATE net)\n";
+  const std::vector<std::string> ext_there{"--", "-DEXT=@SOURCE@/../ext"};
+  c["component_header_used_inside"] = {
+      toy_with({{"CMakeLists.txt", kHead + "set(CMAKE_WINDOWS_EXPORT_ALL_SYMBOLS ON)\n" + dep + shared_toy + net_gives_dep + net_set}, {"toyConfig.cmake", on_request},
+                {"toy.cpp", "#include <toy/toy.h>\n#include <toy/net.h>\nint toy() { return 1; }\n"}, {"include/toy/net.h", asks}}),
+      0, {"[external-header] ext.h", "[targets-not-loaded] toy::net"}, {"Findings"}, ext_there, {}};
+  // The header has the name of the target that consumers get, so net is no excuse.
+  c["own_header_next_to_a_component"] = {c["component_header_used_inside"].files, 1, {"[missing-header] #include <toy/toy.h>", "ext/include, but"}, {"external-header"}, ext_there, {}};
+  c["own_header_next_to_a_component"].files["include/toy/toy.h"] = "#pragma once\n#include <toy/net.h>\nint toy();\n";
+
+  // The toolchain file and the user name another copy of a package that the library installs too.
+  const std::string both = replace_all(bundle, "cmake/toy/ext", "cmake/ext");
+  for (const auto& [name, line] : {std::pair<std::string, std::string>{"toolchain_names_a_dependency", ")\n"}, {"toolchain_names_a_dependency_in_cache", " CACHE PATH \"\")\n"}}) {
+    c[name] = {with_ext("find_dependency(ext)\n", both), 0, {"Nothing found in 2 targets."}, {"Notes", "Not checked"}, {"--", "-DCMAKE_TOOLCHAIN_FILE=chain.cmake"}, {}};
+    c[name].files["chain.cmake"] = "set(ext_DIR \"${CMAKE_CURRENT_LIST_DIR}/ext\"" + line;
+  }
+
+  c["prefix_other_copy_named"] = {with_ext("find_dependency(ext)\n", both), 0, {}, {}, {}, {}};
+
+  // The package asks for the package next to it only if a component is named, or too late.
+  c["bundled_dependency_of_a_component"] = {with_ext("if(toy_FIND_COMPONENTS)\n  find_dependency(ext)\nendif()\n", ""), 0,
+                                            {"[needs-components] find_package(toy)", "built a consumer for ext::ext"}, {"Findings"}, {}, {}};
+  const std::string part = "cmake_minimum_required(VERSION 3.20)\nproject(ext LANGUAGES CXX)\nadd_library(ext INTERFACE)\nadd_library(ext::ext ALIAS ext)\ninstall(TARGETS ext EXPORT extTargets)\n"
+                           "install(EXPORT extTargets NAMESPACE ext:: DESTINATION lib/cmake/ext)\ninstall(FILES extConfig.cmake DESTINATION lib/cmake/ext)\n";
+  Files& with_part = c["bundled_dependency_of_a_component"].files;
+  with_part["CMakeLists.txt"] = kHead + "add_subdirectory(ext)\n" + kStatic + "target_link_libraries(toy PUBLIC ext::ext)\n" + kInstall + kInstallConfig;
+  with_part["toyConfig.cmake"] = replace_all(with_part["toyConfig.cmake.in"], "@", "");
+  with_part["ext/CMakeLists.txt"] = part;
+  with_part["ext/extConfig.cmake"] = "include(\"${CMAKE_CURRENT_LIST_DIR}/extTargets.cmake\")\n";
+  c["bundled_dependency_under_a_condition"] = c["bundled_dependency_of_a_component"];
+  c["bundled_dependency_under_a_condition"].files["toyConfig.cmake"] = replace_all(with_part["toyConfig.cmake"], "toy_FIND_COMPONENTS", "TOY_WITH_EXT");
+  c["bundled_dependency_under_a_condition"].exit_code = 1;
+  c["bundled_dependency_under_a_condition"].expect = {"[forgotten-dependency] find_package(toy)", "looks for package ext only under a condition"};
+  c["bundled_dependency_under_a_condition"].reject = {"probably missing"};
+
+  c["bundled_dependency_too_late"] = c["bundled_dependency_under_a_condition"];
+  c["bundled_dependency_too_late"].files["toyConfig.cmake"] = kConfig + "include(CMakeFindDependencyMacro)\nfind_dependency(ext)\n";
+  c["bundled_dependency_too_late"].expect = {"[forgotten-dependency] find_package(toy)", "looks for package ext too late"};
+
+  // Projects in subfolders that install their own headers.
+  auto sub = [](const std::string& name, const std::string& headers) {
+    return "cmake_minimum_required(VERSION 3.20)\nproject(" + name + " LANGUAGES CXX)\n" + replace_all(kStatic, "toy.cpp", name + ".cpp") + headers;
+  };
+  auto with_subs = [&](const std::string& a_headers) {
+    Files f = toy_with({{"CMakeLists.txt", kHead + "add_subdirectory(one)\nadd_subdirectory(two)\n" + kStatic + "target_link_libraries(toy PUBLIC one two)\n" + kInstall + kInstallConfig}});
+    for (const std::string n : {"one", "two"}) {
+      f[n + "/CMakeLists.txt"] = replace_all(replace_all(sub(n, n == "one" ? a_headers : all_headers + "\n"), "(toy ", "(" + n + " "), "TARGETS toy", "TARGETS " + n);
+      f[n + "/" + n + ".cpp"] = "#include <toy/" + n + "/" + n + ".h>\nint " + n + "() { return 1; }\n";
+      f[n + "/include/toy/" + n + "/" + n + ".h"] = "#pragma once\n#include \"version.h\"\nint " + n + "();\n";
+      f[n + "/include/toy/" + n + "/version.h"] = "#define VERSION_OF_" + n + " 1\n";
+    }
+    return f;
+  };
+  c["healthy_subfolder_projects"] = {with_subs(all_headers + "\n"), 0, {"Nothing found in 3 targets."}, {"Notes", "Not checked"}, {}, {}};
+  c["header_of_a_subfolder_has_namesake"] = {with_subs("install(FILES include/toy/one/one.h DESTINATION include/toy/one)\n"), 1,
+                                             {"[missing-header] #include <toy/one/one.h>", "<source>/one/include/toy/one/version.h but was not installed", "1 finding."}, {"does not match"}, {}, {}};
+  c["header_installed_in_another_folder"] = {with_subs("install(FILES include/toy/one/one.h include/toy/one/parts/one_part.h include/toy/one/version.h DESTINATION include/toy/one)\n"), 1,
+                                             {"[missing-header]", "one.h:2 asks for \"parts/one_part.h\". The file is installed as <prefix>/include/toy/one/one_part.h"}, {}, {}, {}};
+  c["header_installed_in_another_folder"].files["one/include/toy/one/one.h"] = "#pragma once\n#include \"parts/one_part.h\"\nint one();\n";
+  c["header_installed_in_another_folder"].files["one/include/toy/one/parts/one_part.h"] = "#define ONE_PART 1\n";
+  c["subfolder_installs_no_header"] = {with_subs(""), 0, {"Notes", "[left-behind] <source>/one/include", "target toy::one"}, {"Findings"}, {}, {}};
+  // An archive that only the linker needs. Its headers are nobody's business.
+  c["subfolder_only_for_the_linker"] = {with_subs(""), 0, {"Nothing found in 3 targets."}, {"Notes"}, {}, {}};
+  c["subfolder_only_for_the_linker"].files["CMakeLists.txt"] = replace_all(c["subfolder_only_for_the_linker"].files["CMakeLists.txt"], "PUBLIC one two)", "PUBLIC two PRIVATE one)");
+  c["readme_of_a_subfolder"] = {with_subs("install(FILES include/toy/one/one.h include/toy/one/version.h DESTINATION include/toy/one)\n"), 0,
+                                {"Notes", "[documented-header] #include <toy/one/more.h>", "<source>/one/README.md"}, {"Findings"}, {}, {}};
+  for (const char* h : {"more", "other"}) c["readme_of_a_subfolder"].files["one/include/toy/one/" + std::string(h) + ".h"] = "#pragma once\n";
+  c["readme_of_a_subfolder"].files["one/README.md"] = "Write `#include <toy/one/more.h>` first.\n";
   return c;
 }
 
@@ -1445,6 +1516,17 @@ static int run_case(int argc, char** argv) {
       fs::remove(p / ("lib/cmake/toy-" + version) / "toyTargets.cmake");
       r = run({tool, "check", "--prefix", p.string(), "--", "-Dtoy_DIR=" + (p / ("lib/cmake/toy-" + version)).generic_string()}, dir, 200);
       if (r.code != 1 || !contains(r.output, "[package-broken] find_package(toy)")) return fail("broken version " + version, r.output);
+    }
+  } else if (name == "prefix_other_copy_named") {
+    // The options or the environment name another copy of a package in the prefix.
+    const std::string other = (src / "ext").generic_string();
+    set_env("ext_DIR", other);
+    if (auto r = install(dir / "installed", "Release"); !r.ok()) return fail("the toy library does not install", r.output);
+    set_env("ext_DIR", "");
+    for (const bool by_option : {true, false}) {
+      set_env("ext_ROOT", by_option ? "" : other);
+      RunResult r = run({tool, "check", "--prefix", (dir / "installed").string(), "--", "-D" + std::string(by_option ? "ext" : "none") + "_DIR=" + other}, dir, 200);
+      if (r.code != 0 || !contains(r.output, "built a consumer for ext::ext (package ext)")) return fail(by_option ? "ext_DIR" : "ext_ROOT", r.output);
     }
   } else if (name == "prefix_relative") {
     // Relative to the folder where rsconsumer is started.

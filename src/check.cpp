@@ -749,6 +749,21 @@ class Checker {
     const bool only_targets = contains(first, "_FOUND to FALSE") || !referenced_targets(first).empty();
     if (const auto targets = referenced_targets(text); !targets.empty() && only_targets) {
       const std::string where = where_defined(targets.front(), ws_.prefix() / rel);
+      const std::string other = defining_package(targets.front(), ws_.prefix() / rel);
+      if (!other.empty() && folder_asks_for(moved, other)) {
+        const auto always = packages_asked_for(ws_.prefix() / rel, false);
+        const bool late = std::find(always.begin(), always.end(), other) != always.end();
+        if (!late && folder_reads_components(moved))
+          report_.add({Level::Unchecked, "needs-components", subject,
+                       "needs " + join(targets, ", ") + ", and looks for package " + other + ", which defines it, only if a component is asked for. Name it with --components.",
+                       error_lines(ws_, failed.run)});
+        else
+          report_.add({Level::Error, "forgotten-dependency", subject,
+                       "fails, because its targets need " + join(targets, ", ") + ". Package " + other + " defines it, and the config file looks for package " + other +
+                           (late ? " too late, after it has loaded the targets." : " only under a condition that is not met here."),
+                       error_lines(ws_, failed.run)});
+        return false;
+      }
       report_.add({Level::Error, "forgotten-dependency", subject,
                    "fails, because its targets need " + join(targets, ", ") + (where.empty() ? ", and the package config never finds that. " + advice(targets.front()) : ". " + where),
                    error_lines(ws_, failed.run)});
@@ -762,14 +777,30 @@ class Checker {
     return false;
   }
 
+  // Another package here whose files define the target, or an empty string.
+  std::string defining_package(const std::string& target, const fs::path& config) const {
+    for (const auto& t : exported_targets(ws_.prefix()))
+      if (t.name == target && t.file.parent_path() != config.parent_path())
+        for (const auto& c : package_configs(t.file.parent_path()))
+          if (c.file.parent_path() == t.file.parent_path()) return c.name;
+    return {};
+  }
+
+  // True if a CMake file of the package has a call that looks for the other one.
+  static bool folder_asks_for(const PackageConfig& pkg, const std::string& other) {
+    for (const auto& p : list_files(pkg.file.parent_path()))
+      if (p.extension() == ".cmake")
+        for (const auto& c : parse_cmake(read_file(p)))
+          if ((c.name == "find_package" || c.name == "find_dependency") && !c.args.empty() && c.args[0] == other) return true;
+    return false;
+  }
+
   // What the author has to add if an installed file defines the target, or an empty string.
   std::string where_defined(const std::string& target, const fs::path& config) const {
     for (const auto& t : exported_targets(ws_.prefix())) {
       if (t.name != target) continue;
-      if (t.file.parent_path() != config.parent_path())
-        for (const auto& c : package_configs(t.file.parent_path()))
-          if (c.file.parent_path() == t.file.parent_path())
-            return "Package " + c.name + " defines it, so a find_dependency(" + c.name + ") call is probably missing.";
+      if (const std::string other = defining_package(target, config); !other.empty())
+        return "Package " + other + " defines it, so a find_dependency(" + other + ") call is probably missing.";
       return relative(ws_, t.file) + " defines it, and the config file has to include that file first.";
     }
     return {};
@@ -1425,6 +1456,28 @@ class Checker {
                    {}});
   }
 
+  // Targets for a component, for example, and what they link to outside of the
+  // package. Threads and the like give no folder.
+  TargetNames target_names() const {
+    auto last = [](const std::string& name) {
+      const size_t at = name.rfind("::");
+      return lower(at == name.npos ? name : name.substr(at + 2));
+    };
+    TargetNames out;
+    std::set<std::string> known{"Threads::Threads"};
+    for (const auto& t : seen_) {
+      if (!with_command_.count(t.name)) continue;
+      out.tried.insert(last(t.name));
+      known.insert(t.links.begin(), t.links.end());
+    }
+    known.insert(names_.begin(), names_.end());
+    for (const auto& t : exported_targets(ws_.prefix()))
+      if (!with_command_.count(t.name) && !not_included_.count(t.name) &&
+          std::any_of(t.links.begin(), t.links.end(), [&](const auto& l) { return contains(l, "::") && !known.count(l); }))
+        out.untried.insert(last(t.name));
+    return out;
+  }
+
   void headers() {
     if (interrupted()) return;
     if (commands_.empty()) {
@@ -1458,7 +1511,7 @@ class Checker {
     }
     if (!reachable) reachable = use_variables();
     if (!reachable) {
-      check_includes(ws_, commands_, libraries, report_);  // of module files, they need no include folder
+      check_includes(ws_, commands_, libraries, target_names(), report_);  // of module files, they need no include folder
       if (installed.empty()) return;
       // The mistake is that path, and it has a finding of its own.
       if (std::any_of(report_.findings.begin(), report_.findings.end(), [](const auto& f) { return f.level == Level::Error && (f.kind == "leaked-path" || f.kind == "needs-author-tree"); }) &&
@@ -1484,7 +1537,7 @@ class Checker {
     std::stable_sort(commands_.begin(), commands_.end(), [](const auto& a, const auto& b) {
       return include_dirs(a).size() > include_dirs(b).size();
     });
-    check_includes(ws_, commands_, libraries, report_);
+    check_includes(ws_, commands_, libraries, target_names(), report_);
     check_other_targets_headers(ws_, tried, report_);
     const auto needed = check_author_flags(ws_, commands_, report_);
     check_documented_headers(ws_, commands_, report_);

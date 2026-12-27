@@ -49,14 +49,27 @@ fs::path ConsumerLab::new_project(const std::string& cmake, size_t sources) {
   return dir;
 }
 
-void ConsumerLab::write_project(const fs::path& dir, const std::string& cmake, size_t sources) {
+void ConsumerLab::write_project(const fs::path& dir, const std::string& cmake, size_t sources) const {
+  // The options, a toolchain file or the environment can name another copy of a
+  // package. The one in the prefix is what has to be looked at. If the library
+  // installs a dependency too, its other packages get that copy as well.
+  std::string names;
+  if (ws_.own_prefix())
+    for (const auto& c : package_configs(ws_.prefix())) names += " \"" + c.name + "\"";
+  const std::string own = "get_filename_component(rsconsumer_prefix \"" + ws_.prefix().generic_string() + "\" REALPATH)\n"
+      "foreach(name IN ITEMS ${rsconsumer_package}" + names + ")\n"
+      "  foreach(v IN ITEMS ${name}_DIR ${name}_ROOT)\n    foreach(kind IN ITEMS normal cache)\n"
+      "      get_filename_component(place \"${${v}}\" REALPATH)\n      string(TOLOWER \"${place}/\" place)\n"
+      "      string(TOLOWER \"${rsconsumer_prefix}/\" here)\n      string(FIND \"${place}\" \"${here}\" at)\n"
+      "      if(at EQUAL 0)\n        continue()\n      elseif(kind STREQUAL \"normal\")\n        unset(${v})\n      else()\n        unset(${v} CACHE)\n      endif()\n"
+      "    endforeach()\n  endforeach()\n  unset(ENV{${name}_ROOT})\nendforeach()\n";
   // A toolchain file can replace the places to look, or allow only its own.
   write_file(dir / "CMakeLists.txt",
              "cmake_minimum_required(VERSION 3.20)\nproject(consumer LANGUAGES C CXX)\n"
              "set(rsconsumer_search \"$CACHE{CMAKE_PREFIX_PATH}\")\n"
              "if(rsconsumer_search AND NOT \"${CMAKE_PREFIX_PATH}\" STREQUAL rsconsumer_search)\n  list(PREPEND CMAKE_PREFIX_PATH ${rsconsumer_search})\nendif()\n"
              "if(rsconsumer_search AND (CMAKE_FIND_ROOT_PATH OR CMAKE_SYSROOT))\n  list(GET rsconsumer_search 0 rsconsumer_search)\n"
-             "  list(APPEND CMAKE_FIND_ROOT_PATH \"${rsconsumer_search}\")\nendif()\n" + cmake);
+             "  list(APPEND CMAKE_FIND_ROOT_PATH \"${rsconsumer_search}\")\nendif()\n" + own + cmake);
   for (size_t i = 0; i < sources; ++i)
     write_file(dir / ("use" + std::to_string(i) + ".cpp"), "int main() { return 0; }\n");
 }
@@ -165,6 +178,7 @@ RunResult ConsumerLab::configure(const fs::path& dir, const PackageConfig* pkg, 
   args.push_back("-DCMAKE_PREFIX_PATH=" + search);
   // The library was built in one configuration, and CMake would complain about the others.
   if (several_configs_) args.push_back("-DCMAKE_CONFIGURATION_TYPES=" + ws_.config());
+  if (pkg) args.push_back("-Drsconsumer_package=" + pkg->name);
   if (pkg && hint) args.push_back("-D" + pkg->name + "_DIR=" + pkg->file.parent_path().generic_string());
   args.insert(args.end(), more.begin(), more.end());
   return run(args, dir, kConsumerTimeout);
