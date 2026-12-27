@@ -1,5 +1,23 @@
 # Changes
 
+## 0.3.16
+
+New:
+
+- `version-refused` if `find_package(toy 1.2.3)` fails, although 1.2.3 is the version of the package. Only version files that CMake's own function has not written are asked. A file with a name that CMake ignores, such as `toyVersion.cmake`, is reported in the same way.
+- `library-not-found` and `fixed-prefix` for installed programs and plugins on Linux, if the system would not find a library of yours that they need.
+- A program with `ENABLE_EXPORTS` that installs headers is a target now. A small plugin is linked to it, and its headers are checked. Before, that was `no-targets` and exit code 2 if the package had nothing else.
+- The note `needs-language` for a package that works only if the project enables C, or that gives its consumers a C file to compile.
+
+False alarms that are gone:
+
+- `package-broken` if a config file enables a language for which there is no compiler on this machine. It is `dependency-not-here`.
+- `config-not-found` for a version file called `toyVersionConfig.cmake`. It is `version-refused`.
+
+Problems that were missed:
+
+- `target-broken` for an imported plugin whose file is not there.
+
 ## 0.3.15
 
 New:
