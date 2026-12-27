@@ -82,6 +82,14 @@ struct SourceHeaders {
   }
 };
 
+// True if the header belongs to a component that has to be asked for.
+bool left_out(const Workspace& ws, const fs::path& header) {
+  const fs::path file = ws.source() / header;
+  return std::any_of(ws.left_out().begin(), ws.left_out().end(), [&](const auto& c) {
+    return std::any_of(c.second.begin(), c.second.end(), [&](const std::string& f) { return is_inside(file, f); });
+  });
+}
+
 SourceHeaders compare_headers(const Workspace& ws, const CompileCommands& commands) {
   std::map<std::string, std::vector<std::pair<fs::path, std::string>>> installed;  // file name, below an include folder
   for (const auto& d : prefix_dirs(ws, commands))
@@ -119,7 +127,9 @@ SourceHeaders compare_headers(const Workspace& ws, const CompileCommands& comman
     out.headers.emplace(rel, found || (!renamed.empty() && renamed.count(read_file(p))));
   }
   for (const auto& [header, found] : out.headers) {
-    ++(found ? out.folders[header.parent_path()].found : out.folders[header.parent_path()].missing);
+    Count& near = out.folders[header.parent_path()];
+    if (!found && left_out(ws, header)) continue;
+    ++(found ? near.found : near.missing);
     for (auto& [root, n] : out.roots)
       if (root.empty() || is_inside(header, root)) ++(found ? n.found : n.missing);
   }
@@ -352,7 +362,7 @@ void check_left_behind(const Workspace& ws, const CompileCommands& commands, Rep
     });
   };
   for (const auto& [header, found] : all.headers) {
-    if (found || reported(header)) continue;
+    if (found || reported(header) || left_out(ws, header)) continue;
     const fs::path folder = header.parent_path();
     const Count near = all.folders.at(folder);
     if (near.found >= 4 && near.missing * 4 <= near.found)

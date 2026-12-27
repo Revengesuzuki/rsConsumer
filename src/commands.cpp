@@ -159,8 +159,7 @@ std::vector<std::vector<std::string>> read_vcxproj(std::string_view text, const 
   std::vector<std::string> command{compiler};
   for (const auto& d : items(value("PreprocessorDefinitions"))) command.push_back("-D" + d);
   for (const auto& d : items(value("AdditionalIncludeDirectories"))) command.push_back("/I" + d);
-  if (std::string s = value("LanguageStandard"); s.starts_with("stdcpp"))
-    command.push_back("/std:c++" + s.substr(6));  // stdcpp20, stdcpplatest
+  const auto standard = static_cast<std::ptrdiff_t>(command.size());
   if (value("ConformanceMode") == "true") command.push_back("/permissive-");
   if (std::string s = value("ExceptionHandling"); s == "Sync")
     command.push_back("/EHsc");
@@ -178,7 +177,12 @@ std::vector<std::vector<std::string>> read_vcxproj(std::string_view text, const 
   for (size_t at = 0; (at = text.find(key, at)) != text.npos;) {
     at += key.size();
     out.push_back(command);
-    out.back().push_back(without_entities(std::string(text.substr(at, text.find('"', at) - at))));
+    const std::string file = without_entities(std::string(text.substr(at, text.find('"', at) - at)));
+    const bool c_file = lower(fs::path(file).extension().generic_string()) == ".c";
+    // stdcpp20, stdcpplatest, stdc17
+    if (const std::string s = value(c_file ? "LanguageStandard_C" : "LanguageStandard"); s.starts_with(c_file ? "stdc" : "stdcpp"))
+      out.back().insert(out.back().begin() + standard, "/std:c" + (c_file ? s.substr(4) : "++" + s.substr(6)));
+    out.back().push_back(file);
   }
   return out;
 }
@@ -187,12 +191,12 @@ std::vector<std::vector<std::string>> build_commands(const fs::path& build, cons
                                                      const std::string& config) {
   if (fs::path json = build / "compile_commands.json"; fs::exists(json)) return read_compile_commands(json, original, config);
   std::vector<fs::path> projects;
-  std::string compiler;
+  std::string compiler;  // the same program for both languages
   for (const auto& p : list_files(build)) {
     if (p.extension() == ".vcxproj" && !is_inside(p, build / "CMakeFiles")) projects.push_back(p);
-    if (p.filename() != "CMakeCXXCompiler.cmake" || !compiler.empty()) continue;
+    if ((p.filename() != "CMakeCXXCompiler.cmake" && p.filename() != "CMakeCCompiler.cmake") || !compiler.empty()) continue;
     for (const auto& c : parse_cmake(read_file(p)))
-      if (c.name == "set" && c.args.size() > 1 && c.args[0] == "CMAKE_CXX_COMPILER") compiler = c.args[1];
+      if (c.name == "set" && c.args.size() > 1 && (c.args[0] == "CMAKE_CXX_COMPILER" || c.args[0] == "CMAKE_C_COMPILER")) compiler = c.args[1];
   }
   std::vector<std::vector<std::string>> out;
   if (compiler.empty()) return out;

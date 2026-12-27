@@ -1242,7 +1242,10 @@ std::map<std::string, Case> cases() {
   c["healthy_c_header"] = {only_c, 0, {"Nothing found in 1 target."}, {"Notes"}, {"--headers"}, {}};
   only_c["include/toy/part.h"] = "#pragma once\nstruct toy_part { TOY_INT new; };\n";
   only_c["CMakeLists.txt"] += "target_compile_definitions(toy PRIVATE TOY_INT=int)\n";
-  c["macro_forgotten_in_c_header"] = {only_c, 1, {"[needs-author-flags] #include <toy/toy.h>", "compiles with -DTOY_INT=int"}, {}, {}, {}};
+  c["type_forgotten_in_c_header"] = {only_c, 1, {"[needs-author-flags] #include <toy/toy.h>", "compiles with -DTOY_INT=int"}, {}, {}, {}};
+  c["macro_forgotten_in_c_header"] = {only_c, 1, {"[needs-author-flags] #include <toy/toy.h>", "compiles with -DTOY_SIZE=4"}, {}, {}, {}};
+  c["macro_forgotten_in_c_header"].files["include/toy/part.h"] = "#pragma once\nstruct toy_part { int size[TOY_SIZE]; int new; };\n";
+  c["macro_forgotten_in_c_header"].files["CMakeLists.txt"] = replace_all(only_c["CMakeLists.txt"], "TOY_INT=int", "TOY_SIZE=4");
   // The macro comes with a target that is not the first one with this folder.
   only_c["CMakeLists.txt"] = replace_all(kHead, "LANGUAGES CXX", "LANGUAGES C CXX") + "add_library(a STATIC a.cpp)\ntarget_include_directories(a PUBLIC $<INSTALL_INTERFACE:include>)\ninstall(TARGETS a EXPORT toyTargets)\n" +
                              replace_all(kStatic, "toy.cpp", "toy.c") + "target_compile_definitions(toy PUBLIC TOY_INT=int)\n" + kInstall + kInstallConfig;
@@ -1311,6 +1314,70 @@ std::map<std::string, Case> cases() {
   alone["include/toy/net.h"] += "std::vector<int> nets();\n";
   alone["net.cpp"] = "#include <vector>\n" + alone["net.cpp"];
   c["headers_alone_component_fails"] = {toy_with(alone), 1, {"[header-not-standalone] #include <toy/net.h>", "1 finding."}, {}, {"--headers"}, {}};
+
+  // Config files that were made for the build folder. Their headers are not lost, they are only looked for there.
+  auto by_hand = [&](const std::string& properties) {
+    return toy_with({{"CMakeLists.txt", kHead + replace_all(no_export, kInstallConfig, "") + "configure_file(toyConfig.cmake.in toyConfig.cmake @ONLY)\ninstall(FILES ${CMAKE_BINARY_DIR}/toyConfig.cmake DESTINATION lib/cmake/toy)\n"},
+                     {"toyConfig.cmake", ""},
+                     {"toyConfig.cmake.in", "add_library(toy::toy INTERFACE IMPORTED)\nset_target_properties(toy::toy PROPERTIES " + properties + ")\n"}});
+  };
+  c["config_of_the_build_folder"] = {by_hand("INTERFACE_INCLUDE_DIRECTORIES \"@CMAKE_SOURCE_DIR@/include\""),
+                                     1, {"[needs-author-tree] target toy::toy", "[leaked-path]", "[headers] installed headers"}, {"headers-unreachable"}, {}, {}};
+  c["source_folder_in_an_option"] = {by_hand("INTERFACE_COMPILE_OPTIONS \"-I@CMAKE_SOURCE_DIR@/include\""),
+                                     1, {"[leaked-path]", "1 finding."}, {"headers-unreachable"}, {}, {}};
+  c["source_folder_in_a_variable"] = {by_hand("INTERFACE_COMPILE_FEATURES cxx_std_11"), 1, {"[leaked-path]", "[headers-unreachable]"}, {}, {}, {}};
+  c["source_folder_in_a_variable"].files["toyConfig.cmake.in"] += "set(toy_SOURCE \"@CMAKE_SOURCE_DIR@\")\n";
+
+  // Another package that the config file looks for in a certain place.
+  const std::string an_ext = "add_library(ext::ext INTERFACE IMPORTED)\n";
+  auto with_ext = [&](const std::string& config, const std::string& more) {
+    return toy_with({{"CMakeLists.txt", kHead + "find_package(ext REQUIRED)\n" + kStatic + "target_link_libraries(toy PUBLIC ext::ext)\n" + kInstall + more +
+                                            "configure_file(toyConfig.cmake.in toyConfig.cmake @ONLY)\ninstall(FILES ${CMAKE_BINARY_DIR}/toyConfig.cmake DESTINATION lib/cmake/toy)\n"},
+                     {"toyConfig.cmake", ""}, {"toyConfig.cmake.in", "include(CMakeFindDependencyMacro)\n" + config + kConfig}, {"ext/extConfig.cmake", an_ext}});
+  };
+  const std::string bundle = "install(DIRECTORY ${ext_DIR}/ DESTINATION lib/cmake/toy/ext)\n";
+  c["dependency_at_a_full_path"] = {with_ext("set(ext_DIR \"@ext_DIR@\")\nfind_dependency(ext)\n", ""), 0, {"Notes", "[machine-path] <prefix>/lib/cmake/toy/toyConfig.cmake", "sets ext_DIR"}, {"Findings"},
+                                    {"--", "-Dext_DIR=@SOURCE@/../ext"}, {}};
+  c["dependency_at_a_full_path"].files["CMakeLists.txt"] = replace_all(c["dependency_at_a_full_path"].files["CMakeLists.txt"], "find_package(ext", "file(WRITE ${ext_DIR}/extConfig.cmake \"" + an_ext.substr(0, an_ext.size() - 1) + "\\n\")\nfind_package(ext");
+  c["full_path_as_a_hint"] = {c["dependency_at_a_full_path"].files, 0, {"Nothing found in 1 target."}, {"Notes"}, {"--", "-Dext_DIR=@SOURCE@/../ext"}, {}};
+  c["full_path_as_a_hint"].files["toyConfig.cmake.in"] = "include(CMakeFindDependencyMacro)\nset(toy_DATA_DIR \"/usr/share/toy\")\nfind_dependency(ext HINTS \"@ext_DIR@\")\n" + kConfig;
+  c["dependency_in_own_folder"] = {with_ext("set(ext_DIR \"${CMAKE_CURRENT_LIST_DIR}/ext\")\nfind_dependency(ext)\n", bundle), 0, {"Notes", "[config-not-found] find_package(ext)", "package toy"},
+                                   {"Findings", "machine-path"}, {"--", "-Dext_DIR=ext"}, {}};
+  c["dependency_in_own_folder_included"] = {with_ext("include(\"${CMAKE_CURRENT_LIST_DIR}/ext/extConfig.cmake\")\n", bundle), 0, {"Notes", "[config-not-found] find_package(ext)"}, {"Findings"},
+                                            {"--", "-Dext_DIR=ext"}, {}};
+  // cmake --install leaves out a component whose rules say EXCLUDE_FROM_ALL.
+  const std::string left_out = " COMPONENT dev EXCLUDE_FROM_ALL)", all_headers = "install(DIRECTORY include/ DESTINATION include)";
+  c["component_left_out"] = {toy_with({{"CMakeLists.txt", replace_all(kHead + kStatic + kInstall + kInstallConfig, all_headers, "install(DIRECTORY include/ DESTINATION include" + left_out)}}),
+                             1, {"[wrong-include-dir] target toy::toy", "[component-not-installed] dev", "1 finding. 2 things not checked."}, {}, {}, {}};
+  c["component_with_everything_left_out"] = {
+      toy_with({{"CMakeLists.txt", kHead + "add_library(toy STATIC toy.cpp)\ninclude_directories(include)\ninstall(DIRECTORY include/ DESTINATION include" + left_out + "\n"}}),
+      2, {"wrote no files", "component dev"}, {}, {}, {}};
+  c["component_with_a_header_left_out"] = {
+      toy_with({{"CMakeLists.txt", replace_all(kHead + kStatic + kInstall + kInstallConfig, all_headers, "install(DIRECTORY include/ DESTINATION include PATTERN plugin.h EXCLUDE)\ninstall(FILES include/toy/plugin.h DESTINATION include/toy" + left_out)},
+                {"include/toy/plugin.h", "#pragma once\n"}}),
+      0, {"Nothing found in 1 target."}, {"Notes", "Not checked"}, {}, {}};
+  // Such a header is no reason to say nothing about another one.
+  c["component_next_to_a_forgotten_header"] = {
+      toy_with({{"CMakeLists.txt", replace_all(kHead + kStatic + kInstall + kInstallConfig, all_headers, "install(DIRECTORY include/ DESTINATION include PATTERN plugin.h EXCLUDE PATTERN lost.h EXCLUDE)\ninstall(FILES include/toy/plugin.h DESTINATION include/toy" + left_out)},
+                {"include/toy/plugin.h", "#pragma once\n"}, {"include/toy/lost.h", "#pragma once\n"}, {"include/toy/a.h", "#pragma once\n"}, {"include/toy/b.h", "#pragma once\n"}}),
+      0, {"[left-behind] <source>/include/toy", "lost.h was not"}, {"plugin.h", "Not checked"}, {}, {}};
+  c["dependency_in_own_folder_by_prefix_path"] = {with_ext("list(APPEND CMAKE_PREFIX_PATH \"${CMAKE_CURRENT_LIST_DIR}/deps\")\nfind_dependency(ext)\n", replace_all(bundle, "toy/ext", "toy/deps/ext")), 0,
+                                                  {"Notes", "[config-not-found] find_package(ext)"}, {"Findings"}, {"--", "-Dext_DIR=ext"}, {}};
+  c["dependency_in_own_folder_asks_for_component"] = {with_ext("if(NOT toy_FIND_COMPONENTS)\n  message(FATAL_ERROR \"name a component\")\nendif()\nset(ext_DIR \"${CMAKE_CURRENT_LIST_DIR}/ext\")\nfind_dependency(ext)\n", bundle), 0,
+                                                      {"Notes", "[config-not-found] find_package(ext)", "[needs-components]"}, {"Findings"}, {"--", "-Dext_DIR=ext"}, {}};
+  // The library was built with a copy in another place. Consumers have the installed one.
+  c["dependency_installed_too"] = {with_ext("find_dependency(ext)\n", replace_all(bundle, "cmake/toy/ext", "cmake/ext")), 0, {"Nothing found in 2 targets."}, {"Notes", "Not checked"}, {"--", "-Dext_DIR=ext"}, {}};
+  // The package brings version 2.0 along and asks for 3.0.
+  const std::string is_2_0 = "set(PACKAGE_VERSION 2.0)\nif(PACKAGE_FIND_VERSION VERSION_GREATER 2.0)\n  set(PACKAGE_VERSION_COMPATIBLE FALSE)\nelse()\n  set(PACKAGE_VERSION_COMPATIBLE TRUE)\nendif()\n";
+  c["dependency_brought_along_too_old"] = {with_ext("find_dependency(ext 3.0)\n", replace_all(bundle, "cmake/toy/ext", "cmake/ext")), 1,
+                                           {"[package-broken] find_package(toy)", "<prefix>/lib/cmake/ext/extConfig.cmake", "1 finding."}, {"dependency-not-here", "config-not-found"}, {"--", "-Dext_DIR=ext"}, {}};
+  c["dependency_in_own_folder_too_old"] = {with_ext("set(ext_DIR \"${CMAKE_CURRENT_LIST_DIR}/ext\")\nfind_dependency(ext 3.0)\n", bundle), 1,
+                                           {"[package-broken] find_package(toy)", "1 finding.", "Notes", "[config-not-found] find_package(ext)"}, {"dependency-not-here"}, {"--", "-Dext_DIR=ext"}, {}};
+  for (const char* name : {"dependency_brought_along_too_old", "dependency_in_own_folder_too_old"}) c[name].files["ext/extConfigVersion.cmake"] = is_2_0;
+  c["dependency_in_own_folder_with_version"] = {c["dependency_in_own_folder_too_old"].files, 0, {"Notes", "[config-not-found] find_package(ext)"}, {"Findings", "Not checked"}, {"--", "-Dext_DIR=ext"}, {}};
+  c["dependency_in_own_folder_with_version"].files["toyConfig.cmake.in"] = replace_all(c["dependency_in_own_folder_too_old"].files["toyConfig.cmake.in"], "ext 3.0", "ext 1.5");
+  c["dependency_in_own_folder_not_loaded"] = {with_ext("find_package(ext QUIET)\nif(NOT TARGET ext::ext)\n  " + an_ext + "endif()\n", bundle), 1, {"Findings", "[config-not-found] find_package(ext)"}, {},
+                                              {"--", "-Dext_DIR=ext"}, {}};
   return c;
 }
 

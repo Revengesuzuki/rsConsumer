@@ -236,11 +236,28 @@ The Windows job took 41 of its 45 minutes for 0.3.10, so the MinGW step runs onl
 
 One run on Windows and macOS, on 27 December: everything passed except `macro_forgotten_in_c_header` with Visual Studio's compiler and Ninja, 1 test of 220. A C header that is no C++ and lacks a macro gave no finding there. The same test passes with MinGW on Windows. On Linux, clang-cl with the options of cl gives the finding too, so the cause is in what cl itself answers, and it is not known yet. The test is left out for that compiler, and the README names the limit. A second run on Windows, without that test, passed on the same day, and 0.3.11 was released after it.
 
-Seen in 20 more packages that wrap another one, and not changed yet:
+## State on 27 December 2026, version 0.3.12
 
-- An installed config file that was made for the build folder also gets `headers-unreachable`, next to the real findings.
-- A config file that sets `ext_DIR` to a full path outside of the package gets no `machine-path` note.
-- For a library with `LANGUAGES C` only, the options are not read from Visual Studio's project files, because the name of the compiler is taken from the C++ part.
+Done: the three gaps that 20 packages which wrap another one had shown, then 56 small packages for config files made for the build folder, packages that bring a dependency along, installs with components, and dependencies fetched with `FetchContent`. The expected answer was written down before each run. The code from before gave another answer for 14 of the first 29. Of the other 27, two of my expectations were wrong, and four answers were right but did not say that a component had been left out, and one note was not needed. They were run with GCC and Clang, and with CMake 3.20, 3.28 and 4.5. Ten more for `--shared-and-static` with components, and six of these packages again with `--prefix`, showed no new mistake with GCC and CMake 3.28. The last twelve were for `EXCLUDE_FROM_ALL` in subfolders and for packages that bring others along and have components. They showed two mistakes in the new rules, and one more in an answer that I had expected wrongly myself.
+
+Then 32 for bundled packages with a version file, header-only libraries in several components, several notes in one package, and a dependency that the library installs too. The code gave another answer for seven. In two of these the expectation was wrong. The others were two mistakes: a wrong version of a bundled package was "not checked", and a place given after `--` hid the installed copy. They were run with GCC and Clang, and with CMake 3.20, 3.28 and 4.5.
+
+- If consumers get only include folders of the source or build folder, that path is the mistake. The headers are "not checked" then.
+- `ext_DIR` and `ext_ROOT` with a full path outside of the package are a note and not a finding, because `find_package` goes on looking if nothing is there. A full path after `HINTS` or in `CMAKE_PREFIX_PATH` does no harm and is not mentioned.
+- A package that find_package does not find is a note if another installed package says where it is and loads, or refuses only because no component was named. If that one only looks for it and gets along without it, it stays a finding.
+- If a package asks for a version that its own bundled copy does not have, that is a finding. Installing the right version elsewhere would help one machine, and the package is still wrong.
+- A package that asks with `QUIET` for a version that its bundled copy does not have, and goes on without it, gets the note only.
+- A finding stays a finding if the missing file belongs to a component with `EXCLUDE_FROM_ALL`. A plain `cmake --install` gives consumers a broken package. The component is named under "Not checked".
+
+The test that found nothing with Visual Studio's compiler for 0.3.11 has the line `TOY_INT new;` in a C header. My guess was that `/w` hides the missing type. That was half right. The run on Windows asked the compiler itself:
+
+- As C++ the line has one error only, C4430, the missing type. The word `new` after a member is accepted.
+- `/w` does not hide C4430. `/external:W0` does, and CMake gives that option for the headers of an installed package. So the header compiles as C++, for rsConsumer and for every consumer.
+- `TOY_INT size;` is an error (C3646) for external headers too, and as C both lines are errors.
+
+So no finding is the right answer there, and nothing in the rules was changed. `macro_forgotten_in_c_header` has an array with a size from the macro now. It passes with Visual Studio's compiler, also with project files. The old header is `type_forgotten_in_c_header`, for the other compilers only.
+
+The first run on Windows and macOS failed, because `tests/unit.cpp` used `std::find` without `<algorithm>`. GCC 13 and Clang 18 let that go, and GCC 15 on Windows does not, so no test ran with MinGW. GCC 14 shows the error on Linux too. All tests had passed on macOS and with Visual Studio's compiler in that run. A second, shorter run had only the MinGW step, and it passed.
 
 ## What 1.0.0 needs
 
@@ -248,15 +265,24 @@ Seen in 20 more packages that wrap another one, and not changed yet:
 
 | | State |
 |---|---|
-| Names, exit codes, action and JSON described in the README | Done |
-| A random sample of real projects with the rules since 0.3.1, half of it as Debug builds, with at most one false alarm in 50 projects | Open. It is not started without the owner's permission |
+| Names, exit codes, action and JSON described in the README | Done in 0.3.12. The names of 13 notes and of things not checked, and the input `path`, were missing. The test `names` compares the sources and `action.yml` with the README now |
+| A random sample of real projects with the rules since 0.3.1, half of it as Debug builds, with at most one false alarm in 50 projects | Open. It is not started without the owner's permission. How it will be done is written below |
 | No change to the rules after that sample, except for mistakes that it shows | Open |
 | The tests on Linux, Windows and macOS with the last code | Before each release |
 | `uses: Revengesuzuki/rsConsumer@...` tried from another repository, and a `v1` tag | Only possible when the repository is public. The owner decides that |
 
+The sample, decided before it is drawn:
+
+- Projects are drawn with a written down seed from the two lists of the earlier samples, without the projects that were in one of them, until 100 have given a result. Every second one is built as Debug.
+- The version, compiler, CMake version and options are fixed first, and are the same for all.
+- Every project with exit code 1 is read by hand and tried with a consumer that rsConsumer did not write. A finding is a false alarm if that consumer works and the message is not true. One wrong finding next to real ones counts too.
+- More than two false alarms in the 100 mean that the rules have to change, and then a new sample is needed.
+
+As a small step before it, all 110 packages made for 0.3.12 were checked once more as Debug builds. Exit code, names and subjects were the same as with Release for each of them. That does not replace the sample.
+
 Without the sample, the last release on 23 January is a 0.x version, and the README goes on saying that the newer versions were tried on no real library.
 
-Next: until 20 January, more small packages where rules meet (packages that wrap another package, installs in several steps with `--component`, config files that are used from a build folder with `FetchContent` too), then a run on Windows and macOS and the next release. From 21 January only checks and bug fixes.
+Next: the sample, if the owner allows it. Until 20 January also more small packages, for places where few have been tried: `external-header` with components, toolchain files with bundled packages, and libraries that install a part of their headers in a subfolder project. A run on Windows and macOS only before a release. From 21 January only checks and bug fixes.
 
 ## Build and layout
 

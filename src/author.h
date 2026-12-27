@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <map>
 #include <stdexcept>
 
 #include "run.h"
@@ -28,6 +29,9 @@ struct Options {
 
 // The part of the log that explains a failure.
 std::string reason(const RunResult& r);
+
+// "component dev" or "components dev, tools", with what cmake --install does.
+std::string left_out_text(const std::map<std::string, std::vector<std::string>>& components);
 
 // The value of -DCMAKE_BUILD_TYPE, or Release. It can be empty.
 std::string build_type(const Options& opt);
@@ -60,6 +64,8 @@ class Workspace {
   fs::path source_now() const;
   fs::path build_now() const;
   bool own_prefix() const { return own_; }
+  // Components that were not installed, see left_out_components().
+  const std::map<std::string, std::vector<std::string>>& left_out() const { return left_out_; }
   // What Visual Studio and other generators with several configurations build.
   std::string config() const;
 
@@ -72,4 +78,5 @@ class Workspace {
   bool own_ = false;  // false when checking a prefix the user already has
   fs::path root_, src0_, build0_, prefix0_, moved_, hidden_;
   Layout layout_ = Layout::AuthorTree;
+  std::map<std::string, std::vector<std::string>> left_out_;
 };

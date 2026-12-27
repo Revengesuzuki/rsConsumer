@@ -1,6 +1,7 @@
 add_executable(unit unit.cpp)
 target_link_libraries(unit PRIVATE rsconsumer_core)
 add_test(NAME unit COMMAND unit)
+add_test(NAME names COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} -P ${CMAKE_CURRENT_SOURCE_DIR}/names.cmake)
 
 # Every case writes a small library, runs the real program on it and looks at
 # the exit code and the kinds of findings.
@@ -22,8 +23,8 @@ endif()
 if(NOT MSVC)
   list(APPEND some_systems library_of_unknown_type named_library_lacks named_library_by_configuration
     named_library_by_flag healthy_named_libraries named_library_split)
-  # Nothing is found with Visual Studio's compiler, see PLAN.md.
-  list(APPEND some_systems macro_forgotten_in_c_header)
+  # Visual Studio's compiler gives no finding for TOY_INT new; in a C header, see PLAN.md.
+  list(APPEND some_systems type_forgotten_in_c_header)
 endif()
 if(CMAKE_GENERATOR MATCHES "Visual Studio")
   list(APPEND some_systems healthy_platform)
@@ -117,7 +118,13 @@ foreach(name IN ITEMS ${some_systems}
     object_library_lacks toolchain_with_own_root toolchain_replaces_prefix_path toolchain_asks_for_variable
     healthy_program healthy_program_by_hand program_not_there program_in_old_prefix program_never_included
     package_with_programs_only target_by_function_in_old_prefix
-    healthy_c_header healthy_macro_in_c_header
+    healthy_c_header macro_forgotten_in_c_header healthy_macro_in_c_header
+    config_of_the_build_folder source_folder_in_an_option source_folder_in_a_variable
+    dependency_at_a_full_path full_path_as_a_hint dependency_in_own_folder dependency_in_own_folder_included
+    dependency_in_own_folder_not_loaded
+    dependency_in_own_folder_by_prefix_path dependency_in_own_folder_asks_for_component component_next_to_a_forgotten_header
+    dependency_installed_too dependency_brought_along_too_old dependency_in_own_folder_too_old dependency_in_own_folder_with_version
+    component_left_out component_with_everything_left_out component_with_a_header_left_out
     options c_compiler_missing short_timeout unknown_generator keep
     headers_alone prefix_mode prefix_with_space source_untouched)
   add_test(NAME case.${name} COMMAND cases $<TARGET_FILE:rsconsumer> ${name})

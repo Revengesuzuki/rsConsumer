@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <functional>
 #include <iostream>
 #include <map>
 #include <set>
@@ -261,8 +262,10 @@ class Checker {
     leaks();
     thin_archives();
     old_prefix_in_files();
+    places_on_this_machine();
     leftovers();
     headers();
+    left_out();
     return std::move(report_);
   }
 
@@ -279,7 +282,7 @@ class Checker {
         return {};
       }
       throw CheckStopped("no CMake package was installed, there is no <name>Config.cmake below " +
-                         ws_.pretty(ws_.prefix().generic_string()));
+                         ws_.pretty(ws_.prefix().generic_string()) + (ws_.left_out().empty() ? "" : ". " + left_out_text(ws_.left_out())));
     }
     if (!opt_.packages.empty()) {
       std::vector<PackageConfig> wanted;
@@ -370,6 +373,39 @@ class Checker {
     }
   }
 
+  // Maybe the author expects everybody to install that component too.
+  void left_out() {
+    if (ws_.left_out().empty() || std::none_of(report_.findings.begin(), report_.findings.end(), [](const auto& f) { return f.level == Level::Error; })) return;
+    std::vector<std::string> names;
+    for (const auto& [name, files] : ws_.left_out()) names.push_back(name);
+    report_.add({Level::Unchecked, "component-not-installed", join(names, ", "),
+                 left_out_text(ws_.left_out()) + " What the findings miss may be there.", {}});
+  }
+
+  // set(ext_DIR "/opt/ext/lib/cmake/ext") before find_dependency(ext). It is only
+  // a note, because find_package goes on looking if nothing is there.
+  void places_on_this_machine() {
+    std::set<fs::path> folders;
+    for (const auto& [pkg, hint] : loaded_) folders.insert(pkg.file.parent_path());
+    for (const auto& folder : folders) {
+      std::set<std::string> asked;
+      std::vector<std::tuple<fs::path, std::string, std::string>> places;
+      for (const auto& p : list_files(folder)) {
+        if (p.extension() != ".cmake") continue;
+        for (const auto& c : parse_cmake(read_file(p))) {
+          if (c.args.empty()) continue;
+          if (c.name == "find_package" || c.name == "find_dependency") asked.insert(c.args[0]);
+          if (c.name != "set" || c.args.size() < 2 || !fs::path(c.args[1]).is_absolute()) continue;
+          if (!ws_.in_prefix(c.args[1]) && !is_inside(c.args[1], ws_.root())) places.emplace_back(p, c.args[0], c.args[1]);
+        }
+      }
+      for (const auto& [p, name, value] : places)
+        if ((name.ends_with("_DIR") && asked.count(name.substr(0, name.size() - 4))) || (name.ends_with("_ROOT") && asked.count(name.substr(0, name.size() - 5))))
+          report_.add({Level::Note, "machine-path", relative(ws_, p),
+                       "sets " + name + " to a full path outside the package. That folder is probably not there on another machine.", {value}});
+    }
+  }
+
   // Every file made by configure_package_config_file has a macro that reads the
   // components, used or not.
   static std::string without_component_macro(std::string text) {
@@ -426,7 +462,11 @@ class Checker {
       Probe hinted = lab_.probe(moved, names_, true);
       if (hinted.found) {
         hint = true;
-        if (std::string inner = nested_prefix(rel); !inner.empty())
+        if (const std::string loader = package_that_places(moved); !loader.empty())
+          report_.add({Level::Note, "config-not-found", "find_package(" + moved.name + ")",
+                       relative(ws_, moved.file) + " is not where find_package looks, but package " + loader +
+                       " says where it is. Consumers get it only by way of that package.", {}});
+        else if (std::string inner = nested_prefix(rel); !inner.empty())
           report_.add({Level::Note, "nested-prefix", "package " + moved.name,
                        "is in a prefix of its own, <prefix>/" + inner + ". Consumers have to add that folder to "
                        "CMAKE_PREFIX_PATH.", {}});
@@ -515,6 +555,34 @@ class Checker {
                    {replace_all(file, old, "<old prefix>")}});
     else
       report_.add({Level::Error, "target-broken", "target " + t.name, "is a program, and its file is not there.", {ws_.pretty(file)}});
+  }
+
+  // A package can bring another one along and tell find_package where it is.
+  // Returns the name of a package that does this for pkg and loads.
+  std::string package_that_places(const PackageConfig& pkg) {
+    const std::string file = pkg.file.filename().generic_string();
+    for (const auto& other : package_configs(ws_.prefix())) {
+      if (other.name == pkg.name) continue;
+      bool places = false, asks = false, adds_path = false;
+      for (const auto& p : list_files(other.file.parent_path())) {
+        if (p.extension() != ".cmake" || is_inside(p, pkg.file.parent_path())) continue;
+        for (const auto& c : parse_cmake(read_file(p))) {
+          if (c.args.empty()) continue;
+          const auto has = [&](const char* word) { return std::find(c.args.begin(), c.args.end(), word) != c.args.end(); };
+          const bool looks = (c.name == "find_package" || c.name == "find_dependency") && c.args[0] == pkg.name;
+          asks = asks || looks;
+          adds_path = adds_path || (c.name == "list" && c.args.size() > 1 && c.args[1] == "CMAKE_PREFIX_PATH") || (c.name == "set" && c.args[0] == "CMAKE_PREFIX_PATH");
+          places = places || (c.name == "set" && (c.args[0] == pkg.name + "_DIR" || c.args[0] == pkg.name + "_ROOT")) ||
+                   (c.name == "include" && c.args[0].ends_with("/" + file)) ||
+                   (looks && (has("PATHS") || has("HINTS")));
+        }
+      }
+      if (!places && !(asks && adds_path)) continue;
+      const Probe p = lab_.probe(other, names_, false);
+      // Or it finds the file and does not want that version.
+      if (p.found || mentions_components(one_line(errors_only(p.run.output)), other.name) || mentions_path(p.run.output, pkg.file.generic_string())) return other.name;
+    }
+    return {};
   }
 
   // The folder that the user probably meant, if --prefix is a folder in it such as lib.
@@ -642,6 +710,10 @@ class Checker {
                        "needs package " + m + ". Its module is installed as " + here +
                            ", but the config file does not add that folder to CMAKE_MODULE_PATH.",
                        error_lines(ws_, failed.run)});
+        else if (const std::string own = refused_file(m, failed.run.output); !own.empty())
+          report_.add({Level::Error, "package-broken", subject,
+                       "asks for a version of " + m + " that is not here, and " + own + ", which is installed with it, has another one.",
+                       error_lines(ws_, failed.run)});
         else if (built_with(m, failed.run.output))
           report_.add({Level::Error, "package-broken", subject,
                        "asks for a version that is not here, but the library itself was built with another version of " + m + ".",
@@ -700,6 +772,15 @@ class Checker {
             return "Package " + c.name + " defines it, so a find_dependency(" + c.name + ") call is probably missing.";
       return relative(ws_, t.file) + " defines it, and the config file has to include that file first.";
     }
+    return {};
+  }
+
+  // The config file of a package that the library installs too, if CMake says
+  // that it has considered it and not accepted it.
+  std::string refused_file(const std::string& dependency, const std::string& output) const {
+    if (!ws_.own_prefix()) return {};
+    for (const auto& c : package_configs(ws_.prefix()))
+      if (lower(c.name) == lower(dependency) && mentions_path(output, c.file.generic_string())) return relative(ws_, c.file);
     return {};
   }
 
@@ -1379,6 +1460,16 @@ class Checker {
     if (!reachable) {
       check_includes(ws_, commands_, libraries, report_);  // of module files, they need no include folder
       if (installed.empty()) return;
+      // The mistake is that path, and it has a finding of its own.
+      if (std::any_of(report_.findings.begin(), report_.findings.end(), [](const auto& f) { return f.level == Level::Error && (f.kind == "leaked-path" || f.kind == "needs-author-tree"); }) &&
+          std::any_of(commands_.begin(), commands_.end(), [&](const auto& c) {
+            const auto folders = include_dirs(c);
+            return std::any_of(folders.begin(), folders.end(), [&](const auto& d) { return is_inside(d, ws_.source()) || is_inside(d, ws_.build()); });
+          })) {
+        report_.add({Level::Unchecked, "headers", "installed headers",
+                     "consumers get include folders of your source or build folder and none of the package, so no header was tried. Run the check again after fixing that.", {}});
+        return;
+      }
       Finding f{broken_ ? Level::Unchecked : Level::Error, "headers-unreachable", relative(ws_, installed.front()),
                 "", {}};
       f.message = std::string("is installed, but ") + (wrong ? "the include folders that the targets give consumers hold no header" : "no target gives consumers an include folder") +

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <map>
+
 #include "text.h"
 
 struct CMakeCommand {
@@ -40,6 +42,10 @@ std::vector<PackageConfig> package_configs(const fs::path& prefix);
 // Destinations in the generated cmake_install.cmake scripts that are outside
 // prefix, or that cannot be read without running the script.
 std::vector<std::string> outside_destinations(const fs::path& build, const fs::path& prefix);
+
+// The components that cmake --install leaves out, because their install rules say
+// EXCLUDE_FROM_ALL, with the files and folders that they would install.
+std::map<std::string, std::vector<std::string>> left_out_components(const fs::path& build);
 
 // The value of a cache variable, or an empty string.
 std::string cache_value(const fs::path& build, std::string_view name);
