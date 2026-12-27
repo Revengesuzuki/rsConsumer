@@ -129,6 +129,19 @@ std::set<fs::path> prefix_dirs(const Workspace& ws, const CompileCommands& comma
   return out;
 }
 
+bool header_for_c(const Workspace& ws, const fs::path& header) {
+  if (header.extension() != ".h") return false;
+  const std::string text = read_file(header);
+  if (contains(text, "__cplusplus") && contains(text, "extern \"C\"")) return true;
+  if (!ws.own_prefix()) return false;
+  for (const auto& c : author_commands(ws)) {
+    if (c.empty() || fs::path(c.back()).extension() != ".c" || !is_inside(c.back(), ws.source())) continue;
+    for (const auto& i : include_lines(read_file(ws.source_now() / fs::path(c.back()).lexically_relative(ws.source()))))
+      if (same_or_below(header.generic_string(), without_dots(i.name))) return true;
+  }
+  return false;
+}
+
 CompileCommands author_commands(const Workspace& ws) {
   CompileCommands out = build_commands(ws.build_now(), ws.build(), ws.config());
   for (const auto& dir : ws.inner_builds())
@@ -177,19 +190,24 @@ std::string library_name(const fs::path& file) {
   return out;
 }
 
-std::set<fs::path> library_sources(const Workspace& ws, const std::set<std::string>* only) {
-  // CMake's file API writes one JSON file for each target.
+namespace {
+
+std::vector<std::string> values(const std::string& text, std::string_view key) {
+  std::vector<std::string> out;
+  for (size_t at = 0; (at = text.find(key, at)) != text.npos;) {
+    at += key.size();
+    out.push_back(text.substr(at, text.find('"', at) - at));
+  }
+  return out;
+}
+
+// What CMake's file API says about the libraries that are installed, or those
+// with a name in only, and about those that they are made of. It writes one JSON
+// file for each target.
+std::vector<std::string> library_answers(const Workspace& ws, const std::set<std::string>* only) {
   struct Target {
     std::string id, text;
     bool counts = false;
-  };
-  auto values = [](const std::string& text, std::string_view key) {
-    std::vector<std::string> out;
-    for (size_t at = 0; (at = text.find(key, at)) != text.npos;) {
-      at += key.size();
-      out.push_back(text.substr(at, text.find('"', at) - at));
-    }
-    return out;
   };
   std::vector<Target> targets;
   for (const auto& p : list_files(ws.build_now() / ".cmake/api/v1/reply")) {
@@ -213,10 +231,25 @@ std::set<fs::path> library_sources(const Workspace& ws, const std::set<std::stri
           for (auto& other : targets)
             if (!other.counts && other.id == id) more = other.counts = true;
   }
+  std::vector<std::string> out;
+  for (auto& t : targets)
+    if (t.counts) out.push_back(std::move(t.text));
+  return out;
+}
+
+}  // namespace
+
+std::set<std::string> libraries_behind(const Workspace& ws, const std::set<std::string>& names) {
+  std::set<std::string> out;
+  for (const auto& text : library_answers(ws, &names))
+    for (const auto& file : values(text, "\"nameOnDisk\" : \"")) out.insert(file);
+  return out;
+}
+
+std::set<fs::path> library_sources(const Workspace& ws, const std::set<std::string>* only) {
   std::set<fs::path> out;
-  for (const auto& t : targets)
-    if (t.counts)
-      for (const auto& p : values(t.text, "\"path\" : \"")) out.insert((ws.source() / p).lexically_normal());
+  for (const auto& text : library_answers(ws, only))
+    for (const auto& p : values(text, "\"path\" : \"")) out.insert((ws.source() / p).lexically_normal());
   for (const auto& dir : ws.inner_builds()) add_inner_sources(ws, dir, only, out);
   return out;
 }

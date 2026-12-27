@@ -412,7 +412,7 @@ void check_other_targets_headers(const Workspace& ws, const CompileCommands& com
   report.add(std::move(f));
 }
 
-void check_headers_alone(const Workspace& ws, const CompileCommands& commands, const std::vector<std::vector<std::string>>& explained,
+void check_headers_alone(const Workspace& ws, const CompileCommands& commands, const CompileCommands& c_commands, const std::vector<std::vector<std::string>>& explained,
                          const std::vector<std::string>& packages, Report& report) {
   const Compiler cc{ws};
   auto somebody_elses = [&](const fs::path& rel) {
@@ -447,10 +447,25 @@ void check_headers_alone(const Workspace& ws, const CompileCommands& commands, c
           known = cc.compile(with, h, "c++").ok();
         }
       }
+      bool only_in_c = false;
+      if (ok && !c_commands.empty() && header_for_c(ws, h)) {
+        ok = false;
+        for (const auto& c : c_commands) {
+          const auto r = cc.compile(c, h, "c");
+          ok = ok || r.ok();
+          if (output.empty()) output = r.output;
+          for (const auto& flags : explained) {
+            auto with = c;
+            for (auto& a : as_arguments(flags)) with.push_back(std::move(a));
+            known = known || (!ok && cc.compile(with, h, "c").ok());
+          }
+        }
+        only_in_c = !ok;
+      }
       if (ok || known || interrupted()) continue;
       std::string error = first_error(output);
       Finding f{Level::Error, "header-not-standalone", "#include <" + rel.generic_string() + ">",
-                "does not compile as the only #include in a file.", {ws.pretty(error)}};
+                std::string("does not compile as the only #include in a ") + (only_in_c ? "C file, although it does in C++." : "file."), {ws.pretty(error)}};
       if (stops_itself(output)) {
         f.level = Level::Unchecked;
         f.message = "stops with its own #error when included directly.";
@@ -547,7 +562,7 @@ bool has_c_files(const Workspace& ws) {
 
 }  // namespace
 
-std::vector<Flags> check_author_flags(const Workspace& ws, const CompileCommands& commands, Report& report) {
+std::vector<Flags> check_author_flags(const Workspace& ws, const CompileCommands& commands, const CompileCommands& c_commands, Report& report) {
   if (!ws.own_prefix() || commands.empty()) return {};
   constexpr size_t kMaxHeaders = 25;
   const auto dirs = prefix_dirs(ws, commands);
@@ -592,7 +607,7 @@ std::vector<Flags> check_author_flags(const Workspace& ws, const CompileCommands
     std::string error;
     bool refused = false;  // see below
   };
-  std::map<Flags, Need> needs;
+  std::map<Flags, Need> needs, needs_in_c;
   for (const auto& [size, h] : starts) {
     if (interrupted()) return {};
     std::string error;
@@ -604,7 +619,31 @@ std::vector<Flags> check_author_flags(const Workspace& ws, const CompileCommands
       error = first_error(r.output);
       own_error = stops_itself(r.output);
     }
-    if (ok) continue;
+    if (ok) {  // but a C compiler can lack something that C++ has by itself
+      if (c_commands.empty() || c_sets.empty() || !header_for_c(ws, h)) continue;
+      auto as_c = [&](const Flags& extra) {
+        return std::any_of(c_commands.begin(), c_commands.end(), [&](auto c) {
+          for (auto& a : as_arguments(extra)) c.push_back(std::move(a));
+          const auto r = cc.compile(c, h, "c");
+          if (extra.empty() && error.empty()) error = first_error(r.output);
+          return r.ok();
+        });
+      };
+      error.clear();
+      if (as_c({})) continue;
+      const auto set = std::find_if(c_sets.begin(), c_sets.end(), as_c);
+      if (set == c_sets.end()) continue;
+      Flags keep = *set;
+      for (const auto& f : *set) {
+        auto fewer = keep;
+        fewer.erase(std::find(fewer.begin(), fewer.end(), f));
+        if (as_c(fewer)) keep = fewer;
+      }
+      Need& need = needs_in_c[keep];
+      if (need.headers.empty()) need.error = error;
+      need.headers.push_back(shortest_name(h, dirs).generic_string());
+      continue;
+    }
     // A target that gives consumers the folder of this header.
     auto command = std::find_if(commands.begin(), commands.end(), [&](const auto& c) {
       const auto folders = include_dirs(c);
@@ -674,6 +713,13 @@ std::vector<Flags> check_author_flags(const Workspace& ws, const CompileCommands
       f.level = Level::Note;
       f.message = "stops with its own #error for everybody who does not set " + shown + ". It may not be meant for users.";
     }
+    report.add(std::move(f));
+  }
+  for (const auto& [flags, need] : needs_in_c) {
+    out.push_back(flags);
+    Finding f{defines(flags) ? Level::Error : Level::Note, "needs-author-flags", "#include <" + need.headers.front() + ">",
+              "compiles as C++, but as C only with " + ws.pretty(join(flags, " ")) + ", which the author's build uses. No target passes it on to C programs.", {ws.pretty(need.error)}};
+    if (need.headers.size() > 1) f.message += " The same goes for " + std::to_string(need.headers.size() - 1) + " more.";
     report.add(std::move(f));
   }
   return out;

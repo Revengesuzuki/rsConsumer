@@ -43,6 +43,13 @@ std::string shared_flags(const std::string& flags) {
 
 }  // namespace
 
+// TOY for toy. Letters outside of ASCII stay.
+static std::string capitals(std::string s) {
+  for (char& c : s)
+    if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
+  return s;
+}
+
 fs::path ConsumerLab::new_project(const std::string& cmake, size_t sources) {
   fs::path dir = ws_.root() / "consumers" / std::to_string(++count_);
   write_project(dir, cmake, sources);
@@ -79,7 +86,21 @@ std::string ConsumerLab::find_line(const PackageConfig& pkg) const {
   if (!pkg.ask.empty())
     s += " COMPONENTS " + pkg.ask;
   else if (pkg.components && !opt_.components.empty()) s += " COMPONENTS " + join(opt_.components, " ");
-  return s + ")\n";
+  s += ")\n";
+  if (pkg.target_of_variables.empty()) return s;
+  // What people write for such a package: target_link_libraries(... ${Foo_LIBRARIES})
+  // and include_directories(${Foo_INCLUDE_DIRS}), which takes folders that are not there.
+  const std::string t = "\"" + pkg.target_of_variables + "\"", own = pkg.name + "_", upper = capitals(pkg.name) + "_";
+  auto first_set = [&](const std::string& to, std::initializer_list<const char*> ends) {
+    std::string out = "set(" + to + ")\nforeach(v IN ITEMS";
+    for (const char* e : ends) out += " " + own + e + (own == upper ? "" : " " + upper + e);
+    return out + ")\n  if(NOT " + to + ")\n    set(" + to + " ${${v}})\n  endif()\nendforeach()\n";
+  };
+  return s + "add_library(" + t + " INTERFACE IMPORTED)\n" + first_set("rsconsumer_l", {"LIBRARIES", "LIBS", "LIBRARY"}) +
+         first_set("rsconsumer_i", {"INCLUDE_DIRS", "INCLUDE_DIR"}) + first_set("rsconsumer_d", {"DEFINITIONS"}) + first_set("rsconsumer_f", {"LIBRARY_DIRS"}) +
+         "target_link_libraries(" + t + " INTERFACE ${rsconsumer_l})\ntarget_compile_options(" + t + " INTERFACE ${rsconsumer_d})\n"
+         "target_link_directories(" + t + " INTERFACE ${rsconsumer_f})\nforeach(i IN LISTS rsconsumer_i)\n"
+         "  if(EXISTS \"${i}\")\n    target_include_directories(" + t + " INTERFACE \"${i}\")\n  endif()\nendforeach()\n";
 }
 
 // CMake reads relative places to search from the source folder of the project.
@@ -191,13 +212,13 @@ Probe ConsumerLab::probe(const PackageConfig& pkg, const std::vector<std::string
   std::string mark(kMark);
   // Not _DIR, some config files overwrite that one.
   cm += "message(STATUS \"" + mark + "config|${" + pkg.name + "_CONFIG}\")\n";
-  std::string upper = pkg.name;
-  for (char& c : upper)
-    if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
+  const std::string upper = capitals(pkg.name);
   std::vector<std::string> variables{pkg.name + "_INCLUDE_DIRS", pkg.name + "_INCLUDE_DIR"};
   if (upper != pkg.name) variables.insert(variables.end(), {upper + "_INCLUDE_DIRS", upper + "_INCLUDE_DIR"});
   for (const auto& v : variables)
     cm += "message(STATUS \"" + mark + "variable|" + v + "|${" + v + "}\")\n";
+  for (const auto& p : {pkg.name, upper})
+    for (const char* e : {"_LIBRARIES", "_LIBS", "_LIBRARY"}) cm += "if(" + p + e + ")\n  message(STATUS \"" + mark + "libraries|" + p + e + "\")\nendif()\n";
   cm += "if(CMAKE_VERSION VERSION_LESS 3.21)\n  message(STATUS \"" + mark + "no-list\")\nendif()\n"
         "get_property(all DIRECTORY PROPERTY IMPORTED_TARGETS)\nset(known\n";
   for (const auto& n : names) cm += "  \"" + n + "\"\n";
@@ -242,6 +263,8 @@ Probe ConsumerLab::probe(const PackageConfig& pkg, const std::vector<std::string
       const size_t end = rest.find('|', 9);
       if (auto dirs = split(rest.substr(end + 1), ';'); !dirs.empty())
         p.include_variables.emplace_back(rest.substr(9, end - 9), std::move(dirs));
+    } else if (rest.starts_with("libraries|")) {
+      p.library_variables.emplace_back(trim(rest.substr(10)));
     } else if (rest.starts_with("target|")) {
       // Fields can be empty, so cut by hand.
       std::vector<std::string> f;
@@ -266,7 +289,7 @@ Probe ConsumerLab::probe(const PackageConfig& pkg, const std::vector<std::string
       for (auto& l : t.links)  // a private link of a static library
         if (constexpr std::string_view only = "$<LINK_ONLY:"; l.starts_with(only) && l.ends_with(">"))
           l = l.substr(only.size(), l.size() - only.size() - 1);
-      bool ours = f[0] == "1";
+      bool ours = f[0] == "1" || t.name == pkg.target_of_variables;
       // Targets made by a function have no readable name in the files. They
       // still belong to this package if they point into the prefix.
       for (const auto* paths : {&t.include_dirs, &t.files})
@@ -386,9 +409,10 @@ std::vector<TargetBuild> ConsumerLab::build(const PackageConfig& pkg, const std:
                                             bool hint, const std::vector<Whole>& whole, const std::vector<std::string>& extra,
                                             const std::string& after_find) {
   std::string cm = find_line(pkg) + after_find;
+  const std::string ending = program_in_c_ ? ".c" : ".cpp";
   for (size_t i = 0; i < targets.size(); ++i) {
     std::string n = std::to_string(i);
-    cm += "add_executable(rsconsumer_use" + n + " use" + n + ".cpp)\n";
+    cm += "add_executable(rsconsumer_use" + n + " use" + n + ending + ")\n";
     if (!whole.empty()) {
       std::string msvc, apple, files;
       for (const auto& w : whole[i]) {
@@ -414,6 +438,7 @@ std::vector<TargetBuild> ConsumerLab::build(const PackageConfig& pkg, const std:
     cm += ")\n";
   }
   fs::path dir = new_project(cm, targets.size());
+  if (program_in_c_) write_file(dir / "use0.c", "int main(void) { return 0; }\n");
   RunResult r = configure(dir, &pkg, hint);
   bool configured = r.ok();
   if (configured) r = run({"cmake", "--build", (dir / "build").generic_string(), "--config", ws_.config()}, dir, kConsumerTimeout);
@@ -427,11 +452,18 @@ std::vector<TargetBuild> ConsumerLab::build(const PackageConfig& pkg, const std:
         for (const auto& d : msbuild_include_dirs()) c.insert(c.end() - 1, "/I" + d);
     for (size_t i = 0; i < out.size() && i < commands.size(); ++i) {
       // Match by source name, the order in the file is up to the generator.
-      std::string source = (dir / ("use" + std::to_string(i) + ".cpp")).generic_string();
+      std::string source = (dir / ("use" + std::to_string(i) + ending)).generic_string();
       for (const auto& c : commands)
         if (!c.empty() && fs::path(c.back()).generic_string() == source) out[i].compile_command = c;
     }
   }
+  return out;
+}
+
+TargetBuild ConsumerLab::build_c(const PackageConfig& pkg, const std::string& target, bool hint, const Whole& whole) {
+  program_in_c_ = true;
+  TargetBuild out = build(pkg, {target}, hint, {whole}).front();
+  program_in_c_ = false;
   return out;
 }
 

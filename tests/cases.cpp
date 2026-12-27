@@ -799,7 +799,7 @@ std::map<std::string, Case> cases() {
   c["package_without_targets"] = {
       toy_with({{"CMakeLists.txt", kHead + "add_library(toy STATIC toy.cpp)\ntarget_include_directories(toy PRIVATE include)\ninstall(TARGETS toy)\n"
                                        "install(DIRECTORY include/ DESTINATION include)\n" + kInstallConfig},
-                {"toyConfig.cmake", "set(toy_LIBRARIES toy)\n"}}),
+                {"toyConfig.cmake", "set(toy_CMAKE_DIR \"${CMAKE_CURRENT_LIST_DIR}\")\n"}}),
       2, {"[no-targets] package toy", "No target could be tried"}, {"Findings"}, {}, {}};
 
   c["target_does_not_build"] = {
@@ -1534,6 +1534,62 @@ std::map<std::string, Case> cases() {
       wrapped(toy_with({{"CMakeLists.txt", kHead + kStatic + "target_include_directories(toy PRIVATE ${EXT}/include)\n" + kInstall + kInstallConfig}, {"include/toy/part.h", "#pragma once\n#include <ext.h>\n"}}), "toy"), 1,
       {"[missing-header]", "/ext/include, but the package does not give consumers that folder"}, {"external-header"}, {"--", "-DEXT=@SOURCE@/../ext"}, {}};
   c["external_project_private_dependency"].files["../ext/include/ext.h"] = "#define EXT 1\n";
+
+  // C libraries. The other small programs are C++, and C++ has a few things by itself.
+  auto c_library = [](const std::string& body, const std::string& header, const std::string& more = "") {
+    return toy_with({{"CMakeLists.txt", kHead + "enable_language(C)\n" + replace_all(kStatic, "toy.cpp", "toy.c") + more + kInstall + kInstallConfig},
+                     {"toy.c", body},
+                     {"include/toy/toy.h", "#pragma once\n#ifdef __cplusplus\nextern \"C\" {\n#endif\nint toy(void);\n" + header + "#ifdef __cplusplus\n}\n#endif\n"}});
+  };
+  const std::string needs_libm = "#include <math.h>\n#include <toy/toy.h>\nint toy(void) { volatile double x = 2; return (int)pow(x, x); }\n", plain = "#include <toy/toy.h>\nint toy(void) { return 1; }\n";
+  c["healthy_c_library"] = {c_library(needs_libm, "", "if(UNIX)\n  target_link_libraries(toy PRIVATE m)\nendif()\n"), 0, {"Nothing found in 1 target."}, {"Notes", "Not checked"}, {"--headers"}, {}};
+  c["c_library_lacks_libm"] = {c_library(needs_libm, ""), 1, {"[undefined-symbols] target toy::toy", "a C program that links to it lacks 1 symbol.", "> pow"}, {}, {}, {}};
+  c["c_header_lacks_macro"] = {c_library(plain, "#ifdef __cplusplus\n#define TOY_N 1\n#endif\nextern int toy_all[TOY_N];\n", "target_compile_definitions(toy PRIVATE $<$<COMPILE_LANGUAGE:C>:TOY_N=1>)\n"), 1,
+                               {"[needs-author-flags] #include <toy/toy.h>", "as C only with -DTOY_N=1"}, {}, {}, {}};
+  // wchar_t is a keyword of C++ only. bool is one of C23 too, which is what GCC 15 takes.
+  c["c_header_lacks_include"] = {c_library("#include <stddef.h>\n" + plain, "const wchar_t *toy_name(void);\n"), 1,
+                                 {"[header-not-standalone] #include <toy/toy.h>", "in a C file, although it does in C++"}, {}, {"--headers"}, {}};
+  const std::string made_by_hand = "get_filename_component(root \"${CMAKE_CURRENT_LIST_DIR}/../../..\" ABSOLUTE)\nadd_library(toy::toy STATIC IMPORTED)\n"
+                              "set_target_properties(toy::toy PROPERTIES IMPORTED_LOCATION \"${root}/lib/libtoy.a\" INTERFACE_INCLUDE_DIRECTORIES \"${root}/include\")\n";
+  c["c_header_of_cpp_library"] = {c_library("", ""), 0, {"Notes", "[undefined-symbols] target toy::toy", "C programs can include <prefix>/include/toy/toy.h"}, {"Findings"}, {}, {}};
+  c["c_header_of_cpp_library"].files["toy.cpp"] = "#include <toy/toy.h>\nstatic volatile int failed;\nint toy(void) {\n  if (failed) throw 1;\n  return 1;\n}\n";
+  c["c_header_of_cpp_library"].files["toyConfig.cmake"] = made_by_hand;
+  c["c_header_of_cpp_library"].files["CMakeLists.txt"] = kHead + kStatic + kInstall + kInstallConfig;
+  // The header declares toy(). That is no hook if the library itself has it.
+  c["c_part_left_behind"] = {c_library(plain, "", "add_library(wrap STATIC wrap.cpp)\ntarget_link_libraries(wrap PRIVATE $<BUILD_INTERFACE:toy>)\n"
+                                                  "target_include_directories(wrap PUBLIC $<INSTALL_INTERFACE:include>)\ninstall(TARGETS wrap EXPORT toyTargets)\n"), 1,
+                             {"[undefined-symbols] target toy::wrap", "> toy"}, {"expects the program"}, {}, {}};
+  c["c_part_left_behind"].files["wrap.cpp"] = "#include <toy/toy.h>\nint wrap() { return toy(); }\n";
+  c["c_part_left_behind"].files["CMakeLists.txt"] = replace_all(c["c_part_left_behind"].files["CMakeLists.txt"], "install(TARGETS toy EXPORT toyTargets)\n", "");
+  c["hook_in_a_sample"] = {c_library("#include <toy/toy.h>\nint toy(void) { return toy_hook(); }\n", "int toy_hook(void);\n", "add_library(sample STATIC sample.c)\ntarget_link_libraries(sample toy)\n"), 0,
+                           {"[undefined-symbols] target toy::toy", "expects the program"}, {"Findings"}, {}, {}};
+  c["hook_in_a_sample"].files["sample.c"] = "#include <toy/toy.h>\nint toy_hook(void) { return 1; }\n";
+
+  // Config files that work like a find module.
+  const std::string search = "find_path(TOY_INCLUDE_DIR toy/toy.h)\nfind_library(TOY_LIBRARY toy)\n", set_variables = "set(TOY_LIBRARIES \"${TOY_LIBRARY}\")\nset(TOY_INCLUDE_DIRS \"${TOY_INCLUDE_DIR}\")\n";
+  auto standard = [](const std::string& more) { return "include(FindPackageHandleStandardArgs)\nfind_package_handle_standard_args(toy REQUIRED_VARS TOY_LIBRARY TOY_INCLUDE_DIR " + more + ")\n"; };
+  auto without_targets = [](const std::string& config, const std::string& more = "", const Files& changes = {}) {
+    Files f = toy_with({{"CMakeLists.txt", replace_all(kHead + kStatic, " EXPORT toyTargets", "") + more + "install(DIRECTORY include/ DESTINATION include)\n" + kInstallConfig}, {"toyConfig.cmake", config}});
+    for (const auto& [name, text] : changes) f[name] = text;
+    return f;
+  };
+  c["healthy_variables"] = {without_targets(search + standard("") + set_variables), 0, {"built a consumer for TOY_LIBRARIES (package toy)", "Nothing found in 1 target."}, {"Notes", "Not checked"}, {}, {}};
+  c["healthy_variable_for_headers"] = {without_targets("get_filename_component(root \"${CMAKE_CURRENT_LIST_DIR}/../../..\" ABSOLUTE)\nset(toy_INCLUDE_DIRS \"${root}/include\" \"${root}/include/old\")\n"), 0,
+                                       {"built a consumer for toy_INCLUDE_DIRS"}, {"Findings", "Not checked"}, {}, {}};
+  c["variables_and_missing_header"] = {without_targets(search + standard("") + set_variables), 1, {"[missing-header]", "asks for \"part.h\""}, {}, {}, {}};
+  c["variables_and_missing_header"].files["CMakeLists.txt"] = replace_all(c["variables_and_missing_header"].files["CMakeLists.txt"], "DESTINATION include)", "DESTINATION include PATTERN part.h EXCLUDE)");
+  c["variables_and_private_library"] = {without_targets(search + standard("") + set_variables, "add_library(priv STATIC priv.cpp)\ntarget_link_libraries(toy PRIVATE priv)\n",
+                                                        {{"priv.cpp", "int priv() { return 1; }\n"}, {"toy.cpp", "int priv();\nint toy() { return priv(); }\n"}}), 1,
+                                        {"[undefined-symbols] target TOY_LIBRARIES", "> priv()"}, {}, {}, {}};
+  c["variable_with_bare_name"] = {without_targets("set(toy_LIBRARIES toy)\n"), 1, {"[library-not-found] target toy_LIBRARIES"}, {}, {}, {}};
+  c["search_for_foreign_library"] = {without_targets("find_library(EXT_LIBRARY nosuchlib)\n" + search + standard("EXT_LIBRARY")), 2,
+                                     {"[dependency-not-here] find_package(toy)", "looks for nosuchlib, which CMake does not find"}, {"Findings"}, {}, {}};
+  c["search_misspelled"] = {without_targets(replace_all(search, "TOY_LIBRARY toy", "TOY_LIBRARY toyy") + standard("")), 1, {"[package-broken] find_package(toy)", "calls find_library(TOY_LIBRARY) for toyy", "The installed library is <prefix>/lib/"}, {}, {}, {}};
+  c["search_for_library_left_behind"] = {without_targets("find_library(EXTRA_LIBRARY extra)\n" + search + standard("EXTRA_LIBRARY"), "add_library(extra STATIC extra.cpp)\n", {{"extra.cpp", "int extra() { return 1; }\n"}}), 1,
+                                         {"[package-broken] find_package(toy)", "calls find_library(EXTRA_LIBRARY) for extra", "and it was not installed"}, {}, {}, {}};
+  c["search_refuses_component"] = {without_targets("if(core IN_LIST toy_FIND_COMPONENTS)\n  set(toy_core_FOUND 1)\nendif()\n" + search + standard("HANDLE_COMPONENTS") + set_variables), 2, {"[component-not-found] find_package(toy)", "components gui"}, {"Findings"}, {"--components", "gui"}, {}};
+  c["search_result_not_checked"] = {without_targets("find_library(EXT_LIBRARY nosuchlib)\n" + search + "add_library(toy::toy INTERFACE IMPORTED)\nset_target_properties(toy::toy PROPERTIES INTERFACE_LINK_LIBRARIES \"${TOY_LIBRARY};${EXT_LIBRARY}\" "
+                                                    "INTERFACE_INCLUDE_DIRECTORIES \"${TOY_INCLUDE_DIR}\")\n"), 2, {"[dependency-not-here] target toy::toy", "find_library() in the package"}, {"Findings"}, {}, {}};
   return c;
 }
 

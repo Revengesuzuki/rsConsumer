@@ -6,7 +6,7 @@ on:
     inputs:
       system:
         type: choice
-        options: [both, windows-2025, macos-15]
+        options: [all, macos, windows-cl, windows-other]
 
 permissions:
   contents: read
@@ -16,8 +16,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(inputs.system == 'both' && '["macos-15", "windows-2025"]' || format('["{0}"]', inputs.system)) }}
-    runs-on: ${{ matrix.os }}
+        # Windows is slow, so it has two jobs, far from the limit of 45 minutes.
+        part: ${{ fromJSON(inputs.system == 'all' && '["macos", "windows-cl", "windows-other"]' || format('["{0}"]', inputs.system)) }}
+    runs-on: ${{ matrix.part == 'macos' && 'macos-15' || 'windows-2025' }}
     timeout-minutes: 45
     defaults:
       run:
@@ -26,6 +27,7 @@ jobs:
       - uses: actions/checkout@v5
 
       - name: The action on a healthy library
+        if: matrix.part != 'windows-other'
         id: healthy
         uses: ./
         with:
@@ -33,28 +35,31 @@ jobs:
           options: |
             --shared-and-static
       - name: A library that forgets its header
+        if: matrix.part != 'windows-other'
         run: |
           mkdir broken
           cp -R tests/example/. broken
           grep -v 'DIRECTORY include' tests/example/CMakeLists.txt > broken/CMakeLists.txt
       - uses: ./
+        if: matrix.part != 'windows-other'
         id: broken
         with:
           path: broken
           fail: false
       - name: Compare the exit codes
+        if: matrix.part != 'windows-other'
         run: test "${{ steps.healthy.outputs.exit-code }} ${{ steps.broken.outputs.exit-code }}" = "0 1"
 
       # The action has already built the program in this folder.
       - name: Tests
-        if: runner.os == 'macOS'
+        if: matrix.part == 'macos'
         run: |
           cmake "$RUNNER_TEMP/rsconsumer" -DBUILD_TESTING=ON
           cmake --build "$RUNNER_TEMP/rsconsumer" --parallel
           ctest --test-dir "$RUNNER_TEMP/rsconsumer" --parallel 4 --output-on-failure
 
       - name: Tests with Visual Studio's compiler and Ninja
-        if: runner.os == 'Windows'
+        if: matrix.part == 'windows-cl'
         shell: cmd
         env: { CC: cl, CXX: cl, CMAKE_GENERATOR: Ninja }
         run: |
@@ -65,21 +70,22 @@ jobs:
 
       # Slow, so only the cases that look at headers and libraries.
       - name: Tests with Visual Studio's project files
-        if: runner.os == 'Windows' && !cancelled()
+        if: matrix.part == 'windows-other'
         env: { CXX: cl }
         run: |
-          cmake "$RUNNER_TEMP/rsconsumer" -DBUILD_TESTING=ON
-          cmake --build "$RUNNER_TEMP/rsconsumer" --config Release --parallel
-          ctest --test-dir "$RUNNER_TEMP/rsconsumer" -C Release --parallel 4 --output-on-failure -R '^(unit|case\.(healthy|healthy_debug|healthy_letters|healthy_platform|include_dir_in_variable|missing_header|letters_missing_header|module_needs_missing_header|variable_and_missing_header|generated_header_missing|wrong_include_path|macro_forgotten|macro_forgotten_in_c_header|standard_forgotten|external_header|fixed_prefix_in_config|private_library_forgotten|header_of_a_source_left_behind))$'
+          cmake -S . -B projects
+          cmake --build projects --config Release --parallel
+          ctest --test-dir projects -C Release --parallel 4 --output-on-failure -R '^(unit|case\.(healthy|healthy_debug|healthy_letters|healthy_platform|include_dir_in_variable|missing_header|letters_missing_header|module_needs_missing_header|variable_and_missing_header|generated_header_missing|wrong_include_path|macro_forgotten|macro_forgotten_in_c_header|standard_forgotten|external_header|fixed_prefix_in_config|private_library_forgotten|header_of_a_source_left_behind))$'
 
+      # Only what depends on the compiler, the linker or the names of files.
       - name: Tests with MinGW
-        if: runner.os == 'Windows' && !cancelled()
+        if: matrix.part == 'windows-other' && !cancelled()
         env: { CC: gcc, CXX: g++, CMAKE_GENERATOR: Ninja }
         run: |
           cmake -S . -B build
           cmake --build build --parallel
-          ctest --test-dir build --parallel 4 --output-on-failure -R '^(unit|case\.(healthy.*|prefix.*|.*librar.*|.*letters.*|.*symbols.*|.*macro.*|.*path.*|.*by_function.*|.*precompiled.*|closed.*|hook.*|options|keep|short_timeout|unknown_generator|c_compiler_missing))$'
+          ctest --test-dir build --parallel 4 --output-on-failure -R '^(unit|case\.(healthy|healthy_(static_dependency|header_only|debug|toolchain|own_config|letters|program|c_header|c_library|named_libraries|external_project|variables)|prefix_(mode|with_space|two_builds|other_copy_named)|.*librar.*|letters.*|.*macro_forgotten.*|c_header.*|precompiled.*|path_in_macro|paths_in_pc_flags|build_path_leak|target_by_function.*|hook.*|options|keep|short_timeout|unknown_generator|c_compiler_missing))$'
       - name: MinGW Makefiles
-        if: runner.os == 'Windows' && !cancelled()
+        if: matrix.part == 'windows-other' && !cancelled()
         env: { CC: gcc, CXX: g++ }
         run: build/rsconsumer.exe check tests/example --shared-and-static -G "MinGW Makefiles"

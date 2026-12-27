@@ -35,6 +35,9 @@ struct PackageConfig {
   std::string name;
   fs::path file;
   bool components = true;  // false if it refuses to be asked for components
+  // If the package gives only variables such as Foo_LIBRARIES, a target of this
+  // name is made of them.
+  std::string target_of_variables{};
   std::string ask{};  // the only component to ask for, instead of those that the user has named
 };
 

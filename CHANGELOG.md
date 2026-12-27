@@ -1,5 +1,27 @@
 # Changes
 
+## 0.3.15
+
+New:
+
+- Packages that define no target and only variables, such as `TOY_LIBRARIES` and `TOY_INCLUDE_DIRS`, get a result. Before, that was `no-targets` and exit code 2. If only `toy_LIBRARIES` with a bare name is there and nothing tells the linker where it is, that is `library-not-found` now.
+- A C library is linked to a C program too. `undefined-symbols` if that lacks something that a C++ program gets by itself, such as libm.
+- The headers of a C library are compiled as C too. `needs-author-flags` if they need a macro that only your own build sets, and with `--headers` also `header-not-standalone`.
+- An `undefined-symbols` note for a C++ library that has a header for C programs, if the package does not say that C++ is in it.
+
+False alarms that are gone:
+
+- `package-broken` if a config file looks for a library, header or program of somebody else with `find_library()` or the like, and it is not on this machine. It is `dependency-not-here`, also if the package does not ask whether the call has found something.
+- `package-broken` for a component that `find_package_handle_standard_args` refuses. It is `component-not-found`.
+
+Problems that were missed:
+
+- `undefined-symbols` for a private library that was not installed, if an installed header declares what it defines. It was a note about something that the user has to write.
+
+Changed:
+
+- `package-broken` says which `find_library()` or `find_path()` call finds nothing, and where the file is.
+
 ## 0.3.14
 
 False alarms that are gone:

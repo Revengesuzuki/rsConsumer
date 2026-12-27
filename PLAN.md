@@ -288,6 +288,23 @@ In 10 of them I had written down a wrong exit code, and in 13 more another name 
 
 One run on Windows and macOS, on 27 December, and everything passed. The Windows job took 38 of its 45 minutes, 10 more than for 0.3.13. If more tests come, the steps for MinGW and for Visual Studio's project files have to run fewer of them.
 
+## State on 27 December 2026, version 0.3.15
+
+Done: 158 small packages again, for the three subjects that 0.3.14 had left open and one that came out of them. 41 for C libraries with C++ wrappers, 36 for several build types in one prefix, 30 for config files that work like a find module, 34 for packages that give only variables, and 17 with the subjects mixed. The expected answer was written down before each first run. 0.3.15 gives another answer than 0.3.14 for 54 of them. 33 of these had no result at all before.
+
+In 13 packages something was wrong that I had not meant, mostly a namespace with the name of a C function, and I corrected them. In 8 more I had forgotten a note. They were run with GCC 13, GCC 14 and Clang, as Release and Debug builds, with Makefiles, Ninja and Ninja Multi-Config, and with CMake 3.20, 3.28 and 4.5. Where the answers differ, the package itself depends on the build type, or on a C standard that CMake 3.20 does not know.
+
+- C libraries: every small program was C++, and `g++` links libm and sets `_GNU_SOURCE` by itself. So a C library that forgets libm looked fine. Now a C program is linked too, if all source files of the library are C or CMake exports that.
+- A header of such a library is compiled as C only if it is for C: it has `extern "C"`, or a C file of the author includes it. A wrapper that is called `.h` is left alone.
+- Several build types: no mistake found. 27 of the packages were installed as Debug and Release into one prefix and checked with `--prefix` as Release, Debug and RelWithDebInfo. The answers were right for each type.
+- Packages with variables only: the small projects make one target of the variables, so that all rules hold for it. Folders that are not there are left out, because `include_directories()` takes them.
+- `find_library()` in a config file: whose file it looks for is told by the name. It is the library's own if it is installed at another place, if the build has made it, or if it is nearly the name of an installed one. Everything else is "not checked".
+- Not noticed: a package with `TOY_INCLUDE_DIRS` that installs a library and names it nowhere.
+
+The Windows tests have two jobs now, `windows-cl` and `windows-other`, and each part can be run alone. With MinGW only the tests about the compiler, the linker and file names are left, 62 of 106. The jobs take about 25 and 13 minutes.
+
+The runs on Windows and macOS, on 27 December, showed one mistake in the code and two in the tests. Visual Studio's linker writes `EXT_LIBRARY-NOTFOUND.lib`, and the rule for `-NOTFOUND` did not know that ending. GCC 15 takes C23, where `bool` needs no header, so that test has `wchar_t` now. And Apple's compiler had turned a `std::string` of a test into a number, so nothing was missing in the C program. After that all three jobs passed. The last change, in that one test, was run on macOS and Linux only.
+
 ## What 1.0.0 needs
 
 1.0.0 promises that the exit codes, the names of the findings, the inputs and outputs of the action and `format` 1 of the JSON file stay as they are.
@@ -311,7 +328,7 @@ As a small step before it, all 110 packages made for 0.3.12 were checked once mo
 
 Without the sample, the last release on 23 January is a 0.x version, and the README goes on saying that the newer versions were tried on no real library.
 
-Next: the sample, if the owner allows it. Until 20 January also more small packages, for places where few have been tried: C libraries with C++ wrappers, packages for several build types in one prefix, and config files that work like a find module, with variables and `find_package_handle_standard_args`. A run on Windows and macOS only before a release. From 21 January only checks and bug fixes.
+Next: the sample, if the owner allows it. Until 20 January also more small packages, for places where few have been tried: libraries that install plugins or programs which need their own libraries, version files that are not written by CMake's own function, and packages that enable languages or set policies for their consumers. A run on Windows and macOS only before a release. From 21 January only checks and bug fixes.
 
 ## Build and layout
 
