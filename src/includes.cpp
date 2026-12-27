@@ -171,20 +171,20 @@ void check_includes(const Workspace& ws, const CompileCommands& commands, const 
 
   // The folder outside of the project where the library itself finds a header,
   // if a source file of the library includes the installed header that needs it.
-  const auto author_commands = ws.own_prefix() ? build_commands(ws.build_now(), ws.build(), ws.config()) : std::vector<std::vector<std::string>>();
+  const auto authors = ws.own_prefix() ? author_commands(ws) : CompileCommands();
   std::set<fs::path> sources;
   auto now = [&](const fs::path& p) {
     if (is_inside(p, ws.source())) return ws.source_now() / p.lexically_relative(ws.source());
     return is_inside(p, ws.build()) ? ws.build_now() / p.lexically_relative(ws.build()) : p;
   };
   auto found_by_library = [&](const HeaderGraph::Hole& hole) -> fs::path {
-    if (sources.empty() && !author_commands.empty()) sources = library_sources(ws, libraries);
+    if (sources.empty() && !authors.empty()) sources = library_sources(ws, libraries);
     std::vector<fs::path> reach{hole.header};
     for (size_t i = 0; i < reach.size(); ++i)
       if (auto up = included_by.find(reach[i]); up != included_by.end())
         for (const auto& u : up->second)
           if (std::find(reach.begin(), reach.end(), u) == reach.end()) reach.push_back(u);
-    for (const auto& c : author_commands) {
+    for (const auto& c : authors) {
       if (c.empty() || !sources.count(fs::path(c.back()).lexically_normal())) continue;
       std::vector<fs::path> own;
       fs::path outside;
@@ -336,7 +336,7 @@ void check_includes(const Workspace& ws, const CompileCommands& commands, const 
         }
       } else {
         f.message = where + " asks for \"" + hole.include.name + "\". It exists as " + have + " but was not installed.";
-        if (third_party(have)) {
+        if (third_party(have) && !(have.starts_with(roots[0].second) && same_project(ws, have.substr(roots[0].second.size()), hole.header))) {
           f.level = Level::Note;
           f.message += " It belongs to a dependency, so consumers have to bring their own.";
         }
@@ -500,7 +500,7 @@ fs::path forced_file(const Workspace& ws, const std::string& original) {
 // them -std too.
 std::vector<Flags> author_flags(const Workspace& ws, bool more, bool only_c = false) {
   std::map<Flags, int> sets;
-  for (const auto& c : build_commands(ws.build_now(), ws.build(), ws.config())) {
+  for (const auto& c : author_commands(ws)) {
     if (c.empty()) continue;
     const bool c_file = lower(fs::path(c.back()).extension().generic_string()) == ".c";
     if (only_c ? !c_file : more && c_file) continue;
@@ -541,7 +541,7 @@ std::vector<Flags> author_flags(const Workspace& ws, bool more, bool only_c = fa
 }
 
 bool has_c_files(const Workspace& ws) {
-  const auto commands = build_commands(ws.build_now(), ws.build(), ws.config());
+  const auto commands = author_commands(ws);
   return std::any_of(commands.begin(), commands.end(), [](const auto& c) { return !c.empty() && lower(fs::path(c.back()).extension().generic_string()) == ".c"; });
 }
 

@@ -35,6 +35,13 @@ std::string without_dots(std::string name);  // no leading ../
 // The include folders of the consumers that are in the prefix.
 std::set<fs::path> prefix_dirs(const Workspace& ws, const CompileCommands& commands);
 
+// The commands of the author's build, also those of the projects inside of it.
+CompileCommands author_commands(const Workspace& ws);
+
+// True if an installed header comes from the same bundled project as a file of
+// the source, for example from external/toy.
+bool same_project(const Workspace& ws, const fs::path& in_source, const fs::path& header);
+
 // The name of a library file without its version, because CMake writes liba.so in
 // one place and liba.so.1.2 in another.
 std::string library_name(const fs::path& file);

@@ -68,6 +68,9 @@ class Workspace {
   const std::map<std::string, std::vector<std::string>>& left_out() const { return left_out_; }
   // What Visual Studio and other generators with several configurations build.
   std::string config() const;
+  // Build folders of the library's own projects inside of build(), as paths below
+  // it. ExternalProject makes such folders.
+  const std::vector<fs::path>& inner_builds() const { return inner_; }
 
   // Shortens paths inside the workspace for output.
   std::string pretty(std::string s) const;
@@ -79,4 +82,5 @@ class Workspace {
   fs::path root_, src0_, build0_, prefix0_, moved_, hidden_;
   Layout layout_ = Layout::AuthorTree;
   std::map<std::string, std::vector<std::string>> left_out_;
+  std::vector<fs::path> inner_;
 };

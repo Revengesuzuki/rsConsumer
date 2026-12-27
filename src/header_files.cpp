@@ -54,6 +54,22 @@ bool third_party(const fs::path& p) {
                       "tests", "testing", "example", "examples", "benchmark", "benchmarks"});
 }
 
+bool same_project(const Workspace& ws, const fs::path& in_source, const fs::path& header) {
+  fs::path project, path;  // the last folder with such a name, and the one in it
+  bool next = false;
+  for (const auto& part : in_source.parent_path()) {
+    path /= part;
+    if (next) project = path;
+    next = third_party(part);
+    if (next) project = path;
+  }
+  if (project.empty()) return false;
+  const std::string text = read_file(header);
+  for (const auto& p : list_files(ws.source_now() / project))
+    if (p.filename() == header.filename() && read_file(p) == text) return true;
+  return false;
+}
+
 std::vector<IncludeLine> include_lines(std::string_view text) {
   std::vector<IncludeLine> out;
   bool comment = false;
@@ -113,6 +129,37 @@ std::set<fs::path> prefix_dirs(const Workspace& ws, const CompileCommands& comma
   return out;
 }
 
+CompileCommands author_commands(const Workspace& ws) {
+  CompileCommands out = build_commands(ws.build_now(), ws.build(), ws.config());
+  for (const auto& dir : ws.inner_builds())
+    for (auto& c : read_compile_commands(ws.build_now() / dir / "compile_commands.json", ws.build() / dir, ws.config())) out.push_back(std::move(c));
+  return out;
+}
+
+namespace {
+
+// Source files of the libraries that a project inside of the build makes. There
+// is no answer of the file API for it, so the names of the files have to do.
+void add_inner_sources(const Workspace& ws, const fs::path& dir, const std::set<std::string>* only, std::set<fs::path>& out) {
+  std::set<std::string> installed, libraries;
+  for (const auto& p : list_files(ws.prefix())) installed.insert(library_name(p));
+  for (const auto& p : list_files(ws.build_now() / dir)) {
+    const std::string name = library_name(p), end = fs::path(name).extension().generic_string();
+    if (end != ".a" && end != ".so" && end != ".dylib" && end != ".lib") continue;
+    if (only && installed.count(name) && !only->count(name)) continue;
+    const std::string stem = fs::path(name).stem().generic_string();
+    libraries.insert({stem, stem.starts_with("lib") ? stem.substr(3) : stem});
+  }
+  for (const auto& c : read_compile_commands(ws.build_now() / dir / "compile_commands.json", ws.build() / dir, ws.config()))
+    for (const auto& a : c) {  // CMakeFiles/toy.dir/toy.cpp.o
+      const std::string s = replace_all(a, "\\", "/");
+      const size_t from = s.find("CMakeFiles/"), to = s.find(".dir/", from);
+      if (from != s.npos && to != s.npos && libraries.count(s.substr(from + 11, to - from - 11))) out.insert(fs::path(c.back()).lexically_normal());
+    }
+}
+
+}  // namespace
+
 std::string library_name(const fs::path& file) {
   const std::string s = file.filename().generic_string();
   auto digit = [&](size_t i) { return i < s.size() && s[i] >= '0' && s[i] <= '9'; };
@@ -170,13 +217,14 @@ std::set<fs::path> library_sources(const Workspace& ws, const std::set<std::stri
   for (const auto& t : targets)
     if (t.counts)
       for (const auto& p : values(t.text, "\"path\" : \"")) out.insert((ws.source() / p).lexically_normal());
+  for (const auto& dir : ws.inner_builds()) add_inner_sources(ws, dir, only, out);
   return out;
 }
 
 std::set<fs::path> author_include_dirs(const Workspace& ws) {
   std::set<fs::path> out;
   if (!ws.own_prefix()) return out;
-  for (const auto& c : build_commands(ws.build_now(), ws.build(), ws.config()))
+  for (const auto& c : author_commands(ws))
     for (const auto& d : include_dirs(c)) {
       if (is_inside(d, ws.build())) out.insert(ws.build_now() / d.lexically_relative(ws.build()));
       if (is_inside(d, ws.source())) out.insert(ws.source_now() / d.lexically_relative(ws.source()));

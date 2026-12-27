@@ -1,5 +1,27 @@
 # Changes
 
+## 0.3.14
+
+False alarms that are gone:
+
+- `config-not-found` for a package that another installed one loads for a component, if the name is written with a variable, as in `find_dependency(toy_${c})`, or if both config files are in one folder. It is a note.
+- `forgotten-dependency` or `package-broken` for such a part, if the package that loads it for its component also loads what it needs. It is a note too.
+- `leaked-path` for a path in the description of a `pkg-config` file that has a `=` before it.
+- `package-broken` with the words "has another one", if a `pkg-config` file that a config file asks for needs a module that is not here. It is `dependency-not-here`, with the name of that module.
+- `undefined-symbols` under "Not checked" for a target that does not build at its new place, next to the finding about that.
+
+Problems that were missed:
+
+- `forgotten-dependency` for a part that forgets another part, if a package that loads both was looked at before it. Parts are tried first now.
+- `package-broken` if a config file looks for a package that the library installs with a slightly different name or at a place where CMake does not look, or for a part of the library that has a config file in the source and was not installed. The same goes for a `pkg-config` file of the library. It was `dependency-not-here`, with the advice to install it.
+- `missing-header` for a library in a folder such as `external` or `third_party`, if the header that needs the file was installed from the same library. It was a note that called the file somebody else's.
+- `needs-author-flags`, and `missing-header` for a private dependency, if the library is built with `ExternalProject`.
+- `leaked-path` for `CFlags:` and for lines that go on after a backslash in a `pkg-config` file.
+
+Changed:
+
+- A component that was named with `--components`, and whose own package was not installed, is `component-not-found`.
+
 ## 0.3.13
 
 False alarms that are gone:

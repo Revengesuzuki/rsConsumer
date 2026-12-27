@@ -35,6 +35,7 @@ struct PackageConfig {
   std::string name;
   fs::path file;
   bool components = true;  // false if it refuses to be asked for components
+  std::string ask{};  // the only component to ask for, instead of those that the user has named
 };
 
 // FooConfig.cmake and foo-config.cmake files below prefix.

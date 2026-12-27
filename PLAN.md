@@ -272,6 +272,22 @@ In 13 of them my package or what I had written down was wrong. Five packages did
 - The names `ext_DIR` and `ext_ROOT` are dropped in the small projects if they lead out of the prefix, for the package that is looked at, and for every package that the library installs. A place inside the prefix stays, because it selects one of two versions there.
 - A private static library in a subfolder is often exported only because the linker needs it. If all others link to it only for the linker, nothing is said about its headers. The same goes for a target without an include folder.
 
+## State on 27 December 2026, version 0.3.14
+
+Done: 158 small packages for the three subjects that 0.3.13 had left open. 25 for libraries whose components are packages of their own, 26 for `pkg-config` files next to a CMake package, 31 for libraries that another project builds with `ExternalProject`, and 76 against the new rules and with the subjects mixed. The expected answer was written down before each first run. 0.3.14 gives another answer than 0.3.13 for 51 of the 158.
+
+In 10 of them I had written down a wrong exit code, and in 13 more another name for a finding or a note. Five packages were not built as I had meant them, and I corrected those. All 158 were run with GCC and Clang, as Release and Debug builds, with Makefiles, Ninja and Ninja Multi-Config, and with CMake 3.20, 3.28 and 4.5. The answers were the same. The installed ones were also checked with `--prefix`.
+
+- A part is tried with its own package before the package that loads all parts. That one can hide what a part forgets.
+- A part that fails alone is a note if another package loads it for its component alone, and the target then builds. If toy has to be asked for `core` and `net` to make `net` work, it stays a finding, because nobody tells consumers that.
+- Which component that is comes from the name: `toy_${c}` and `toy_net` give `net`. The answer counts only if a small project with that component gets the target.
+- "Not checked, install it" was the answer for every package that CMake does not find. Now it is a finding if the library installs that package, or has a config file for a part of itself in the source. A part of `toy` is `toy_net` or `ToyNet`, and not `toyota`. Copies of other people's libraries in the source stay "not checked", because consumers may have those from elsewhere.
+- The old install path in a `pkg-config` file is not mentioned. Nearly every such file has it.
+- Projects inside of the build get `CMAKE_EXPORT_COMPILE_COMMANDS` from the environment. They have no answer of CMake's file API, so the object files tell which sources belong to a library.
+- What such a project installs while it is built is not looked at first. If its prefix is a real folder, it writes there, as it would without rsConsumer. The README says so.
+
+One run on Windows and macOS, on 27 December, and everything passed. The Windows job took 38 of its 45 minutes, 10 more than for 0.3.13. If more tests come, the steps for MinGW and for Visual Studio's project files have to run fewer of them.
+
 ## What 1.0.0 needs
 
 1.0.0 promises that the exit codes, the names of the findings, the inputs and outputs of the action and `format` 1 of the JSON file stay as they are.
@@ -295,7 +311,7 @@ As a small step before it, all 110 packages made for 0.3.12 were checked once mo
 
 Without the sample, the last release on 23 January is a 0.x version, and the README goes on saying that the newer versions were tried on no real library.
 
-Next: the sample, if the owner allows it. Until 20 January also more small packages, for places where few have been tried: libraries whose components are packages of their own, `pkg-config` files next to a CMake package, and installs that another project wraps with `ExternalProject`. A run on Windows and macOS only before a release. From 21 January only checks and bug fixes.
+Next: the sample, if the owner allows it. Until 20 January also more small packages, for places where few have been tried: C libraries with C++ wrappers, packages for several build types in one prefix, and config files that work like a find module, with variables and `find_package_handle_standard_args`. A run on Windows and macOS only before a release. From 21 January only checks and bug fixes.
 
 ## Build and layout
 
