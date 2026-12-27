@@ -301,7 +301,9 @@ In 13 packages something was wrong that I had not meant, mostly a namespace with
 - `find_library()` in a config file: whose file it looks for is told by the name. It is the library's own if it is installed at another place, if the build has made it, or if it is nearly the name of an installed one. Everything else is "not checked".
 - Not noticed: a package with `TOY_INCLUDE_DIRS` that installs a library and names it nowhere.
 
-The Windows tests have two jobs now, `windows-cl` and `windows-other`, and each part can be run alone. With MinGW only the tests about the compiler, the linker and file names are left.
+The Windows tests have two jobs now, `windows-cl` and `windows-other`, and each part can be run alone. With MinGW only the tests about the compiler, the linker and file names are left, 62 of 106. The jobs take about 25 and 13 minutes.
+
+The runs on Windows and macOS, on 27 December, showed one mistake in the code and two in the tests. Visual Studio's linker writes `EXT_LIBRARY-NOTFOUND.lib`, and the rule for `-NOTFOUND` did not know that ending. GCC 15 takes C23, where `bool` needs no header, so that test has `wchar_t` now. And Apple's compiler had turned a `std::string` of a test into a number, so nothing was missing in the C program. After that all three jobs passed. The last change, in that one test, was run on macOS and Linux only.
 
 ## What 1.0.0 needs
 
