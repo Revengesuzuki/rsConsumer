@@ -1,6 +1,7 @@
 add_executable(unit unit.cpp)
 target_link_libraries(unit PRIVATE rsconsumer_core)
 add_test(NAME unit COMMAND unit)
+add_test(NAME names COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} -P ${CMAKE_CURRENT_SOURCE_DIR}/names.cmake)
 
 # Every case writes a small library, runs the real program on it and looks at
 # the exit code and the kinds of findings.
