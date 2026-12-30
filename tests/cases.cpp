@@ -1299,6 +1299,32 @@ std::map<std::string, Case> cases() {
   basic["toyConfig.cmake"] = "include(\"${CMAKE_CURRENT_LIST_DIR}/toyVersion.cmake\")\n" + kConfig;
   c["healthy_version_for_the_config"] = {basic, 0, {"Nothing found in 1 target."}, {"Notes", "Not checked"}, {}, {}};
 
+  // A version file that find_package never sees, because it is somewhere else.
+  const std::string basic_file = "include(CMakePackageConfigHelpers)\nwrite_basic_package_version_file(${CMAKE_BINARY_DIR}/toyConfigVersion.cmake COMPATIBILITY SameMajorVersion)\n",
+                    install_version = "install(FILES ${CMAKE_BINARY_DIR}/toyConfigVersion.cmake DESTINATION ";
+  auto version_at = [&](const std::string& code) { return toy_with({{"CMakeLists.txt", kHead + kStatic + kInstall + kInstallConfig + basic_file + code}}); };
+  c["version_file_in_another_folder"] = {version_at(install_version + "share/toy)\n"), 1, {"[version-refused] find_package(toy 1.0)", "<prefix>/share/toy/toyConfigVersion.cmake", "1 finding."}, {}, {}, {}};
+  c["version_file_not_installed"] = {version_at(""), 1, {"[version-refused] find_package(toy 1.0)", "has toyConfigVersion.cmake", "was not installed", "1 finding."}, {}, {}, {}};
+  c["version_file_only_in_source"] = {toy_with({{"cmake/toyConfigVersion.cmake", version_by_hand}}), 1, {"[version-refused] find_package(toy 1.0)", "was not installed", "1 finding."}, {}, {}, {}};
+  c["healthy_version_file_twice"] = {version_at(install_version + "share/toy)\n" + install_version + "lib/cmake/toy)\n"), 0, {"Nothing found in 1 target."}, {"Notes", "Not checked"}, {}, {}};
+
+  // What find_package changes for the whole project of the consumer.
+  auto with_config = [&](const std::string& code) { return toy_with({{"toyConfig.cmake", code + kConfig}}); };
+  c["config_changes_flags"] = {with_config("set(CMAKE_CXX_FLAGS \"${CMAKE_CXX_FLAGS} -DTOY_LOUD\")\n"), 0, {"[changes-consumer] find_package(toy)", "CMAKE_CXX_FLAGS"}, {"Findings", "Not checked"}, {}, {}};
+  c["config_changes_standard"] = {with_config("set(CMAKE_CXX_STANDARD 17)\n"), 0, {"[changes-consumer] find_package(toy)", "CMAKE_CXX_STANDARD"}, {"Findings", "Not checked"}, {}, {}};
+  Files setup = with_config("include(\"${CMAKE_CURRENT_LIST_DIR}/../../../share/toy/setup.cmake\")\n");
+  setup["setup.cmake"] = "set(CMAKE_CXX_STANDARD 20)\nset(CMAKE_C_FLAGS -DTOY_LOUD)\n";
+  setup["CMakeLists.txt"] += "install(FILES setup.cmake DESTINATION share/toy)\n";
+  c["config_changes_in_another_folder"] = {setup, 0, {"[changes-consumer] find_package(toy)", "CMAKE_CXX_STANDARD", "CMAKE_C_FLAGS"}, {"Findings", "Not checked"}, {}, {}};
+  c["config_drops_module_path"] = {with_config("set(CMAKE_MODULE_PATH \"${CMAKE_CURRENT_LIST_DIR}\")\n"), 0, {"[changes-consumer] find_package(toy)", "CMAKE_MODULE_PATH"}, {"Findings", "Not checked"}, {}, {}};
+  c["config_adds_definitions"] = {with_config("add_definitions(-DTOY_LOUD)\nset(CMAKE_FIND_LIBRARY_SUFFIXES .toy)\n"), 0,
+                                  {"[changes-consumer] find_package(toy)", "CMAKE_FIND_LIBRARY_SUFFIXES", "COMPILE_DEFINITIONS"}, {"Findings", "Not checked"}, {}, {}};
+  c["healthy_config_polite"] = {with_config("list(APPEND CMAKE_MODULE_PATH \"${CMAKE_CURRENT_LIST_DIR}\")\nif(NOT CMAKE_CXX_STANDARD)\n  set(CMAKE_CXX_STANDARD 17)\nendif()\n"
+                                            "set(toy_saved ${CMAKE_FIND_LIBRARY_SUFFIXES})\nset(CMAKE_FIND_LIBRARY_SUFFIXES .toy)\nset(CMAKE_FIND_LIBRARY_SUFFIXES ${toy_saved})\n"
+                                            "macro(toy_setup)\n  add_definitions(-DTOY_LOUD)\nendmacro()\n"), 0, {"Nothing found in 1 target."}, {"Notes", "Not checked"}, {}, {}};
+  // The note about C must not come from the standard that the small project asks for.
+  c["config_refuses_newer_standard"] = {with_config("if(CMAKE_CXX_STANDARD GREATER 17)\n  message(FATAL_ERROR \"toy: C++17 at most\")\nendif()\n"), 0, {"Nothing found in 1 target."}, {"Notes", "Not checked"}, {}, {}};
+
   // Packages that enable a language or need one.
   c["language_without_compiler"] = {toy_with({{"toyConfig.cmake", "enable_language(ISPC)\n" + kConfig}}), 2,
                                     {"[dependency-not-here] find_package(toy)", "ISPC"}, {"Findings"}, {}, {}};
