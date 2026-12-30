@@ -1,5 +1,17 @@
 # Changes
 
+## 0.3.17
+
+New:
+
+- The note `changes-consumer` if `find_package()` changes settings of the project that calls it: compiler flags, the C++ standard, the build type, folders for output, or definitions and options for every target. Also if `CMAKE_MODULE_PATH` or `CMAKE_PREFIX_PATH` loses what the project had in it.
+- The note `second-find-package` if `find_package(toy)` fails the second time in the same project, for example because the config file calls `add_library(toy::toy IMPORTED)` without `if(NOT TARGET toy::toy)`.
+- `function-broken` if a function or macro of the package names a file of yours that was not installed or a target that the package does not have. Also if it uses `CMAKE_CURRENT_LIST_DIR`, which is the folder of the caller there.
+
+Problems that were missed:
+
+- `version-refused` for a version file that was installed in another folder than the config file, or not at all.
+
 ## 0.3.16
 
 New:

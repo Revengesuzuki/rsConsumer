@@ -326,6 +326,31 @@ They were run with GCC 13, GCC 14 and Clang, as Release and Debug builds, with M
 
 To do before the release: the workflow "Windows and macOS" with `all`. It also has to show the last change of 0.3.15, in one test, with MinGW. Then the number of MinGW tests in README.md has to be corrected, and the branch can be merged.
 
+## State on 31 December 2026, version 0.3.17
+
+Written, tested on Linux, and not released. It is in the branch `next-0.3.17`, which starts at the end of `next-0.3.16`. GitHub Actions is still locked, so what is written above about the release goes for both.
+
+Done: 52 small packages, 38 for packages that change settings of their consumers and 14 for version files at another place. The expected answer was written down before each first run. 0.3.16 gives another answer for 30 of them.
+
+- The project that enables only C++ now has settings too: C++23, and a folder of its own in `CMAKE_MODULE_PATH` and `CMAKE_PREFIX_PATH`. If the config file fails there, it is tried again without the settings, so a package that refuses C++23 gets no note.
+- `changes-consumer` is a note. The package works, and some do this on purpose.
+- Settings that the package puts back, or sets only if the project has not, are not reported. The same goes for a package that it looks for: the name of the setting has to be in one of its own CMake files.
+- A version file that was not installed counts even if it was only meant for the build folder, because `find_package(toy 1.0)` fails with the installed package.
+- The first try looked only at C++ and only in the folder of the config file. It missed `CMAKE_C_FLAGS`, a CMake file in another folder, a config file that asks for C++20 because that was the standard of the small project, and a version file that lies in the source folder.
+- Not noticed: a config file that sets C++23, and variables with names of the package or short names such as `VERSION`.
+
+After that, 47 more packages: 10 with two config files that load each other, 5 for a second `find_package`, 11 for functions, and 21 that turn the new rules round to find false alarms. The answers were written down before here too.
+
+- Two config files: no mistake found.
+- A second `find_package` fails if the config file makes its targets without asking whether they are there. The files that CMake exports do ask. This was a finding first. Then 25 of the tests failed, because their packages, most of them written as good examples, had the same mistake. So it has to be common, and a project that asks only once never sees it. It is a note now.
+- Functions are read and not called. The first try had four false alarms: a file that is `OPTIONAL`, a file that the function writes, a function that sets `CMAKE_CURRENT_LIST_DIR` itself, and a target of a package that the function looks for. All are gone.
+- Not noticed: a function that calls another one of the package with wrong arguments, and variables that are not visible where the function is called.
+- `function-broken` is a finding, because whoever calls the function gets an error. Nobody has measured how many real packages have it. If the sample is made, this is what to look at first.
+
+All tests passed on Linux: 365 with GCC 13, 367 with GCC 14, which also builds modules, and 363 with Clang. Those about C passed with `-std=gnu23` too, and the new ones with CMake 3.20 and 4.5. For Windows the sources were only compiled, with a MinGW cross compiler.
+
+Not done: a trial of the new findings on real packages. It would be the sample under another name, and that waits for the owner.
+
 ## What 1.0.0 needs
 
 1.0.0 promises that the exit codes, the names of the findings, the inputs and outputs of the action and `format` 1 of the JSON file stay as they are.
@@ -349,7 +374,7 @@ As a small step before it, all 110 packages made for 0.3.12 were checked once mo
 
 Without the sample, the last release on 23 January is a 0.x version, and the README goes on saying that the newer versions were tried on no real library.
 
-Next: the sample, if the owner allows it. Before that, the release of 0.3.16, as soon as GitHub Actions runs again. Until 20 January also more small packages, for places where few have been tried: packages that change settings of their consumers, programs and plugins on macOS and Windows, and version files that are installed at another place than the config file. A run on Windows and macOS only before a release. From 21 January only checks and bug fixes.
+Next: the sample, if the owner allows it. Before that, the release of 0.3.17 with everything of 0.3.16, as soon as GitHub Actions runs again. Until 20 January also more small packages, for places where few have been tried: programs and plugins on macOS and Windows, and libraries that are built with a toolchain file or a preset. A run on Windows and macOS only before a release. From 21 January only checks and bug fixes.
 
 ## Build and layout
 

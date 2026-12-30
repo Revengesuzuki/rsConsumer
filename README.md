@@ -80,7 +80,7 @@ To check a static and a shared build in one go, add `--shared-and-static`. It bu
 
 ```yaml
 - uses: actions/checkout@v5
-- uses: Revengesuzuki/rsConsumer@v0.3.16
+- uses: Revengesuzuki/rsConsumer@v0.3.17
   with:
     cmake-args: |
       -DTOY_INSTALL=ON
@@ -108,7 +108,8 @@ These make the exit code 1:
 | `find-module-not-installed` | The package needs the project's own `FindX.cmake`, which stayed behind |
 | `wrong-include-dir` | A target names an include folder that is not there |
 | `library-not-found` | A target, or on Linux a shared library, a program or a plugin, needs a library that is not there or that the linker or the system cannot find |
-| `version-refused` | `find_package(toy 1.2.3)` fails, although 1.2.3 is the version of the package. The version file refuses it, or has a name that CMake does not look for |
+| `version-refused` | `find_package(toy 1.2.3)` fails, although 1.2.3 is the version of the package. The version file refuses it, has a name that CMake does not look for, is in another folder than the config file, or was not installed |
+| `function-broken` | A function or macro of a CMake file uses a file or target that is not there, or looks for its own file in the folder of its caller |
 | `package-broken`, `target-broken` | It fails in some other way, with CMake's or the compiler's message. Also if the file of an imported program or plugin is not there, or if the package looks for another one of yours that was not installed or has a slightly different name. The same goes for a file of yours that its `find_library()` or `find_path()` does not find |
 | `undefined-symbols` | A static library, or on Linux a shared one, uses functions that nothing in the package defines. Also if a target names static libraries in an order in which GNU's linker does not find them |
 | `needs-author-flags` | A header compiles only with a macro from your own build |
@@ -142,6 +143,8 @@ These names appear only under "Notes" or "Not checked". Some of the names above 
 | `nested-prefix` | A config file in a prefix of its own, which consumers have to add |
 | `same-build` | `BUILD_SHARED_LIBS` made no difference |
 | `needs-language` | The package works only if the project enables C, and not with `project(app LANGUAGES CXX)` |
+| `second-find-package` | `find_package(toy)` works once and fails the second time in the same project. That happens if two parts of a project, or a project and another library, ask for the package |
+| `changes-consumer` | `find_package(toy)` changes settings of the whole project, such as `CMAKE_CXX_FLAGS` or `CMAKE_CXX_STANDARD`, or replaces `CMAKE_MODULE_PATH` |
 
 | Not checked | |
 |---|---|
@@ -183,7 +186,7 @@ The others did not configure, build or install here, ran out of time, or needed 
 
 The first five samples showed four false alarms, and in two more projects a wrong finding stood next to real ones. The rules were changed each time and the table is from after that. The last two samples showed none. The table was made with version 0.3.0, always with a Release build.
 
-Version 0.3.1 fixes false alarms that the samples could not show, for example with `-DCMAKE_BUILD_TYPE=Debug`. It was compared with 0.3.0 on 36 well-known libraries. The output was the same for 34 of them. In the other two, a note about a header that has an installed namesake is gone. Ten of these libraries were also checked as Debug builds: 0.3.0 had wrong findings for all ten, 0.3.1 has one finding, and that one is real. Version 0.3.2 gave the same output as 0.3.1 in all 46 of these runs. Versions 0.3.3 to 0.3.16 were tried on about 1900 small packages written for that purpose, and on no real library. Still, expect an occasional false alarm on a project with an unusual layout.
+Version 0.3.1 fixes false alarms that the samples could not show, for example with `-DCMAKE_BUILD_TYPE=Debug`. It was compared with 0.3.0 on 36 well-known libraries. The output was the same for 34 of them. In the other two, a note about a header that has an installed namesake is gone. Ten of these libraries were also checked as Debug builds: 0.3.0 had wrong findings for all ten, 0.3.1 has one finding, and that one is real. Version 0.3.2 gave the same output as 0.3.1 in all 46 of these runs. Versions 0.3.3 to 0.3.17 were tried on about 2000 small packages written for that purpose, and on no real library. Still, expect an occasional false alarm on a project with an unusual layout.
 
 ### Systems
 
@@ -240,7 +243,7 @@ CMake's own [VERIFY_INTERFACE_HEADER_SETS](https://cmake.org/cmake/help/latest/p
 - What a shared library needs is checked only on Linux with GNU's linker. The other linkers that were tried, lld and gold, say nothing if a library is missing. Programs and plugins are looked at on Linux with every linker. Nothing is said about them if the library is installed and one of the installed files mentions `LD_LIBRARY_PATH`, or if the option `--package` is used.
 - If the headers of a dependency are in a folder that the compiler searches by itself, such as `/usr/include`, every consumer here finds them. A dependency that should be `PUBLIC` is then not noticed.
 - A header is fine here if one of the targets makes it work. If two targets share an include folder, and only one of them passes a dependency on that both need, the mistake in the other is not noticed.
-- Nothing is run. A library that builds and links but behaves differently for consumers looks fine here. That goes for installed programs and plugins too, and for functions of the package that call a program which was not installed.
+- Nothing is run. A library that builds and links but behaves differently for consumers looks fine here. That goes for installed programs and plugins too, and for functions and macros of the package. rsConsumer only reads them, and sees a file or target of yours that they name and that is not there.
 - Library files that a target names are not looked at with Visual Studio, or if they are named only in `INTERFACE_LINK_OPTIONS`. With `--prefix` the name of the file has to contain the name of the package.
 - The small projects are written in C++, and for a C library one of them in C. Headers of a C library that are no C++ are compiled as C. CMake tells Visual Studio's compiler that the headers of an installed package are external, and then it accepts a few mistakes, such as a missing type in some places. Consumers get no error there, and rsConsumer does not report one. Fortran module files are not checked.
 - The dependencies of your library have to be installed. A dependency that is missing on this machine, or here only in a wrong version, is reported as not checked.
