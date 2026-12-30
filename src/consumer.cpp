@@ -387,18 +387,45 @@ std::string ConsumerLab::traced_targets(const PackageConfig& pkg, bool hint, std
   return out;
 }
 
-WithoutC ConsumerLab::without_c(const PackageConfig& pkg, const std::vector<std::string>& targets, bool hint) {
-  const std::string mark = std::string(kMark) + "source|";
-  std::string cm = find_line(pkg) + "get_property(languages GLOBAL PROPERTY ENABLED_LANGUAGES)\nforeach(t IN ITEMS";
-  for (const auto& t : targets) cm += " \"" + t + "\"";
-  cm += ")\n  get_target_property(sources \"${t}\" INTERFACE_SOURCES)\n  if(sources MATCHES \"([^;]*[.]c)(>|;|$)\" AND NOT \"C\" IN_LIST languages)\n"
-        "    message(STATUS \"" + mark + "${t}|${CMAKE_MATCH_1}\")\n  endif()\nendforeach()\n";
+OtherProject ConsumerLab::other_project(const PackageConfig& pkg, const std::vector<std::string>& targets, bool hint, bool with_c, bool settings) {
+  const std::string source = std::string(kMark) + "source|", change = std::string(kMark) + "change|";
+  // The first ones count only if the project has set them itself.
+  const std::string variables = "CMAKE_CXX_STANDARD CMAKE_C_STANDARD CMAKE_BUILD_TYPE BUILD_SHARED_LIBS CMAKE_C_FLAGS CMAKE_CXX_FLAGS CMAKE_CXX_FLAGS_DEBUG CMAKE_CXX_FLAGS_RELEASE CMAKE_EXE_LINKER_FLAGS "
+      "CMAKE_SHARED_LINKER_FLAGS CMAKE_POSITION_INDEPENDENT_CODE CMAKE_FIND_LIBRARY_SUFFIXES CMAKE_FIND_LIBRARY_PREFIXES CMAKE_INSTALL_PREFIX "
+      "CMAKE_RUNTIME_OUTPUT_DIRECTORY CMAKE_LIBRARY_OUTPUT_DIRECTORY CMAKE_ARCHIVE_OUTPUT_DIRECTORY PROJECT_NAME";
+  const std::string properties = "COMPILE_DEFINITIONS COMPILE_OPTIONS INCLUDE_DIRECTORIES LINK_DIRECTORIES LINK_OPTIONS";
+  std::string cm;
+  if (settings) cm += "set(CMAKE_CXX_STANDARD 23)\nset(CMAKE_C_STANDARD 99)\nlist(APPEND CMAKE_MODULE_PATH \"${CMAKE_SOURCE_DIR}/own\")\nlist(APPEND CMAKE_PREFIX_PATH \"${CMAKE_SOURCE_DIR}/own\")\n";
+  cm += "foreach(v IN ITEMS " + variables + ")\n  set(\"rsconsumer_${v}\" \"${${v}}\")\nendforeach()\n"
+        "foreach(v IN ITEMS " + properties + ")\n  get_directory_property(\"rsconsumer_${v}\" ${v})\nendforeach()\n" + find_line(pkg) +
+        "foreach(v IN ITEMS " + variables + ")\n  if(NOT \"${${v}}\" STREQUAL \"${rsconsumer_${v}}\" AND NOT (\"${v}\" MATCHES \"STANDARD|BUILD_TYPE\" AND \"${rsconsumer_${v}}\" STREQUAL \"\"))\n"
+        "    message(STATUS \"" + change + "${v}|${rsconsumer_${v}}|${${v}}|\")\n  endif()\nendforeach()\n"
+        "foreach(v IN ITEMS " + properties + ")\n  get_directory_property(now ${v})\n  if(NOT \"${now}\" STREQUAL \"${rsconsumer_${v}}\")\n"
+        "    message(STATUS \"" + change + "${v}|${rsconsumer_${v}}|${now}|\")\n  endif()\nendforeach()\n";
+  if (settings)
+    cm += "foreach(v IN ITEMS CMAKE_MODULE_PATH CMAKE_PREFIX_PATH)\n  if(NOT \"${CMAKE_SOURCE_DIR}/own\" IN_LIST ${v})\n    message(STATUS \"" + change + "${v}|<folder of the consumer>|${${v}}|\")\n  endif()\nendforeach()\n";
+  if (!with_c && !targets.empty()) {
+    cm += "get_property(languages GLOBAL PROPERTY ENABLED_LANGUAGES)\nforeach(t IN ITEMS";
+    for (const auto& t : targets) cm += " \"" + t + "\"";
+    cm += ")\n  get_target_property(sources \"${t}\" INTERFACE_SOURCES)\n  if(sources MATCHES \"([^;]*[.]c)(>|;|$)\" AND NOT \"C\" IN_LIST languages)\n"
+          "    message(STATUS \"" + source + "${t}|${CMAKE_MATCH_1}\")\n  endif()\nendforeach()\n";
+  }
   const fs::path dir = new_project(cm, 0);
-  write_file(dir / "CMakeLists.txt", replace_all(read_file(dir / "CMakeLists.txt"), "project(consumer LANGUAGES C CXX)", "project(consumer LANGUAGES CXX)"));
-  WithoutC out{configure(dir, &pkg, hint, {"-UCMAKE_C_COMPILER*"}), {}};
-  for (const auto& line : split_lines(out.run.output))
-    if (const size_t at = line.find(mark); at != line.npos)
-      if (const auto parts = split(std::string_view(line).substr(at + mark.size()), '|'); parts.size() == 2) out.sources.emplace_back(parts[0], trim(parts[1]));
+  std::vector<std::string> more;
+  if (!with_c) {
+    write_file(dir / "CMakeLists.txt", replace_all(read_file(dir / "CMakeLists.txt"), "project(consumer LANGUAGES C CXX)", "project(consumer LANGUAGES CXX)"));
+    more.push_back("-UCMAKE_C_COMPILER*");
+  }
+  OtherProject out{configure(dir, &pkg, hint, more), {}, {}};
+  for (const auto& line : split_lines(out.run.output)) {
+    if (const size_t at = line.find(source); at != line.npos) {
+      if (const auto parts = split(std::string_view(line).substr(at + source.size()), '|'); parts.size() == 2) out.sources.emplace_back(parts[0], trim(parts[1]));
+    } else if (const size_t from = line.find(change); from != line.npos) {
+      const std::string rest = line.substr(from + change.size());
+      const size_t one = rest.find('|'), two = rest.find('|', one + 1), three = rest.rfind('|');
+      if (one != rest.npos && two != rest.npos && three > two) out.changes.push_back({rest.substr(0, one), rest.substr(one + 1, two - one - 1), rest.substr(two + 1, three - two - 1)});
+    }
+  }
   return out;
 }
 

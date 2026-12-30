@@ -631,7 +631,7 @@ class Checker {
       return;
     }
 
-    if (works == Layout::Moved) in_a_project_without_c(pkg, usable, hint);
+    if (works == Layout::Moved) in_another_project(pkg, usable, hint);
     seen_.insert(seen_.end(), targets.begin(), targets.end());
     auto together = lab_.build(pkg, usable, hint);
     if (together.front().run.ok()) {
@@ -665,6 +665,26 @@ class Checker {
     return std::any_of(files.begin(), files.end(), main_header);
   }
 
+  // The version file for a config file that has none next to it: installed in
+  // another folder, or not installed.
+  fs::path version_file_elsewhere(const PackageConfig& pkg, const fs::path& folder, const std::string& first, const std::string& second) const {
+    const auto configs = package_configs(ws_.prefix());
+    auto find = [&](const fs::path& root) {
+      for (const auto& p : list_files(root)) {
+        const std::string name = p.filename().string();
+        if (p.parent_path() == folder || (name != first && name != second && name != pkg.name + "ConfigVersion.cmake" && name != lower(pkg.name) + "-config-version.cmake")) continue;
+        // That folder can have another copy of the package.
+        if (std::any_of(configs.begin(), configs.end(), [&](const auto& c) { return c.file.parent_path() == p.parent_path(); })) continue;
+        if (has_word(cmake_code(read_file(p)), "PACKAGE_VERSION_COMPATIBLE")) return p;
+      }
+      return fs::path();
+    };
+    fs::path file = find(ws_.prefix());
+    if (file.empty() && ws_.own_prefix()) file = find(ws_.build_now());
+    if (file.empty() && ws_.own_prefix()) file = find(ws_.source_now());
+    return file;
+  }
+
   // Consumers write find_package(toy 1.2). CMake asks the version file then, and a
   // wrong one refuses even the version that it names.
   void own_version(const PackageConfig& pkg, const Probe& p, bool hint) {
@@ -687,8 +707,13 @@ class Checker {
         else
           all += text;
       }
-      if (candidates.size() != 1 || contains(all, candidates[0].stem().string())) return;
-      file = candidates[0];
+      if (candidates.empty()) {
+        file = version_file_elsewhere(pkg, folder, first, second);
+        if (file.empty()) return;
+      } else {
+        if (candidates.size() != 1 || contains(all, candidates[0].stem().string())) return;
+        file = candidates[0];
+      }
       version.clear();
       for (const auto& c : parse_cmake(read_file(file)))
         if (c.name == "set" && c.args.size() == 2 && c.args[0] == "PACKAGE_VERSION") version = c.args[1];
@@ -707,22 +732,47 @@ class Checker {
     if (with.found) return;
     const std::string where = relative(ws_, file);
     report_.add({Level::Error, "version-refused", "find_package(" + pkg.name + " " + version + ")",
-                 ignored         ? "fails. The version is in " + where + ", and find_package only looks for " + first + " or " + second + " there."
+                 !is_inside(file, ws_.prefix()) ? "fails. The library has " + file.filename().string() + ", and it was not installed. It has to be next to " + relative(ws_, config) + "."
+                 : ignored       ? "fails. The version is in " + where + ", and find_package only looks for " + first + " or " + second + " in <prefix>/" + p.config.parent_path().generic_string() + "."
                  : not_filled_in ? "fails. " + where + " still has " + p.version + " in it. configure_file() would fill that in, install() does not."
                                  : "fails, although that is the version of the package. See " + where + ".",
                  error_lines(ws_, with.run)});
   }
 
-  // The small projects enable C and C++. Many C++ projects enable only that.
-  void in_a_project_without_c(const PackageConfig& pkg, const std::vector<std::string>& targets, bool hint) {
-    if (ws_.own_prefix() && cache_value(ws_.build_now(), "CMAKE_CXX_COMPILER").empty()) return;  // a C library
-    const WithoutC r = lab_.without_c(pkg, targets, hint);
-    if (!r.run.ok())
+  // The small projects enable C and C++ and have no settings. Many others enable
+  // only C++, and have settings that a package should leave alone.
+  void in_another_project(const PackageConfig& pkg, const std::vector<std::string>& targets, bool hint) {
+    const bool c_library = ws_.own_prefix() && cache_value(ws_.build_now(), "CMAKE_CXX_COMPILER").empty();
+    OtherProject r = lab_.other_project(pkg, targets, hint, c_library, true);
+    if (!r.run.ok()) r = lab_.other_project(pkg, targets, hint, c_library, false);  // maybe it refused the settings
+    if (!r.run.ok() && !c_library)
       report_.add({Level::Note, "needs-language", "find_package(" + pkg.name + ")",
                    "fails in a project without C, such as project(app LANGUAGES CXX). With enable_language(C) in the config file it would not.", error_lines(ws_, r.run)});
     for (const auto& [target, file] : r.sources)
       report_.add({Level::Note, "needs-language", "target " + target,
                    "gives its consumers a C file to compile. A project without C, such as project(app LANGUAGES CXX), leaves it out, and CMake does not say so.", {ws_.pretty(file)}});
+    std::string code;
+    for (const auto& p : list_files(ws_.own_prefix() ? ws_.prefix() : pkg.file.parent_path()))
+      if (p.extension() == ".cmake") code += cmake_code(read_file(p)) + "\n";
+    auto by_this_package = [&](const std::string& name) {  // and not by one that it looks for
+      const std::map<std::string, std::vector<const char*>> commands{{"COMPILE_DEFINITIONS", {"add_definitions", "add_compile_definitions"}},
+                                                                     {"COMPILE_OPTIONS", {"add_definitions", "add_compile_options"}},
+                                                                     {"INCLUDE_DIRECTORIES", {"include_directories"}},
+                                                                     {"LINK_DIRECTORIES", {"link_directories"}},
+                                                                     {"LINK_OPTIONS", {"add_link_options"}},
+                                                                     {"PROJECT_NAME", {"project"}}};
+      const auto it = commands.find(name);
+      return has_word(code, name) || (it != commands.end() && std::any_of(it->second.begin(), it->second.end(), [&](const char* c) { return has_word(lower(code), c); }));
+    };
+    std::vector<std::string> names, evidence;
+    for (const auto& [name, before, after] : r.changes) {
+      if (!by_this_package(name)) continue;
+      names.push_back(name);
+      evidence.push_back(ws_.pretty(name + ": \"" + before + "\", then \"" + after + "\""));
+    }
+    if (!names.empty())
+      report_.add({Level::Note, "changes-consumer", "find_package(" + pkg.name + ")",
+                   "changes " + join(names, ", ") + " for the whole project of the consumer, also for targets that do not use the library.", evidence});
   }
 
   // Programs and plugins are not run. CMake checks that they are there only in the files that it exports.

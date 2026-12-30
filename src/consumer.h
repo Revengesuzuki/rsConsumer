@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <array>
 #include <set>
 
 #include "author.h"
@@ -35,10 +36,13 @@ struct TargetBuild {
   std::vector<std::string> compile_command;  // empty if configure failed
 };
 
-struct WithoutC {
+// A project that has more of its own than the small ones.
+struct OtherProject {
   RunResult run;
   // Targets that give a C file to their consumers, and that file.
   std::vector<std::pair<std::string, std::string>> sources;
+  // Settings of the project that find_package has changed: name, before and after.
+  std::vector<std::array<std::string, 3>> changes;
 };
 
 struct LookupBuild {
@@ -56,8 +60,9 @@ class ConsumerLab {
   // With search, find_package looks there and not in the prefix.
   Probe probe(const PackageConfig& pkg, const std::vector<std::string>& names, bool hint, const fs::path& search = {});
 
-  // find_package in a project that enables only C++.
-  WithoutC without_c(const PackageConfig& pkg, const std::vector<std::string>& targets, bool hint);
+  // find_package in a project that enables only C++, unless with_c is true. With
+  // settings it also asks for a C++ standard and has folders of its own.
+  OtherProject other_project(const PackageConfig& pkg, const std::vector<std::string>& targets, bool hint, bool with_c, bool settings);
 
   // The commands CMake ran while it loaded the package: file and line.
   std::set<std::pair<std::string, int>> executed(const PackageConfig& pkg, bool hint);
