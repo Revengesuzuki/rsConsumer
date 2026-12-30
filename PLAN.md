@@ -307,7 +307,7 @@ The runs on Windows and macOS, on 27 December, showed one mistake in the code an
 
 ## State on 27 December 2026, version 0.3.16
 
-Written, tested on Linux, and not released. It is in the branch `next-0.3.16`. The run on Windows and macOS that belongs before a release could not be started: on the page of the workflow GitHub says "Your account's billing is currently locked. Please update your payment information." Only the owner can change that.
+Written, tested on Linux, and not released. It is in the branch `next-0.3.16`. The run on Windows and macOS that belongs before a release could not be started, because GitHub Actions was not available.
 
 Done: 112 small packages for the three subjects that 0.3.15 had left open. 46 for programs and plugins that need libraries or take plugins, 34 for version files that CMake's own function has not written, and 32 for languages and policies. The expected answer was written down before each first run. 0.3.16 gives another answer than 0.3.15 for 30 of them. 19 of these had a mistake that a consumer runs into, and 0.3.15 ended with "Nothing found". 5 more had no result at all.
 
@@ -328,7 +328,7 @@ To do before the release: the workflow "Windows and macOS" with `all`. It also h
 
 ## State on 31 December 2026, version 0.3.17
 
-Written, tested on Linux, and not released. It is in the branch `next-0.3.17`, which starts at the end of `next-0.3.16`. GitHub Actions is still locked, so what is written above about the release goes for both.
+Written, tested on Linux, and not released. It is in the branch `next-0.3.17`, which starts at the end of `next-0.3.16`. GitHub Actions is still not available, so what is written above about the release goes for both.
 
 Done: 52 small packages, 38 for packages that change settings of their consumers and 14 for version files at another place. The expected answer was written down before each first run. 0.3.16 gives another answer for 30 of them.
 
