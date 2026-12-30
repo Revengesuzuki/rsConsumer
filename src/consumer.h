@@ -61,8 +61,9 @@ class ConsumerLab {
   Probe probe(const PackageConfig& pkg, const std::vector<std::string>& names, bool hint, const fs::path& search = {});
 
   // find_package in a project that enables only C++, unless with_c is true. With
-  // settings it also asks for a C++ standard and has folders of its own.
-  OtherProject other_project(const PackageConfig& pkg, const std::vector<std::string>& targets, bool hint, bool with_c, bool settings);
+  // settings it also asks for a C++ standard and has folders of its own. With twice
+  // it ends with a second find_package.
+  OtherProject other_project(const PackageConfig& pkg, const std::vector<std::string>& targets, bool hint, bool with_c, bool settings, bool twice);
 
   // The commands CMake ran while it loaded the package: file and line.
   std::set<std::pair<std::string, int>> executed(const PackageConfig& pkg, bool hint);

@@ -387,7 +387,7 @@ std::string ConsumerLab::traced_targets(const PackageConfig& pkg, bool hint, std
   return out;
 }
 
-OtherProject ConsumerLab::other_project(const PackageConfig& pkg, const std::vector<std::string>& targets, bool hint, bool with_c, bool settings) {
+OtherProject ConsumerLab::other_project(const PackageConfig& pkg, const std::vector<std::string>& targets, bool hint, bool with_c, bool settings, bool twice) {
   const std::string source = std::string(kMark) + "source|", change = std::string(kMark) + "change|";
   // The first ones count only if the project has set them itself.
   const std::string variables = "CMAKE_CXX_STANDARD CMAKE_C_STANDARD CMAKE_BUILD_TYPE BUILD_SHARED_LIBS CMAKE_C_FLAGS CMAKE_CXX_FLAGS CMAKE_CXX_FLAGS_DEBUG CMAKE_CXX_FLAGS_RELEASE CMAKE_EXE_LINKER_FLAGS "
@@ -410,6 +410,7 @@ OtherProject ConsumerLab::other_project(const PackageConfig& pkg, const std::vec
     cm += ")\n  get_target_property(sources \"${t}\" INTERFACE_SOURCES)\n  if(sources MATCHES \"([^;]*[.]c)(>|;|$)\" AND NOT \"C\" IN_LIST languages)\n"
           "    message(STATUS \"" + source + "${t}|${CMAKE_MATCH_1}\")\n  endif()\nendforeach()\n";
   }
+  if (twice) cm += find_line(pkg);
   const fs::path dir = new_project(cm, 0);
   std::vector<std::string> more;
   if (!with_c) {

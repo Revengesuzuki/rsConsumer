@@ -312,6 +312,7 @@ class Checker {
       report_.add({Level::Unchecked, "component-not-found", join(opt_.components, ","),
                    "no package here knows components, so the check was made without.", {}});
     loaded_libraries();
+    functions();
     leaks();
     thin_archives();
     old_prefix_in_files();
@@ -739,13 +740,34 @@ class Checker {
                  error_lines(ws_, with.run)});
   }
 
+  // Whether the first error of CMake is in a file of the prefix.
+  bool in_own_file(const std::string& output) const {
+    constexpr std::string_view start = "CMake Error at ";
+    const size_t at = output.find(start);
+    if (at == output.npos) return false;
+    const size_t from = at + start.size();
+    const std::string name = fs::path(output.substr(from, output.find(".cmake", from) + 6 - from)).filename().string();
+    const auto files = list_files(ws_.prefix());
+    return std::any_of(files.begin(), files.end(), [&](const auto& p) { return p.filename() == name; });
+  }
+
   // The small projects enable C and C++ and have no settings. Many others enable
   // only C++, and have settings that a package should leave alone.
   void in_another_project(const PackageConfig& pkg, const std::vector<std::string>& targets, bool hint) {
     const bool c_library = ws_.own_prefix() && cache_value(ws_.build_now(), "CMAKE_CXX_COMPILER").empty();
-    OtherProject r = lab_.other_project(pkg, targets, hint, c_library, true);
-    if (!r.run.ok()) r = lab_.other_project(pkg, targets, hint, c_library, false);  // maybe it refused the settings
-    if (!r.run.ok() && !c_library)
+    OtherProject r = lab_.other_project(pkg, targets, hint, c_library, true, true);
+    const bool all_fine = r.run.ok();
+    // It can refuse the settings, the second time, or both.
+    if (!r.run.ok()) r = lab_.other_project(pkg, targets, hint, c_library, true, false);
+    if (!r.run.ok()) r = lab_.other_project(pkg, targets, hint, c_library, false, false);
+    const bool loaded = r.run.ok();
+    RunResult second = r.run;
+    if (loaded && !all_fine) second = lab_.other_project(pkg, {}, hint, c_library, false, true).run;
+    if (loaded && !second.ok() && in_own_file(second.output))
+      report_.add({Level::Note, "second-find-package", "find_package(" + pkg.name + ")",
+                   "works once and fails the second time in the same project. That happens if two parts of a project ask for the package, or a project and another library.",
+                   error_lines(ws_, second)});
+    if (!loaded && !c_library)
       report_.add({Level::Note, "needs-language", "find_package(" + pkg.name + ")",
                    "fails in a project without C, such as project(app LANGUAGES CXX). With enable_language(C) in the config file it would not.", error_lines(ws_, r.run)});
     for (const auto& [target, file] : r.sources)
@@ -1744,6 +1766,94 @@ class Checker {
         }
       }
     }
+  }
+
+  // Nobody knows how to call the functions and macros of a package. But a file or
+  // target that a function names and that is not there can be seen without.
+  void functions() {
+    if (!ws_.own_prefix() || interrupted()) return;
+    const std::string list_dir = "${CMAKE_CURRENT_LIST_DIR}", function_dir = "${CMAKE_CURRENT_FUNCTION_LIST_DIR}";
+    struct Function {
+      std::string name;
+      fs::path file;
+      std::vector<CMakeCommand> body;
+    };
+    std::vector<Function> all;
+    std::set<std::string> called;             // by the package itself while it loads
+    std::vector<std::string> outside;         // every argument that is not in a function
+    std::map<fs::path, std::set<std::string>> folders;  // variables with the folder of their file
+    for (const auto& p : list_files(ws_.prefix())) {
+      if (p.extension() != ".cmake") continue;
+      int depth = 0;
+      for (auto& c : parse_cmake(read_file(p))) {
+        if (c.name == "function" || c.name == "macro") {
+          if (depth++ == 0) all.push_back({c.args.empty() ? "" : c.args[0], p, {}});
+        } else if (c.name == "endfunction" || c.name == "endmacro") {
+          --depth;
+        } else if (depth > 0) {
+          all.back().body.push_back(std::move(c));
+        } else {
+          called.insert(c.name);
+          if (c.name == "set" && c.args.size() >= 2 && (c.args[1] == list_dir || c.args[1] == list_dir + "/")) folders[p].insert("${" + c.args[0] + "}");
+          outside.insert(outside.end(), c.args.begin(), c.args.end());
+        }
+      }
+    }
+    const std::string text_outside = join(outside, " ");
+    for (const auto& f : all) {
+      std::string guards;  // what the function asks for before it uses it
+      for (const auto& c : f.body)
+        if (c.name == "if" || c.name == "elseif") guards += join(c.args, " ") + " ";
+      const bool loads_more = std::any_of(f.body.begin(), f.body.end(), [](const auto& c) { return c.name == "find_package" || c.name == "find_dependency" || c.name == "include"; });
+      const bool sets_list_dir = std::any_of(f.body.begin(), f.body.end(), [](const auto& c) { return c.name == "set" && !c.args.empty() && c.args[0] == "CMAKE_CURRENT_LIST_DIR"; });
+      std::set<std::string> said;
+      auto report = [&](const std::string& what, const std::string& message) {
+        if (said.insert(what).second) report_.add({Level::Error, "function-broken", "function " + f.name, message, {relative(ws_, f.file)}});
+      };
+      for (const auto& c : f.body) {
+        if (c.name == "if" || c.name == "elseif" || c.name == "message") continue;
+        const bool reads = reads_files(c);
+        bool output = false;  // the names after OUTPUT
+        for (const auto& a : c.args) {
+          if (!a.empty() && a.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ_") == a.npos) output = a == "OUTPUT" || a == "BYPRODUCTS";
+          if (const size_t end = a.find("}/"); reads && !output && a.starts_with("${") && end != a.npos && a.find_first_of("$<*;", end) == a.npos && !contains(guards, a)) {
+            const std::string folder = a.substr(0, end + 1), rest = a.substr(end + 2);
+            const fs::path file = (f.file.parent_path() / rest).lexically_normal();
+            std::error_code ec;
+            const bool there = fs::exists(file, ec);
+            if (rest.empty()) continue;
+            if (folder == list_dir && there && !sets_list_dir && !called.count(lower(f.name)))
+              report(a, "uses " + a + ". In a function that is the folder of the file that calls it, and " + relative(ws_, file) + " is not found. CMAKE_CURRENT_FUNCTION_LIST_DIR is the folder of the function.");
+            if ((folder == function_dir || folders[f.file].count(folder)) && !there && made_by_author(file.filename().string()) && is_inside(file, ws_.prefix()))
+              report(a, "uses " + relative(ws_, file) + ", which the library has but which was not installed.");
+          }
+          // Only names in the own namespace, and only if nothing makes them from parts.
+          const size_t colons = a.find("::");
+          if (c.name != "target_link_libraries" && c.name != "add_dependencies" && c.name != "add_custom_command" && c.name != "add_custom_target") continue;
+          if (colons == a.npos || colons == 0 || a.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-.+:") != a.npos) continue;
+          const std::string space = a.substr(0, colons + 2);
+          const bool own = std::any_of(seen_.begin(), seen_.end(), [&](const auto& t) { return t.name.starts_with(space); });
+          if (own && !loads_more && !has_word(text_outside, a) && !has_word(guards, a) && !contains(text_outside, space + "$") && !made_in(all, a))
+            report(a, "uses the target " + a + ", which the package does not have.");
+        }
+      }
+    }
+  }
+
+  // Whether the paths in this command are of files that have to be there.
+  static bool reads_files(const CMakeCommand& c) {
+    if (std::find(c.args.begin(), c.args.end(), "OPTIONAL") != c.args.end()) return false;
+    if (c.name == "file") return !c.args.empty() && (c.args[0] == "READ" || c.args[0] == "STRINGS" || c.args[0] == "COPY");
+    return c.name == "configure_file" || c.name == "include" || c.name == "target_sources" || c.name == "add_library" || c.name == "add_executable" ||
+           c.name == "execute_process" || c.name == "add_custom_command" || c.name == "add_custom_target";
+  }
+
+  // Some functions make the target that others use.
+  template <class Functions>
+  static bool made_in(const Functions& all, const std::string& target) {
+    return std::any_of(all.begin(), all.end(), [&](const auto& f) {
+      return std::any_of(f.body.begin(), f.body.end(), [&](const auto& c) { return (c.name == "add_library" || c.name == "add_executable") && !c.args.empty() && c.args[0] == target; });
+    });
   }
 
   bool made_by_author(const std::string& name) const {
