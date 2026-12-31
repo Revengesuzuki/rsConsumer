@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(rsConsumer VERSION 3.0.1 LANGUAGES CXX)
+project(rsConsumer VERSION 3.0.2 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -8,6 +8,10 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release)
 endif()
+
+# Without DLLs of the compiler, which Windows could take from the folder where
+# rsconsumer is started.
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 if(WIN32)
   set(process_kind windows)

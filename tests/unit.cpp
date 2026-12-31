@@ -163,6 +163,8 @@ int main() {
   fs::remove_all(moved);
 
   // What cl writes on a western Windows for a folder with Turkish letters.
+  CHECK(printable("a::b\r\n::c\n \t::d ##[e]\rf\x1b[1m\n") == "a::b\n- ::c\n \t- ::d # #[e]?f?[1m\n");
+  CHECK(printable("\xc2\xa0::a\n\xc3\xa7 b::") == "\xc2\xa0- ::a\n\xc3\xa7 b::");
   CHECK(valid_utf8("a\xe7 \xc3\xa7\xff") == "a? \xc3\xa7?");
   CHECK(same_except_letters("c:/?ig/toy.h", "c:/\xc3\xa7\xc4\xb1g/toy.h"));
   CHECK(!same_except_letters("c:/?ig/toy.h", "c:/\xc3\xa7\xc4\xb1g/tox.h"));

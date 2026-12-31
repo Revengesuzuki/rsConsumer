@@ -92,6 +92,25 @@ std::string valid_utf8(std::string_view s) {
   return out;
 }
 
+std::string printable(std::string_view s) {
+  std::string out;
+  bool visible = false;  // something other than blanks was in this line
+  for (size_t i = 0; i < s.size(); ++i) {
+    const auto c = static_cast<unsigned char>(s[i]);
+    if (c == '\r' && i + 1 < s.size() && s[i + 1] == '\n') continue;
+    if ((c < 0x20 && c != '\n' && c != '\t') || c == 0x7f) {
+      out += '?';
+      visible = true;
+    } else {
+      if (!visible && s.substr(i, 2) == "::") out += "- ";
+      if (i > 0 && s[i - 1] == '#' && s.substr(i, 2) == "#[") out += ' ';
+      out += s[i];
+      visible = c != '\n' && (visible || (c > 0x20 && c < 0x7f));
+    }
+  }
+  return out;
+}
+
 bool same_except_letters(std::string_view written, std::string_view exact) {
   size_t i = 0, k = 0;
   while (i < written.size() && k < exact.size()) {

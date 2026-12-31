@@ -76,8 +76,11 @@ class Workspace {
   std::string pretty(std::string s) const;
 
  private:
+  void forget_registration() const;
+
   const Options& opt_;
   std::string old_temp_[3];
+  std::vector<fs::path> had_registry_;  // folders of CMake's package registry that were there before
   bool own_ = false;  // false when checking a prefix the user already has
   fs::path root_, src0_, build0_, prefix0_, moved_, hidden_;
   Layout layout_ = Layout::AuthorTree;

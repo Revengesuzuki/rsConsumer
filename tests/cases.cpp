@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include <algorithm>
+#include <cctype>
 #include <functional>
 #include <iostream>
 #include <map>
@@ -838,6 +840,20 @@ std::map<std::string, Case> cases() {
   // The reader of the output goes away while the library is built.
   // Programs with the names of those that rsConsumer starts, in the folder where it is started.
   c["programs_in_current_folder"] = {toy(), 0, {"Nothing found in 1 target."}, {}, {"--headers"}, [](const fs::path& src) { return !fs::exists(src / "planted.txt"); }};
+  // GitHub takes a line for a command if it starts with two colons or has ##[ in it.
+  const std::string odd_text = "message(FATAL_ERROR \"one\\n::error::two\\n ##[error]three\\r::error::four\")\n";
+  Files stops = toy();
+  stops["CMakeLists.txt"] += odd_text;
+  c["odd_text_configure"] = {stops, 2, {"::error title=rsConsumer has no result::", "three"}, {"\n    ::", "\r::", "\n::error::", "##["}, {"--annotations"}, {}};
+  c["odd_text_package"] = {toy_with({{"toyConfig.cmake", odd_text}}), 1, {"::error title=package-broken::", "three"}, {"\n    ::", "\r::", "\n::error::", "##["}, {"--annotations"}, {}};
+  // The project asks CMake to write its build folder down in the home folder.
+  Files registered = toy_with({{"../home/.cmake/packages/other/1", "/somewhere/else\n"}});
+  registered["CMakeLists.txt"] += "cmake_policy(SET CMP0090 NEW)\nset(CMAKE_EXPORT_PACKAGE_REGISTRY ON)\nexport(PACKAGE toy)\n"
+                                  "file(GLOB entries \"$ENV{HOME}/.cmake/packages/toy/*\")\nif(NOT entries)\n  message(FATAL_ERROR \"no entry\")\nendif()\n";
+  c["package_registry"] = {registered, 0, {"Nothing found in 1 target."}, {}, {}, [](const fs::path& src) {
+    const fs::path packages = src.parent_path() / "home/.cmake/packages";
+    return !fs::exists(packages / "toy") && read_file(packages / "other/1") == "/somewhere/else\n";
+  }};
   // The temporary folder has a link to a folder of the user when it is removed.
   // The build also leaves a folder there that cannot be written to.
   Files link_outside = toy_with({{"../precious/file.txt", "keep me\n"}});
@@ -1846,6 +1862,7 @@ static int run_case(int argc, char** argv) {
   for (const char* v : {"TMPDIR", "TMP", "TEMP"}) set_env(v, tmp.string());
   // A stray DESTDIR must not redirect the install.
   set_env("DESTDIR", (dir / "destdir").generic_string());
+  if (name == "package_registry") set_env("HOME", (dir / "home").string());
   for (const auto& [file, text] : c.files) write_file(src / file, text);
   const auto writable = fs::status(src / "toy.cpp").permissions();
   if (name == "healthy") fs::permissions(src / "toy.cpp", fs::perms::owner_read | fs::perms::group_read | fs::perms::others_read);
@@ -1965,6 +1982,19 @@ static int run_case(int argc, char** argv) {
       set_env("RSCONSUMER_TEST_MARK", (src / "planted.txt").string());
       for (const char* program : {"cmake", "cl", "gcc", "g++", "c++", "ninja"})
         fs::copy_file(fs::path(self), src / (std::string(program) + fs::path(self).extension().string()));
+      // Windows also looks for DLLs in the current folder.
+      for (const char* dll : {"vcruntime140.dll", "msvcp140.dll", "libstdc++-6.dll", "libgcc_s_seh-1.dll"}) {
+        write_file(src / dll, "no library\n");
+        std::string all = read_file(tool);
+        std::transform(all.begin(), all.end(), all.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+        if (contains(all, std::string(dll) + std::string(1, '\0'))) return fail(std::string("needs ") + dll, "");
+      }
+      // A path with a space must not make Windows start "a.exe".
+      fs::copy_file(self, dir / ("a" + self.extension().string()));
+      const fs::path moved = dir / "a folder" / fs::path(tool).filename();
+      fs::create_directories(moved.parent_path());
+      fs::copy_file(tool, moved);
+      args[0] = moved.string();
     }
     if (name == "source_with_a_pipe") {
       fs::create_directories(src / ".git/locked");
