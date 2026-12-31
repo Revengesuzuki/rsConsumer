@@ -1936,7 +1936,7 @@ std::map<std::string, Case> cases() {
   c["previous_private_header"] = {compared(release("1.3.0", major), release("1.2.0", major, {{"include/toy/detail/x.h", "#pragma once\n"}})), 0, {"Still there"}, {"Findings", "Notes"}, since, {}};
   c["previous_header_not_alone"] = {compared(release("1.3.0", major), release("1.2.0", major, {{"include/toy/x.h", "#ifndef TOY\n#error only from toy.h\n#endif\n"}})), 0, {"Notes", "[lost-header] #include <toy/x.h>"}, {"Findings"}, since, {}};
   c["previous_header_breaks"] = {compared(release("1.3.0", major, {{"include/toy/part.h", "#pragma once\nstruct Part { TOY_SIZE x; };\n"}, {"toy.cpp", "#define TOY_SIZE int\n#include <toy/toy.h>\nint toy() { return 1; }\n"}}), first), 1,
-                                 {"[header-breaks] #include <toy/part.h>", "TOY_SIZE", "and 1 more"}, {"[lost-header]"}, since, {}};
+                                 {"[header-breaks] #include <toy/part.h>", "> <prefix>/include/toy/part.h", "and 1 more"}, {"[lost-header]"}, since, {}};
   c["previous_header_broken_before"] = {compared(release("1.3.0", major, {{"include/toy/x.h", "nonsense\n"}}), release("1.2.0", major, {{"include/toy/x.h", "more nonsense\n"}})), 0, {}, {"Findings", "Notes"}, since, {}};
   c["previous_target_breaks"] = {compared(release("1.3.0", major, {}, kStatic + "target_link_libraries(toy INTERFACE rsconsumer_no_such_library)\n"), first), 1,
                                  {"[target-breaks] toy::toy", "NO consumer builds for toy::toy"}, {"[lost-target]"}, since, {}};
