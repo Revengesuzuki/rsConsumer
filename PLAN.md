@@ -373,11 +373,11 @@ Also tried on Linux: 29 packages with strange content, such as binary data in he
 
 All tests passed on Linux: 375 with GCC 13, 377 with GCC 14 and 373 with Clang. On Windows and macOS they passed too, after the test for text stubs was corrected.
 
-## What 3.0.0 needs
+## State on 31 December 2026, version 0.3.19
 
-3.0.0 was released on 31 December 2026. It is the version after 0.3.18. The number does not stand for a change in the program. The owner has 20 projects and gives them all the same version.
+The version after 0.3.18 is 0.3.19. The next ones are 1.0.0, 2.0.0 and 3.0.0, in this order. Each of them brings one large feature that somebody who uses the program notices. Corrections, audits and documents get a small number.
 
-From 3.0.0 on, the exit codes, the names of the findings, the inputs and outputs of the action and `format` 1 of the JSON file stay as they are.
+The two audits below were made with the code of 0.3.18. The two sections after them say what has changed in 0.3.19.
 
 A full audit is all of this, with the code that is going to be released:
 
@@ -393,9 +393,9 @@ An audit that shows a mistake in the program does not count, and the next one st
 | | State |
 |---|---|
 | First audit without a mistake | Done on 31 December 2026 with the code of 0.3.18: 375, 377 and 373 tests on Linux, the run "Windows and macOS" number 35, 375 tests with the sanitizers, 28 strange packages, 28000 damaged files with seed 77, 22 new small packages, and the commands of the README with the files of the release |
-| Second audit in a row without a mistake | Done on 31 December 2026 with the code of 3.0.0, which is that of 0.3.18 with another number: 375, 377 and 373 tests on Linux, the run "Windows and macOS" number 36, 375 tests with the sanitizers, 28 strange packages, 30800 damaged files with seed 311226, 30 new small packages and the 46 already in `packages.py`, and the commands of the README |
-| The tests of `main` green on every system | Done for 3.0.0: Linux in the run "tests" number 24, macOS and Windows in run 36 with the same code |
-| The action tried from another public repository | Done with `v0.3.18` in [rsConsumer-example](https://github.com/Revengesuzuki/rsConsumer-example), on Linux, macOS and Windows, with a healthy library and one that forgets its headers. The same with `v3.0.0` after the release |
+| Second audit in a row without a mistake | Done on 31 December 2026 with the same code: 375, 377 and 373 tests on Linux, the run "Windows and macOS" number 36, 375 tests with the sanitizers, 28 strange packages, 30800 damaged files with seed 311226, 30 new small packages and the 46 already in `packages.py`, and the commands of the README |
+| The tests of `main` green on every system | Done with this code: Linux in the run "tests" number 24, macOS and Windows in run 36 |
+| The action tried from another public repository | Done with `v0.3.18` in [rsConsumer-example](https://github.com/Revengesuzuki/rsConsumer-example), on Linux, macOS and Windows, with a healthy library and one that forgets its headers. |
 | No open pull request and no draft | Done |
 | README, CHANGELOG and known limits up to date | Read once more on 31 December 2026. One limit was added |
 
@@ -403,13 +403,13 @@ Three of the 30 expectations in the second audit were wrong and had to be correc
 
 The tools for the audit are in `tests/audit`. `strange.py` and `damaged.cpp` cover 3 and 4. `packages.py` has the small packages of the two rounds so far, and each audit adds new ones.
 
-A random sample of real projects was planned for 1.0.0. The owner has not allowed it, so it is left out, and README.md says that nothing since 0.3.2 was tried on real libraries.
+A random sample of real projects was planned. The owner has not allowed it, so it is left out, and README.md says that nothing since 0.3.2 was tried on real libraries.
 
-### 3.0.1
+### The folder of the action
 
-The action built rsConsumer in the folder of its caller. With a file or a link called `cmake` there, the build stopped. On Linux the test for that failed with the action of 3.0.0 and passes now. macOS and Windows were tried only with the corrected action. The runs were "tests" number 25 and "Windows and macOS" number 37, both green. The program starts `cmake` by its full path and in its own temporary folder, and a test for that was already there, so nothing in `src` has changed.
+The action built rsConsumer in the folder of its caller. With a file or a link called `cmake` there, the build stopped. On Linux the test for that failed with the old action and passes now. macOS and Windows were tried only with the corrected action. The runs were "tests" number 25 and "Windows and macOS" number 37, both green. The program starts `cmake` by its full path and in its own temporary folder, and a test for that was already there, so nothing in `src` has changed.
 
-### 3.0.2
+### What stays on a machine
 
 A last test on Linux of what the program does to a machine, with an account that is not root. The files, their contents, dates and permissions in the project, the home folder and the folder for temporary files were compared before and after, and the state of Git too.
 
@@ -433,10 +433,8 @@ Linux comes first. macOS and Windows are listed as supported only after a real r
 
 | Until | Work |
 |---|---|
-| 31 December 2026 | 3.0.0. Done, five days before its last date |
-| 4 January 2027 | Bug fixes, nothing new |
-| 5 January | The last README |
-| 7 January, 00:00 | End of the work |
+| 31 December 2026 | 0.3.19 |
+| 7 January 2027, 00:00 | 1.0.0, 2.0.0 and 3.0.0, one after the other, as far as each passes its tests. No test is left out for the date |
 
 The first version is good enough when it finds the 7 usability and path problems from the trial again, reports no false alarm at exit code 1 on the 60 clean projects, and does the same on the second sample after a hand check.
 

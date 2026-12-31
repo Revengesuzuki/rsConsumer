@@ -1,30 +1,23 @@
 # Changes
 
-## 3.0.2
+## 0.3.19
 
-What is checked and reported is the same as in 3.0.0.
+Please update if you use the GitHub Action. What is checked and reported is the same as in 0.3.18.
 
+This code was out for a few hours as 3.0.0, 3.0.1 and 3.0.2. Those releases are withdrawn. If your workflow names one of them, write `Revengesuzuki/rsConsumer@v0.3.19`.
+
+Safety:
+
+- The action built rsConsumer in the folder of the repository that called it. A file or link with the name `cmake` there stopped the build on Linux, and it is not ruled out that files of the repository could change the build in other ways. That matters most if you check pull requests from people you do not know. The action now builds in the runner's folder for temporary files. `path` still starts in the folder of the repository, and later steps start where they did before. All earlier versions with the action are affected.
 - Text that comes from the library, such as an error message or the name of a file, can no longer be taken for a command by GitHub when rsConsumer prints it. Control characters are printed as question marks.
-- If a library enters its build folder in CMake's package registry in your home folder, that entry is removed at the end. Entries for other folders stay. On Windows, where the registry of the system is used, it still stays.
 - With Visual Studio the program needs no DLLs of the compiler any more, which Windows could take from the folder where rsConsumer is started.
+
+Changed:
+
+- If a library enters its build folder in CMake's package registry in your home folder, that entry is removed at the end. Entries for other folders stay. On Windows, where the registry of the system is used, it still stays.
 - The action deletes the JSON file of an earlier step before it starts, so that an old result is not taken for a new one.
-- The README says what rsConsumer starts and writes, and what stays if it is killed by force.
-
-## 3.0.1
-
-Please update if you use the GitHub Action. The program itself is the same as 3.0.0, and nobody who runs it without the action has to do anything.
-
-- The action built rsConsumer in the folder of the repository that called it. A file or link with the name `cmake` there stopped the build on Linux, and it is not ruled out that files of the repository could change the build in other ways. That matters most if you check pull requests from people you do not know. The action now builds in the runner's folder for temporary files.
-- `path` still starts in the folder of the repository, and later steps start where they did before.
-
-All versions with the action before this one are affected.
-
-## 3.0.0
-
-The number was chosen so that all 20 projects of the owner have the same version. There was no 1.0 or 2.0, and nothing that worked with 0.3.18 has to be changed.
-
-- The exit codes, the names of the findings, the inputs and outputs of the action and `format` 1 of the JSON file stay as they are from now on.
-- The program is the same as 0.3.18. The tools for the audits before a release are in `tests/audit`.
+- The README says who the program is for and how to try it, what rsConsumer starts and writes, and what stays if it is killed by force.
+- The tools for the audits before a release are in `tests/audit`.
 
 What was tried: the tests on Linux, macOS and Windows, packages with strange content, damaged files and about 2000 small packages written for that purpose. What was not tried: real libraries, since 0.3.2.
 
