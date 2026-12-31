@@ -15,7 +15,9 @@ Without the new options, the check and the exit codes are those of 2.0.0.
 
 It needs pkg-config or pkgconf, and GCC or Clang. It does not work with Visual Studio's compiler.
 
-What was not tried: real libraries. The new findings were tested on small packages written for that purpose.
+`--pkg-config` was tried on 34 well-known open source libraries with 55 `.pc` files, on Linux with GCC 13. It reported no finding, and a separate script that built programs with 26 of these libraries agreed. Seven known faults, put into seven of them one at a time, were all found.
+
+What was not tried: real libraries on macOS or Windows, and random projects. The well-known libraries are in better shape than most. With `--prefix` some faults are not noticed, see "Limits" in the README.
 
 ## 2.0.0
 

@@ -532,11 +532,32 @@ The audit, with the code of 3.0.0:
 - `harmless.py`: 31 runs on Linux with nine projects, 18 of them stopped halfway, and the same script on macOS, MinGW and Visual Studio in run 48. Everything was the same. One project asks in its `.pc` file for `-o` and `-Wl,-Map=` in the source folder, and nothing was written there.
 - With `--pkg-config-only` the program and what it starts opened no socket on Linux, and the only new program is `pkg-config`.
 
-Not tried: real libraries. The rule for 3.0.0 asks for that before a release, so this version is ready and not released. Nobody knows how often these findings are wrong or unwanted there.
+The trial on real libraries, 1 January 2027, on Linux with GCC 13 and pkgconf 1.8, with the newest release of each:
+
+- 34 well-known open source libraries with 55 `.pc` files, picked by hand because they are widely used and install such files. 32 were checked from their source, 14 of these a second time with `BUILD_SHARED_LIBS=ON`, one with it off. The other two need files from outside of the folder with their `CMakeLists.txt`, so they were installed first and checked with `--prefix`. Three needed an option before they configured here.
+- No `pc-` finding, so no false alarm. A separate script linked programs with what pkg-config prints for 26 of the libraries, with all objects of the static ones. It agreed, also about the 8 `pc-needs-static` notes.
+- The `pc-fixed-prefix` notes, 22 files of 12 libraries, were compared with what pkg-config prints after a move, or with the text of the file for the last two. All are right.
+- Because nothing was found, known faults were put into seven of the libraries, one each, in the source: a wrong include folder (two), a wrong library name, a missing `Requires` (two), an include folder one level too deep, a version that was not filled in. All seven were found.
+- The same kind of fault in the installed files of eleven, checked with `--prefix`: eight found, one "not checked", two not noticed. Both are in the list below and under the limits in the README.
+- Three of the libraries again with Clang: no finding. The source folders were unchanged after all runs, and no temporary folder was left.
+
+Not tried: real libraries on macOS and Windows, with the older pkg-config, or picked at random. Libraries that many people use have had their mistakes reported long ago, so the rate of wrong findings on small projects is still not known.
+
+No line of the program was changed after the audit above, so its tests were not repeated.
+
+The owner changed the rule for this release on 1 January 2027: long audits come after 3.0.0. Only harm to files or a computer, a security hole, or a wrong result of the main feature stops the release.
 
 ## Next
 
-The trial of `--pkg-config` on real projects. If it shows false alarms, the rules change first. Then the release of 3.0.0 and the new version in rsConsumer-example.
+3.1:
+
+- `--pkg-config --prefix`: if no header has the name of the `.pc` file in its path, say under "Not checked" that none was tried. Now the result is "Nothing found".
+- `--pkg-config --prefix`: a folder in `Cflags` that is inside of the prefix and not there is reported only if a header with that name is found. It should be at least a note.
+- `--pkg-config --prefix`: a `.pc` file without a library in `Libs`, although one with its name is installed, is not noticed.
+- `--pkg-config --prefix`: a wrong library name is only "not checked", although the CMake package names the right one.
+- A library whose `CMakeLists.txt` is in a folder below and reads files above it gives no result. An option for the folder to copy would help.
+- A random sample of small projects for `--pkg-config`, and real libraries on macOS.
+
 ## Build and layout
 
 C++20 and CMake, no third-party libraries. Separate files for running processes, reading exported CMake files, generating consumers, scanning paths and headers, and printing results. A composite GitHub Action builds the tool and runs `check`. License GPL-3.0-or-later, with a NOTICE file that keeps the Revengesuzuki name.
@@ -547,8 +568,8 @@ Linux comes first. macOS and Windows are listed as supported only after a real r
 
 | Until | Work |
 |---|---|
-| 31 December 2026 | 0.3.19, 1.0.0 and 2.0.0. 3.0.0 is written and not released |
-| 7 January 2027, 00:00 | 3.0.0, if the trial on real projects goes well. No test is left out for the date |
+| 31 December 2026 | 0.3.19, 1.0.0 and 2.0.0. 3.0.0 is written |
+| 7 January 2027, 00:00 | 3.0.0, released on 1 January 2027 |
 
 The first version is good enough when it finds the 7 usability and path problems from the trial again, reports no false alarm at exit code 1 on the 60 clean projects, and does the same on the second sample after a hand check.
 
