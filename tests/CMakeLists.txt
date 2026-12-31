@@ -160,6 +160,13 @@ foreach(name IN ITEMS ${some_systems}
     healthy_variable_for_headers variables_and_missing_header variable_with_bare_name search_for_foreign_library
     search_misspelled search_for_library_left_behind search_refuses_component search_result_not_checked
     component_left_out component_with_everything_left_out component_with_a_header_left_out
+    subproject_healthy subproject_source_dir subproject_module_path subproject_include_directories
+    subproject_private_folder subproject_header_only_forgets subproject_part_without_headers
+    subproject_other_name subproject_builds_tests subproject_healthy_tests
+    subproject_changes_settings subproject_forces_build_type subproject_common_name subproject_only subproject_top_level_target
+    subproject_program_breaks subproject_standard subproject_macro subproject_does_not_configure
+    subproject_does_not_build subproject_no_library subproject_writes subproject_c_library subproject_header_not_alone
+    subproject_bundled subproject_shared_and_static subproject_with_prefix_option
     options c_compiler_missing short_timeout unknown_generator keep
     headers_alone prefix_mode prefix_with_space source_untouched)
   add_test(NAME case.${name} COMMAND cases $<TARGET_FILE:rsconsumer> ${name})
