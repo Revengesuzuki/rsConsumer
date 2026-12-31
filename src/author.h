@@ -23,7 +23,8 @@ struct Options {
   bool shared_and_static = false;
   bool subproject = false;       // also add the source to another project
   fs::path previous;             // source or install of the version to compare with
-  bool installed = true;         // false if only the last two are wanted
+  bool pkg_config = false;       // also use the installed .pc files
+  bool installed = true;         // false if only the last three are wanted
   bool keep = false;
   bool quiet = false;
   int jobs = 0;

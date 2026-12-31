@@ -254,6 +254,16 @@ std::set<fs::path> library_sources(const Workspace& ws, const std::set<std::stri
   return out;
 }
 
+std::vector<std::string> link_fragments(const Workspace& ws) {
+  std::vector<std::string> out;
+  for (const auto& p : list_files(ws.build_now() / ".cmake/api/v1/reply"))
+    if (p.filename().string().starts_with("target-"))
+      for (const auto& text : values(read_file(p), "\"fragment\" : \""))
+        for (auto& f : shell_split(text))
+          if (std::find(out.begin(), out.end(), f) == out.end()) out.push_back(std::move(f));
+  return out;
+}
+
 std::set<fs::path> author_include_dirs(const Workspace& ws) {
   std::set<fs::path> out;
   if (!ws.own_prefix()) return out;

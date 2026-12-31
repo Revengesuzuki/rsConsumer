@@ -32,6 +32,7 @@ jobs:
           options: |
             --shared-and-static
             --subproject
+            --pkg-config
             --previous
             tests/example
       - name: The action on a library without its header

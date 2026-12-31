@@ -16,6 +16,7 @@
 #include "consumer.h"
 #include "elf_files.h"
 #include "includes.h"
+#include "pkgconfig.h"
 #include "previous.h"
 #include "subproject.h"
 
@@ -2593,7 +2594,7 @@ static Report check_once(const Options& opt, std::unique_ptr<Workspace>* keep = 
 }
 
 static std::vector<Report> check_installed(const Options& opt, std::unique_ptr<Workspace>& keep) {
-  if (!opt.shared_and_static) return {check_once(opt, opt.previous.empty() ? nullptr : &keep)};
+  if (!opt.shared_and_static) return {check_once(opt, opt.previous.empty() && !opt.pkg_config ? nullptr : &keep)};
   std::vector<Report> out;
   for (const auto& [name, value] : {std::pair{"static", "OFF"}, {"shared", "ON"}}) {
     Options o = opt;
@@ -2614,7 +2615,12 @@ std::vector<Report> check(const Options& opt) {
   std::unique_ptr<Workspace> now;
   if (opt.installed) out = check_installed(opt, now);
   if (interrupted()) return out;
-  if (out.size() == 1 && (opt.subproject || !opt.previous.empty())) out[0].build = "installed";
+  if (out.size() == 1 && (opt.subproject || opt.pkg_config || !opt.previous.empty())) out[0].build = "installed";
+  if (opt.pkg_config) {
+    if (!opt.quiet) std::cerr << "rsconsumer: used with pkg-config\n";
+    out.push_back(check_pkg_config(opt, now));
+    if (interrupted()) return out;
+  }
   if (!opt.previous.empty()) {
     if (!opt.quiet) std::cerr << "rsconsumer: compared with the previous version\n";
     out.push_back(check_previous(opt, std::move(now)));

@@ -517,6 +517,19 @@ std::vector<TargetBuild> ConsumerLab::build(const PackageConfig& pkg, const std:
   return out;
 }
 
+TargetBuild ConsumerLab::empty_program(bool in_c) {
+  const std::string source = in_c ? "use0.c" : "use0.cpp";
+  const fs::path dir = new_project("add_executable(rsconsumer_use0 " + source + ")\n", in_c ? 0 : 1);
+  if (in_c) write_file(dir / source, "int main(void) { return 0; }\n");
+  TargetBuild out{configure(dir, nullptr, false), {}};
+  if (!out.run.ok()) return out;
+  out.run = run({"cmake", "--build", (dir / "build").generic_string(), "--config", ws_.config()}, dir, kConsumerTimeout);
+  if (const auto commands = build_commands(dir / "build", dir / "build", ws_.config()); !commands.empty()) out.compile_command = commands.front();
+  return out;
+}
+
+std::string ConsumerLab::linker_flags() const { return cache_value(ws_.root() / "consumers/empty/build", "CMAKE_EXE_LINKER_FLAGS"); }
+
 TargetBuild ConsumerLab::build_c(const PackageConfig& pkg, const std::string& target, bool hint, const Whole& whole) {
   program_in_c_ = true;
   TargetBuild out = build(pkg, {target}, hint, {whole}).front();
