@@ -119,6 +119,47 @@ TW={'include/toy/toy.h':'#pragma once\n#include "config.h"\n#include "detail/a.h
 p('c29',0,more=TW)
 p('c30',1,'missing-header',more=TW,d='install(DIRECTORY include/ DESTINATION include PATTERN "detail/config.h" EXCLUDE)\n')
 
+# The source as a part of another project. Written on 31 December 2026 for 1.0.0.
+S='--subproject-only'
+A='add_library(toy STATIC toy.cpp)\ntarget_include_directories(toy PUBLIC include)\nadd_library(toy::toy ALIAS toy)\n'
+def q(n,code,kind,text,more={},args=S):
+    p(n,code,kind,args=args,more={'CMakeLists.txt':'cmake_minimum_required(VERSION 3.20)\n'+text,**more})
+J='project(toy LANGUAGES CXX)\n'
+VH={'v.in':'#define V 1\n','toy.cpp':'#include <toy/version.h>\nint toy(){return V;}\n'}
+EX={'include/toy/toy.h':'#pragma once\n#include <expected>\nstd::expected<int,int> f();\nint toy();\n'}
+q('d01',0,'',J+'configure_file(v.in gen/toy/version.h)\n'+A+'target_include_directories(toy PUBLIC ${PROJECT_BINARY_DIR}/gen)\n',{'v.in':'#define V 1\n','include/toy/toy.h':'#pragma once\n#include <toy/version.h>\nint toy();\n'})
+q('d02',1,'subproject-target',J+'configure_file(v.in ${CMAKE_BINARY_DIR}/gen/toy/version.h)\n'+A+'target_include_directories(toy PUBLIC ${PROJECT_BINARY_DIR}/gen)\n',VH)
+q('d03',0,'',J+'configure_file(v.in ${CMAKE_BINARY_DIR}/gen/toy/version.h)\n'+A+'target_include_directories(toy PUBLIC ${CMAKE_BINARY_DIR}/gen)\n',VH)
+q('d04',1,'subproject-configure',J+'list(APPEND CMAKE_MODULE_PATH ${CMAKE_SOURCE_DIR}/cmake)\ninclude(Extra)\n'+A,{'cmake/Extra.cmake':'\n'})
+q('d05',0,'',J+'list(APPEND CMAKE_MODULE_PATH ${PROJECT_SOURCE_DIR}/cmake)\ninclude(Extra)\n'+A,{'cmake/Extra.cmake':'\n'})
+q('d06',1,'subproject-configure',J+'if(NOT CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)\n  message(FATAL_ERROR "not as a part")\nendif()\n'+A)
+q('d07',1,'subproject-target',J+'set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -include ${CMAKE_SOURCE_DIR}/pre.h")\n'+A,{'pre.h':'\n'})
+q('d08',0,'',J+'add_custom_command(OUTPUT gen.cpp COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/toy.cpp gen.cpp)\nadd_library(toy STATIC gen.cpp)\ntarget_include_directories(toy PUBLIC include)\n')
+q('d09',0,'',J+'include_directories(include)\n'+A)
+q('d10',1,'subproject-header',J+'add_subdirectory(src)\ninclude_directories(include)\n',{'src/CMakeLists.txt':'add_library(toy STATIC ../toy.cpp)\ntarget_include_directories(toy PRIVATE ../include)\n'})
+q('d11',1,'subproject-header',J+'include_directories(include ${PROJECT_SOURCE_DIR}/more)\n'+A,{'more/more.h':'\n','include/toy/toy.h':'#pragma once\n#include <more.h>\nint toy();\n'})
+q('d12',0,'needs-author-flags',J+'set(CMAKE_CXX_STANDARD 23)\n'+A,EX)
+q('d13',0,'',J+'set(CMAKE_CXX_STANDARD 23)\n'+A+'target_compile_features(toy PUBLIC cxx_std_23)\n',EX)
+q('d14',0,'changes-consumer',J+'set(CMAKE_BUILD_TYPE Debug CACHE STRING "" FORCE)\n'+A)
+q('d15',0,'',J+'if(NOT CMAKE_BUILD_TYPE)\n  set(CMAKE_BUILD_TYPE Debug CACHE STRING "" FORCE)\nendif()\nset(CMAKE_CXX_FLAGS "-O1")\nset(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/bin)\n'+A)
+q('d16',0,'changes-consumer',J+'option(BUILD_SHARED_LIBS "" ON)\n'+A)
+q('d17',0,'changes-consumer',J+'set(CMAKE_MODULE_PATH ${PROJECT_SOURCE_DIR}/cmake PARENT_SCOPE)\n'+A)
+q('d18',0,'builds-extras',J+A+'add_subdirectory(examples)\n',{'examples/CMakeLists.txt':'add_executable(show show.cpp)\ntarget_link_libraries(show toy)\n','examples/show.cpp':'#include <toy/toy.h>\nint main(){return toy();}\n'})
+q('d19',0,'',J+A+'add_subdirectory(examples EXCLUDE_FROM_ALL)\ninclude(CTest)\nif(BUILD_TESTING)\n  add_subdirectory(tests)\nendif()\n',{'examples/CMakeLists.txt':'add_executable(show show.cpp)\n','examples/show.cpp':'int main(){}\n'})
+q('d20',0,'',J+A+'add_executable(toyc app.cpp)\n',{'app.cpp':'int main(){}\n'})
+q('d21',1,'subproject-build',J+A+'add_custom_target(copy ALL COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_SOURCE_DIR}/data.txt out.txt)\n',{'data.txt':'x\n'})
+q('d22',0,'subproject-build',J+A+'add_custom_target(bad ALL COMMAND ${CMAKE_COMMAND} -E copy gone.txt out.txt)\n')
+q('d23',0,'',J+'add_library(toy INTERFACE)\ntarget_include_directories(toy INTERFACE .)\n',{'toy.hpp':'#pragma once\n#include "toy_impl.hpp"\n','toy_impl.hpp':'#pragma once\n'})
+q('d24',0,'',J+'add_subdirectory(a)\nadd_subdirectory(b)\n',{'a/CMakeLists.txt':'add_library(toy_a a.cpp)\nadd_library(toy::a ALIAS toy_a)\ntarget_include_directories(toy_a PUBLIC include)\n','a/a.cpp':'int a(){return 1;}\n','a/include/a.h':'int a();\n','b/CMakeLists.txt':'add_library(toy_b b.cpp)\nadd_library(toy::b ALIAS toy_b)\ntarget_link_libraries(toy_b PUBLIC toy::a)\ntarget_include_directories(toy_b PUBLIC include)\n','b/b.cpp':'#include <a.h>\nint b(){return a();}\n','b/include/b.h':'#include <a.h>\nint b();\n'})
+q('d25',2,'',J+'add_library(toy MODULE toy.cpp)\ntarget_include_directories(toy PRIVATE include)\n')
+q('d26',2,'','add_library(toy STATIC toy.cpp)\n')
+q('d27',0,'writes-to-consumer',J+'file(WRITE ${CMAKE_SOURCE_DIR}/build_info.txt x)\n'+A)
+q('d28',0,'',J+A+'if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)\n  add_custom_target(uninstall)\n  add_custom_target(docs)\nendif()\n')
+q('d29',0,'',J+A+'return()\nmessage(FATAL_ERROR gone)\n')
+q('d30',0,'','project(toy C)\nadd_library(toy SHARED toy.c)\ntarget_include_directories(toy PUBLIC include)\n',{'toy.c':'#include <toy/toy.h>\nint toy(void){return 1;}\n','include/toy/toy.h':'#ifndef T\n#define T\nint toy(void);\nstruct s { int class; };\n#endif\n'})
+q('d31',0,'',J+'macro(add_library name)\n  _add_library(${name} ${ARGN})\nendmacro()\n'+A)
+q('d32',1,'subproject-target',J+'link_directories(${CMAKE_SOURCE_DIR}/lib)\nadd_library(toy SHARED toy.cpp)\ntarget_include_directories(toy PUBLIC include)\ntarget_link_libraries(toy PRIVATE m_own)\n',{'lib/libm_own.so':'/* a script for the linker */ INPUT(-lm)\n'})
+
 wrong=0
 for n,(code,kind,args) in P.items():
     r=subprocess.run([tool,'check',f'{folder}/{n}','--quiet']+args.split(),capture_output=True,text=True)
