@@ -54,8 +54,11 @@ def make(name, more='', source='int toy() { return 1; }\n'):
     return os.path.join(projects, name)
 
 # Visual Studio's own programs keep a cache there, for example dyntelconfig.json,
-# in every build that uses them. With MinGW the folder is not even made.
+# in every build that uses them. With MinGW nothing is written there.
 not_ours = os.path.join(home, 'AppData', 'Local', 'Microsoft') if windows else None
+if windows:  # every home folder has these
+    os.makedirs(not_ours)
+    os.makedirs(os.path.join(home, 'AppData', 'Roaming'))
 
 def snapshot():
     all_ = {}
