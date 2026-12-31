@@ -367,7 +367,9 @@ After that, 28 small packages with programs, plugins and libraries in the forms 
 
 Two tests for safety failed with the code of 0.3.17. On Windows a `cmake.exe` in the current folder was started. The MinGW build deleted a file behind a junction, and on macOS and Linux a file behind a link got write permission. All of this is fixed in 0.3.18.
 
-Also tried on Linux: 20 packages with strange content, such as binary data in headers and CMake files, 200000 brackets, endless output, files of 3 GB, a socket in the source and a header that includes itself. A socket or pipe in the source stopped the check, and the files of 3 GB used up the memory. Both are fixed. 10500 damaged files for the readers of CMake, ELF, JSON and compiler output, with the address and undefined behaviour sanitizers, showed no error.
+Also tried on Linux: 29 packages with strange content, such as binary data in headers and CMake files, 200000 brackets, endless output, files of 3 GB, a socket in the source and a header that includes itself. A socket or pipe in the source stopped the check. The files of 3 GB used up the memory, and so did install code that doubles a variable 60 times. All three are fixed. 10500 damaged files for the readers of CMake, ELF, JSON and compiler output, with the address and undefined behaviour sanitizers, showed no error.
+
+24 more small packages, half of them with a mistake, gave the expected answer. Two expectations had to be corrected first: one package had a typing error, and a header that needs C++20 is a note by design.
 
 All tests passed on Linux: 375 with GCC 13, 377 with GCC 14 and 373 with Clang. On Windows and macOS they passed too, after the test for text stubs was corrected.
 

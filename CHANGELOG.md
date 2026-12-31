@@ -10,7 +10,7 @@ Safety:
 - The MinGW build deleted files outside of its temporary folder if the build of the library had made a junction to them there. Links and junctions are removed now, and what they lead to is left alone.
 - On Linux and macOS, a file of the user that a link in the temporary folder led to could get write permission. That happened if the folder also had a subfolder without write permission.
 - The MinGW build no longer needs `libstdc++-6.dll`, which Windows would also take from the current folder.
-- A program that writes output without end, and files of several gigabytes in the installed package, no longer use up the memory.
+- A program that writes output without end, and files of several gigabytes in the installed package, or install code that doubles a variable many times, no longer use up the memory.
 
 False alarms that are gone:
 
