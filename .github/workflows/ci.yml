@@ -19,6 +19,11 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
+      - name: A file with the name of a program, in the folder of the caller
+        shell: bash
+        run: |
+          printf '#!/bin/sh\ntouch "%s/started"\nexit 1\n' "$RUNNER_TEMP" > cmake
+          chmod +x cmake
       - name: The action on a healthy library
         id: healthy
         uses: ./
@@ -30,13 +35,18 @@ jobs:
         run: |
           cp -r tests/example broken
           sed -i '/DIRECTORY include/d' broken/CMakeLists.txt
+          mv cmake "$RUNNER_TEMP/other"
+          MSYS=winsymlinks:nativestrict ln -s "$RUNNER_TEMP/other" cmake
       - uses: ./
         id: broken
         with:
           path: broken
           fail: false
       - name: Compare the exit codes
-        run: test "${{ steps.healthy.outputs.exit-code }} ${{ steps.broken.outputs.exit-code }}" = "0 1"
+        run: |
+          rm cmake
+          test ! -e "$RUNNER_TEMP/started"
+          test "${{ steps.healthy.outputs.exit-code }} ${{ steps.broken.outputs.exit-code }}" = "0 1"
       - name: Tests, with the program that the action has built
         run: |
           cmake "$RUNNER_TEMP/rsconsumer" -DBUILD_TESTING=ON

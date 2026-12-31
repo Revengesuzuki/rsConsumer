@@ -31,6 +31,12 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      - name: A file with the name of a program, in the folder of the caller
+        if: matrix.part != 'windows-other'
+        shell: bash
+        run: |
+          printf '#!/bin/sh\ntouch "%s/started"\nexit 1\n' "$RUNNER_TEMP" > cmake
+          chmod +x cmake
       - name: The action on a healthy library
         if: matrix.part != 'windows-other'
         id: healthy
@@ -45,6 +51,8 @@ jobs:
           mkdir broken
           cp -R tests/example/. broken
           grep -v 'DIRECTORY include' tests/example/CMakeLists.txt > broken/CMakeLists.txt
+          mv cmake "$RUNNER_TEMP/other"
+          MSYS=winsymlinks:nativestrict ln -s "$RUNNER_TEMP/other" cmake
       - uses: ./
         if: matrix.part != 'windows-other'
         id: broken
@@ -53,7 +61,10 @@ jobs:
           fail: false
       - name: Compare the exit codes
         if: matrix.part != 'windows-other'
-        run: test "${{ steps.healthy.outputs.exit-code }} ${{ steps.broken.outputs.exit-code }}" = "0 1"
+        run: |
+          rm cmake
+          test ! -e "$RUNNER_TEMP/started"
+          test "${{ steps.healthy.outputs.exit-code }} ${{ steps.broken.outputs.exit-code }}" = "0 1"
 
       # The action has already built the program in this folder.
       - name: Tests
