@@ -98,6 +98,11 @@ jobs:
           usual='^(unit|case\.(healthy|healthy_debug|healthy_letters|healthy_platform|healthy_program_with_plugins|healthy_dll_by_hand|dll_not_installed|programs_in_current_folder|include_dir_in_variable|missing_header|letters_missing_header|module_needs_missing_header|variable_and_missing_header|generated_header_missing|wrong_include_path|macro_forgotten|macro_forgotten_in_c_header|standard_forgotten|external_header|fixed_prefix_in_config|private_library_forgotten|header_of_a_source_left_behind|subproject_(healthy|source_dir|include_directories|standard|c_library)|previous_(healthy|target_breaks|header_breaks|header_moved|installed)))$'
           ctest --test-dir projects -C Release --parallel 4 --output-on-failure -R "${TESTS:-$usual}"
 
+      # The runner has none that starts without a shell.
+      - name: pkgconf for MinGW
+        if: matrix.part == 'windows-other' && !cancelled()
+        run: python -m pip install --only-binary :all: pkgconf==3.0.7.post0
+
       # Only what depends on the compiler, the linker or the names of files.
       - name: Tests with MinGW
         if: matrix.part == 'windows-other' && !cancelled()
@@ -105,7 +110,8 @@ jobs:
         run: |
           cmake -S . -B build
           cmake --build build --parallel
-          usual='^(unit|case\.(healthy|healthy_(static_dependency|header_only|debug|toolchain|own_config|letters|program|c_header|c_library|named_libraries|external_project|variables|config_enables_c)|.*with_plugins.*|prefix_(mode|with_space|two_builds|other_copy_named)|.*librar.*|letters.*|.*macro_forgotten.*|c_header.*|precompiled.*|path_in_macro|paths_in_pc_flags|build_path_leak|target_by_function.*|hook.*|options|keep|short_timeout|unknown_generator|c_compiler_missing|programs_in_current_folder|link_to_a_folder_of_the_user|.*dll.*|healthy_shared.*|.*plugin.*|healthy_window_program|subproject_.*|previous_.*))$'
+          usual='^(unit|case\.(healthy|healthy_(static_dependency|header_only|debug|toolchain|own_config|letters|program|c_header|c_library|named_libraries|external_project|variables|config_enables_c)|.*with_plugins.*|prefix_(mode|with_space|two_builds|other_copy_named)|.*librar.*|letters.*|.*macro_forgotten.*|c_header.*|precompiled.*|path_in_macro|paths_in_pc_flags|build_path_leak|target_by_function.*|hook.*|options|keep|short_timeout|unknown_generator|c_compiler_missing|programs_in_current_folder|link_to_a_folder_of_the_user|.*dll.*|healthy_shared.*|.*plugin.*|healthy_window_program|subproject_.*|previous_.*|pc_.*))$'
+          command -v pkg-config pkgconf
           ctest --test-dir build --parallel 4 --output-on-failure -R "${TESTS:-$usual}"
       - name: MinGW Makefiles
         if: matrix.part == 'windows-other' && !cancelled()
