@@ -54,6 +54,8 @@ Options for the library go after `--`:
 rsconsumer check path/to/library -- -DTOY_INSTALL=ON -DCMAKE_PREFIX_PATH=/opt/deps
 ```
 
+`--preset` cannot be passed on, because a preset also chooses the build folder. Give its `cacheVariables` and its `toolchainFile` as `-D` options.
+
 The small projects get the same compiler, toolchain, system, build type and places to look for dependencies, but not the options of the library. An option that your toolchain file mentions, such as the name of a board, reaches them too. A relative place in `CMAKE_PREFIX_PATH` or a `*_DIR` starts in the folder of the library, as in CMake. With `--prefix` it starts in the current folder. If the library installs a dependency too, the small projects get that copy, and not the one that a `*_DIR` or `*_ROOT` in the options, the toolchain file or the environment names.
 
 One build type is checked at a time. It is Release, or what you give as `-DCMAKE_BUILD_TYPE` after `--`, also with generators that keep several in one build folder.
