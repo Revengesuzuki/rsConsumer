@@ -43,6 +43,30 @@ bool sets(const std::vector<std::string>& args, std::string_view name) {
   return false;
 }
 
+// Links stay links. What is neither a file nor a folder is left out, such as the
+// socket that Git keeps in .git while it watches the files.
+void copy_folder(const fs::path& from, const fs::path& to) {
+  std::error_code ec;
+  auto check = [&](const fs::path& p) {
+    if (ec) throw CheckStopped("cannot copy the source, " + p.generic_string() + ": " + ec.message());
+  };
+  fs::create_directory(to, ec);
+  check(from);
+  for (fs::directory_iterator it(from, ec), end; ; it.increment(ec)) {
+    check(from);
+    if (it == end) return;
+    const fs::path& p = it->path();
+    const auto type = it->symlink_status(ec).type();
+    if (!ec && type == fs::file_type::symlink) fs::copy_symlink(p, to / p.filename(), ec);
+    else if (!ec && type == fs::file_type::regular) fs::copy_file(p, to / p.filename(), ec);
+    check(p);
+    // Visual Studio's library has a type of its own for the junctions of Windows.
+    std::error_code no;
+    if (type == fs::file_type::directory || (type != fs::file_type::symlink && fs::is_directory(p, no))) copy_folder(p, to / p.filename());
+    if (interrupted()) throw CheckStopped("interrupted");
+  }
+}
+
 }  // namespace
 
 std::string reason(const RunResult& r) {
@@ -107,17 +131,7 @@ Workspace::~Workspace() {
     std::cerr << "rsconsumer: kept " << root_.generic_string() << "\n";
     return;
   }
-  std::error_code ec;
-  fs::remove_all(root_, ec);
-  if (ec) {
-    // Windows does not delete read-only files, and git makes its objects read-only.
-    for (const auto& p : list_files(root_)) {
-      std::error_code ignored;
-      fs::permissions(p, fs::perms::owner_write, fs::perm_options::add, ignored);
-    }
-    fs::remove_all(root_, ec);
-  }
-  if (ec) std::cerr << "rsconsumer: could not remove " << root_.generic_string() << "\n";
+  if (!remove_folder(root_)) std::cerr << "rsconsumer: could not remove " << root_.generic_string() << "\n";
 }
 
 void Workspace::build_and_install() {
@@ -126,9 +140,7 @@ void Workspace::build_and_install() {
     throw CheckStopped("there is no CMakeLists.txt in " + opt_.source.generic_string());
   step(opt_, "copying the source");
   fs::create_directories(src0_.parent_path());
-  std::error_code ec;
-  fs::copy(real_path(opt_.source), src0_, fs::copy_options::recursive | fs::copy_options::copy_symlinks, ec);
-  if (ec) throw CheckStopped("cannot copy the source: " + ec.message());
+  copy_folder(real_path(opt_.source), src0_);
 
   write_file(build0_ / ".cmake/api/v1/query/codemodel-v2", "");  // see library_sources()
   std::vector<std::string> args{"cmake", "-S", src0_.generic_string(), "-B", build0_.generic_string()};

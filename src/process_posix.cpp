@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "run.h"
 
+#include <algorithm>
 #include <cerrno>
 #include <chrono>
 #include <csignal>
@@ -21,6 +22,24 @@ fs::path make_temp_folder(const fs::path& parent) {
   std::string pattern = (parent / "rsconsumer-XXXXXX").string();
   if (!mkdtemp(pattern.data())) throw std::runtime_error("cannot create a folder in " + parent.string());
   return pattern;
+}
+
+bool remove_folder(const fs::path& folder) {
+  std::error_code ec;
+  fs::remove_all(folder, ec);
+  if (!ec) return true;
+  // Files cannot be removed from a folder without write permission.
+  std::vector<fs::path> todo{folder};
+  while (!todo.empty()) {
+    const fs::path dir = std::move(todo.back());
+    todo.pop_back();
+    std::error_code ignored;
+    fs::permissions(dir, fs::perms::owner_all, fs::perm_options::add, ignored);
+    for (fs::directory_iterator it(dir, ignored), end; !ignored && it != end; it.increment(ignored))
+      if (std::error_code type; it->symlink_status(type).type() == fs::file_type::directory) todo.push_back(it->path());
+  }
+  fs::remove_all(folder, ec);
+  return !ec;
 }
 
 fs::path real_path(const fs::path& p) { return fs::canonical(p); }
@@ -82,6 +101,20 @@ RunResult run(const std::vector<std::string>& args, const fs::path& cwd, int tim
   for (auto& e : env_store) envp.push_back(e.data());
   envp.push_back(nullptr);
 
+  // execvp would also take a program from the folder that it starts in, if PATH
+  // has an empty or a relative entry.
+  std::string program = contains(args[0], "/") ? args[0] : "";
+  if (program.empty()) {
+    const char* set = std::getenv("PATH");
+    const std::string path = set ? set : "/usr/local/bin:/usr/bin:/bin";
+    for (size_t from = 0; program.empty() && from <= path.size();) {
+      const size_t end = std::min(path.find(':', from), path.size());
+      const std::string file = path.substr(from, end - from) + "/" + args[0];
+      if (file[0] == '/' && is_file(file) && access(file.c_str(), X_OK) == 0) program = file;
+      from = end + 1;
+    }
+  }
+
   int fds[2];
   if (pipe(fds) != 0) throw std::runtime_error("pipe failed");
   fcntl(fds[0], F_SETFD, FD_CLOEXEC);
@@ -97,8 +130,8 @@ RunResult run(const std::vector<std::string>& args, const fs::path& cwd, int tim
     dup2(fds[1], 2);
     if (chdir(cwd.c_str()) != 0) _exit(126);
     environ = envp.data();
-    execvp(argv[0], argv.data());
-    const char* why = std::strerror(errno);
+    if (!program.empty()) execv(program.c_str(), argv.data());
+    const char* why = std::strerror(program.empty() ? ENOENT : errno);
     (void)!write(2, why, std::strlen(why));
     _exit(127);
   }
@@ -122,7 +155,7 @@ RunResult run(const std::vector<std::string>& args, const fs::path& cwd, int tim
         char buf[65536];
         ssize_t n = read(fds[0], buf, sizeof buf);
         if (n > 0)
-          result.output.append(buf, static_cast<size_t>(n));
+          add_output(result.output, buf, static_cast<size_t>(n));
         else if (n == 0 || errno != EINTR)
           open_pipe = false;
         continue;
@@ -139,7 +172,7 @@ RunResult run(const std::vector<std::string>& args, const fs::path& cwd, int tim
     char buf[65536];
     ssize_t n;
     while (open_pipe && (n = read(fds[0], buf, sizeof buf)) > 0)
-      result.output.append(buf, static_cast<size_t>(n));
+      add_output(result.output, buf, static_cast<size_t>(n));
     kill(-pid, SIGKILL);
     result.code = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
   }

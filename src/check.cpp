@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <fstream>
 #include <functional>
 #include <iostream>
 #include <map>
@@ -18,6 +19,12 @@
 namespace {
 
 using Layout = Workspace::Layout;
+
+bool is_thin_archive(const fs::path& p) {
+  char start[8] = {};
+  std::ifstream(p, std::ios::binary).read(start, sizeof start);
+  return std::string_view(start, sizeof start) == "!<thin>\n";
+}
 
 std::string relative(const Workspace& ws, const fs::path& p) {
   return "<prefix>/" + p.lexically_relative(ws.prefix()).generic_string();
@@ -439,7 +446,7 @@ class Checker {
   void thin_archives() {
     if (!ws_.own_prefix()) return;
     for (const auto& p : list_files(ws_.prefix()))
-      if (p.extension() == ".a" && read_file(p).starts_with("!<thin>\n"))
+      if (p.extension() == ".a" && is_thin_archive(p))
         report_.add({Level::Error, "needs-author-tree", relative(ws_, p),
                      "is a thin archive. It has only the names of object files in the build folder and none of their code.", {}});
   }
@@ -2173,6 +2180,22 @@ class Checker {
     return false;
   }
 
+  // The headers of a macOS framework are found by its name, and not in a folder
+  // that stands for the first part of <toy/toy.h>.
+  std::string framework_with_headers() const {
+    for (const auto& c : commands_)
+      for (size_t i = 0; i < c.size(); ++i) {
+        fs::path dir;
+        if (c[i] == "-iframework" && i + 1 < c.size()) dir = c[i + 1];
+        else if (c[i].starts_with("-F") && c[i].size() > 2) dir = c[i].substr(2);
+        std::error_code ec;
+        if (dir.empty() || !ws_.in_prefix(dir)) continue;
+        for (const auto& e : fs::directory_iterator(dir, ec))
+          if (e.path().extension() == ".framework" && has_headers(e.path() / "Headers")) return relative(ws_, e.path());
+      }
+    return {};
+  }
+
   std::string module_in_prefix(const std::string& package) const {
     for (const auto& p : list_files(ws_.prefix()))
       if (p.filename() == "Find" + package + ".cmake") return relative(ws_, p);
@@ -2263,6 +2286,9 @@ class Checker {
       return;
     }
     if (!broken_ && check_no_headers(ws_, report_)) return;
+    const std::string framework = framework_with_headers();
+    if (!framework.empty())
+      report_.add({Level::Unchecked, "headers", framework, "is a framework. The #include lines of its headers are not followed.", {}});
     const CompileCommands tried = commands_;
     const std::set<std::string>* libraries = add_other_targets() ? &files_ : nullptr;
     std::vector<fs::path> installed;
@@ -2286,6 +2312,7 @@ class Checker {
                          : "no target names an include folder of this prefix, so no header was tried.", {}});
       return;
     }
+    if (!reachable && !framework.empty()) return;
     if (!reachable) reachable = use_variables();
     if (!reachable) {
       check_includes(ws_, commands_, libraries, target_names(), report_);  // of module files, they need no include folder

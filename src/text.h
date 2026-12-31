@@ -8,10 +8,16 @@
 
 namespace fs = std::filesystem;
 
+// No header or CMake file is longer. What comes after that is left out, so that
+// a strange file cannot use up the memory.
+constexpr size_t kMostOfAFile = 256 << 20;
 std::string read_file(const fs::path& p);
 void write_file(const fs::path& p, std::string_view text);
 
 std::string get_env(const char* name);  // empty if it is not set
+
+// Adds to the output of a program. If that gets too long, the middle is dropped.
+void add_output(std::string& output, const char* text, size_t size);
 
 std::vector<std::string> split_lines(std::string_view s);
 std::string trim(std::string_view s);

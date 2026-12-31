@@ -5,14 +5,19 @@
 #include <cctype>
 #include <cstdlib>
 #include <fstream>
-#include <sstream>
 #include <stdexcept>
 
 std::string read_file(const fs::path& p) {
+  constexpr size_t part = 1 << 20;
   std::ifstream in(p, std::ios::binary);
-  std::ostringstream out;
-  out << in.rdbuf();
-  return out.str();
+  std::string out;
+  while (in && out.size() < kMostOfAFile) {
+    const size_t had = out.size();
+    out.resize(had + part);
+    in.read(out.data() + had, part);
+    out.resize(had + static_cast<size_t>(in.gcount()));
+  }
+  return out;
 }
 
 void write_file(const fs::path& p, std::string_view text) {
@@ -26,6 +31,12 @@ void write_file(const fs::path& p, std::string_view text) {
 std::string get_env(const char* name) {
   const char* value = std::getenv(name);
   return value ? value : "";
+}
+
+void add_output(std::string& output, const char* text, size_t size) {
+  constexpr size_t start = 16 << 20, most = 64 << 20;
+  output.append(text, size);
+  if (output.size() > most) output.replace(start, output.size() - 2 * start, "\n[...]\n");
 }
 
 std::vector<std::string> split_lines(std::string_view s) {
