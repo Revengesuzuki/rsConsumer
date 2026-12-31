@@ -3,7 +3,8 @@
 """Small packages with an expected answer: python3 packages.py FOLDER RSCONSUMER
 
 p(name, exit code, name of a finding or note, ...) writes a package to FOLDER.
-The answers were written down before the first run. Needs Linux with GCC 13.
+The answers were written down before the first run. Three had to be corrected
+after it: c05, c19 and c25. Needs Linux with GCC 13.
 """
 import os, subprocess, sys
 
@@ -78,6 +79,45 @@ p('b23',0,mid='set_target_properties(toy PROPERTIES EXPORT_NAME core)\n')
 p('b24',0,kind2='SHARED',mid='set_target_properties(toy PROPERTIES VERSION 1.2.3 SOVERSION 1)\n')
 p('b25',0,mid='set_target_properties(toy PROPERTIES INTERPROCEDURAL_OPTIMIZATION ON)\n')
 p('b26',0,kind2='SHARED',mid='set_target_properties(toy PROPERTIES CXX_VISIBILITY_PRESET hidden)\n')
+p('c01',0,lib='add_library(toy INTERFACE)\ntarget_include_directories(toy INTERFACE $<INSTALL_INTERFACE:include>)\ntarget_compile_features(toy INTERFACE cxx_std_17)\n',more={'include/toy/toy.h':'#pragma once\n#include <optional>\ninline std::optional<int> toy(){return 1;}\n'})
+p('c02',1,'missing-header',lib='add_library(toy INTERFACE)\ntarget_include_directories(toy INTERFACE $<INSTALL_INTERFACE:include>)\n',d='install(FILES include/toy/toy.h DESTINATION include/toy)\n',more={'include/toy/toy.h':'#pragma once\n#include <toy/impl/x.hpp>\n','include/toy/impl/x.hpp':'inline int toy(){return 1;}\n'})
+p('c03',0,lib='add_subdirectory(vendor/core)\n'+L%'STATIC',mid='target_link_libraries(toy PUBLIC core)\n',inst='core',more={'vendor/core/CMakeLists.txt':'add_library(core STATIC core.cpp)\ntarget_include_directories(core PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include> $<INSTALL_INTERFACE:include>)\ninstall(DIRECTORY include/ DESTINATION include)\n','vendor/core/core.cpp':'int core(){return 2;}\n','vendor/core/include/core/core.h':'#pragma once\nint core();\n','include/toy/toy.h':'#pragma once\n#include <core/core.h>\nint toy();\n'})
+p('c04',1,'targets-not-included',more={'cfg.in':'@PACKAGE_INIT@\ncheck_required_components(toy)\n'})
+p('c05',1,'leaked-path',mid='target_compile_definitions(toy PUBLIC TOY_DATA="${PROJECT_SOURCE_DIR}/data")\n')
+p('c06',1,'leaked-path',mid='file(WRITE ${PROJECT_BINARY_DIR}/toy.pc "Name: toy\\nDescription: t\\nVersion: 1.2.3\\nLibs: -ltoy\\nCflags: -I${PROJECT_SOURCE_DIR}/include\\n")\ninstall(FILES ${PROJECT_BINARY_DIR}/toy.pc DESTINATION lib/pkgconfig)\n')
+FM={'cmake/FindExt.cmake':'if(NOT TARGET ext::ext)\n  add_library(ext::ext INTERFACE IMPORTED)\nendif()\nset(Ext_FOUND TRUE)\n'}
+FL='list(APPEND CMAKE_MODULE_PATH ${PROJECT_SOURCE_DIR}/cmake)\nfind_package(Ext REQUIRED)\ntarget_link_libraries(toy PUBLIC ext::ext)\n'
+p('c07',1,'find-module-not-installed',mid=FL,more=FM,dep='include(CMakeFindDependencyMacro)\nfind_dependency(Ext)\n')
+p('c08',0,mid=FL+'install(FILES cmake/FindExt.cmake DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/toy)\n',more=FM,dep='include(CMakeFindDependencyMacro)\nlist(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}")\nfind_dependency(Ext)\n')
+p('c09',1,'no-config-file',exp='install(EXPORT toyTargets NAMESPACE toy:: DESTINATION lib/cmake/toy)\n')
+OV='install(EXPORT toyTargets NAMESPACE toy:: DESTINATION lib/cmake/toy)\ninstall(FILES toyConfig.cmake toyConfigVersion.cmake DESTINATION lib/cmake/toy)\n'
+OC='include("${CMAKE_CURRENT_LIST_DIR}/toyTargets.cmake")\n'
+p('c10',1,'version-refused',exp=OV,more={'toyConfig.cmake':OC,'toyConfigVersion.cmake':'set(PACKAGE_VERSION 1.2.3)\nif(PACKAGE_FIND_VERSION VERSION_LESS PACKAGE_VERSION)\n  set(PACKAGE_VERSION_COMPATIBLE TRUE)\nendif()\n'})
+p('c11',0,exp=OV,more={'toyConfig.cmake':OC,'toyConfigVersion.cmake':'set(PACKAGE_VERSION 1.2.3)\nif(NOT PACKAGE_FIND_VERSION VERSION_GREATER PACKAGE_VERSION)\n  set(PACKAGE_VERSION_COMPATIBLE TRUE)\nendif()\n'})
+p('c12',0,'changes-consumer',dep='set(CMAKE_CXX_STANDARD 20)\n')
+p('c13',0,'second-find-package',dep='add_library(toy::extra INTERFACE IMPORTED)\n')
+TF='function(toy_make out)\n  configure_file("${%s}/template.in" "${out}")\nendfunction()\n'
+p('c14',1,'function-broken',mid='install(FILES template.in DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/toy)\n',more={'template.in':'x\n'},dep=TF%'CMAKE_CURRENT_LIST_DIR')
+p('c15',0,mid='install(FILES template.in DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/toy)\n',more={'template.in':'x\n'},dep=TF%'CMAKE_CURRENT_FUNCTION_LIST_DIR')
+p('c16',1,'wrong-include-dir',lib='add_library(toy STATIC toy.cpp)\ntarget_include_directories(toy PUBLIC $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include> $<INSTALL_INTERFACE:include/toy-1>)\n')
+p('c17',1,'headers-unreachable',lib='add_library(toy STATIC toy.cpp)\ntarget_include_directories(toy PUBLIC $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>)\n')
+p('c18',0,kind2='SHARED',mid='add_library(core SHARED core.cpp)\ntarget_link_libraries(toy PRIVATE core)\nset_target_properties(toy PROPERTIES INSTALL_RPATH $ORIGIN)\n',inst='core',more=CC)
+AP='add_executable(app app.cpp)\ntarget_link_libraries(app PRIVATE toy)\ninstall(TARGETS app)\n'
+AC={'app.cpp':'#include <toy/toy.h>\nint main(){return toy()-1;}\n'}
+p('c19',0,'',kind2='SHARED',mid=AP,more=AC)
+p('c20',0,kind2='SHARED',mid=AP+'set_target_properties(app PROPERTIES INSTALL_RPATH "$ORIGIN/../${CMAKE_INSTALL_LIBDIR}")\n',more=AC)
+p('c21',0,mid=AP.replace('app)\n','app COMPONENT tools)\n'),more=AC)
+TG='target_link_libraries(toy PUBLIC $<$<CXX_COMPILER_ID:GNU>:Threads::Threads>)\n'
+p('c22',1,'forgotten-dependency',mid=TH+TG)
+p('c23',0,mid=TH+TG,dep=FD)
+p('c24',0,'needs-language',mid='target_sources(toy INTERFACE $<INSTALL_INTERFACE:$<INSTALL_PREFIX>/share/toy/extra.c>)\ninstall(FILES extra.c DESTINATION share/toy)\n',more={'extra.c':'int extra(void){return 4;}\n'})
+p('c25',1,'wrong-include-dir',d='')
+p('c26',1,'fixed-prefix',more={'cfg.in':'set(toy_DIR_ "@CMAKE_INSTALL_PREFIX@/@CMAKE_INSTALL_LIBDIR@/cmake/toy")\ninclude("${toy_DIR_}/toyTargets.cmake")\n'})
+p('c27',0,more={'include/toy/toy.h':'\ufeff#pragma once\n// ölçü, şeker, ığdır\n/* #include "gone.h" */\nint toy();\n'})
+p('c28',1,'missing-header',d='install(FILES include/toy/toy.h DESTINATION include/toy)\n',more={'include/toy/toy.h':'#pragma once\n#if defined(__linux__)\n#include "os_linux.h"\n#else\n#include "os_other.h"\n#endif\nint toy();\n','include/toy/os_linux.h':'#pragma once\n','include/toy/os_other.h':'#pragma once\n'})
+TW={'include/toy/toy.h':'#pragma once\n#include "config.h"\n#include "detail/a.h"\nint toy();\n','include/toy/config.h':'#pragma once\n#define TOY_A 1\n','include/toy/detail/a.h':'#pragma once\n#include "config.h"\nstatic_assert(TOY_B);\n','include/toy/detail/config.h':'#define TOY_B 1\n'}
+p('c29',0,more=TW)
+p('c30',1,'missing-header',more=TW,d='install(DIRECTORY include/ DESTINATION include PATTERN "detail/config.h" EXCLUDE)\n')
 
 wrong=0
 for n,(code,kind,args) in P.items():
