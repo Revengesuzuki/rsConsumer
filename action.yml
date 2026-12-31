@@ -51,6 +51,7 @@ runs:
         while IFS= read -r line; do [ -z "$line" ] || options+=("$line"); done <<< "$IN_OPTIONS"
         while IFS= read -r line; do [ -z "$line" ] || cmake_args+=("$line"); done <<< "$IN_CMAKE_ARGS"
         json="$RUNNER_TEMP/rsconsumer.json"
+        rm -f "$json"  # of an earlier step
         code=0
         "$RUNNER_TEMP/rsconsumer/rsconsumer" check "$IN_PATH" --annotations --json "$json" "${options[@]}" -- "${cmake_args[@]}" || code=$?
         echo "exit-code=$code" >> "$GITHUB_OUTPUT"
