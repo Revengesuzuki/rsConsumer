@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Small packages with an expected answer: python3 packages.py FOLDER RSCONSUMER
+"""Small packages with an expected answer: python3 packages.py FOLDER RSCONSUMER [START]
 
 p(name, exit code, name of a finding or note, ...) writes a package to FOLDER.
+With START, only those whose name starts with it are tried.
 The answers were written down before the first run. Four had to be corrected
 after it: c05, c19, c25 and e19. Needs Linux with GCC 13.
 """
@@ -184,12 +185,120 @@ q('e20',0,'',J+'set(CMAKE_CXX_STANDARD 17)\nset(CMAKE_CXX_EXTENSIONS OFF)\nset(C
 q('e21',0,'changes-consumer',J+'set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib CACHE INTERNAL "")\n'+A)
 q('e22',0,'',J+A+'install(TARGETS toy)\ninstall(CODE "message(FATAL_ERROR never)")\ninclude(CPack)\n')
 
+# Two versions, for --previous. v() writes one of them, w() the package with its
+# answer. The older one is in a folder of its own.
+V='include(GNUInstallDirs)\ninclude(CMakePackageConfigHelpers)\n'
+A2='add_library(toy %s toy.cpp)\ntarget_include_directories(toy PUBLIC $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include> $<INSTALL_INTERFACE:include>)\n'
+X='install(TARGETS toy EXPORT toyTargets)\ninstall(DIRECTORY include/ DESTINATION include)\n'
+def v(ver='1.2.0',body=A2%'STATIC',more={},cfg=C%'',rule='SameMajorVersion',inst=X,exp=E,after=''):
+    return {**F,'CMakeLists.txt':f'cmake_minimum_required(VERSION 3.23)\nproject(toy VERSION {ver} LANGUAGES C CXX)\n'+V+body+inst+exp.replace('SameMajorVersion',rule)+after,'cfg.in':cfg,**more}
+def w(n,code,kind,before,now,args=''):
+    P[n]=(code,kind,f'--previous {folder}/{n}-before --previous-only {args}')
+    for d,f in ((n,now),(n+'-before',before)):
+        for k,t in f.items():
+            if t is None: continue
+            q=f'{folder}/{d}/{k}'; os.makedirs(os.path.dirname(q),exist_ok=True); open(q,'w').write(t)
+O=v(); N='1.3.0'
+IF='add_library(toy INTERFACE)\ntarget_include_directories(toy INTERFACE $<INSTALL_INTERFACE:include>)\n'
+TH='include(CMakeFindDependencyMacro)\nfind_dependency(Threads)\n'
+more=lambda *names,text='#pragma once\n':{f'include/toy/{x}':text for x in names}
+w('f01',0,'',v(body=IF),v(N,body=IF,more=more('new.h')))
+w('f02',0,'',O,v(N,body=A2%'SHARED'))
+w('f03',0,'',v(more=more('old.h')),v(N,more={**more('new.h'),**more('old.h',text='#pragma once\n#include "new.h"\n')}))
+w('f04',0,'',O,v(N,body=(A2%'STATIC').replace('INTERFACE:include>','INTERFACE:include/toy-1.3>'),inst=X.replace('DESTINATION include)','DESTINATION include/toy-1.3)')))
+w('f05',0,'lost-header',v(body=(A2%'STATIC').replace('INTERFACE:include>','INTERFACE:include;include/toy>').replace(' $<INSTALL',' "$<INSTALL').replace('toy>)','toy>")')),v(N))
+CORE='set_target_properties(toy PROPERTIES EXPORT_NAME core)\n'
+w('f06',0,'',O,v(N,body=A2%'STATIC'+CORE,cfg=C%''+'add_library(toy::toy ALIAS toy::core)\n'))
+w('f07',0,'',v(body='find_package(Threads REQUIRED)\n'+A2%'STATIC'+'target_link_libraries(toy PUBLIC Threads::Threads)\n',cfg=C%TH),v(N,body='find_package(Threads REQUIRED)\n'+A2%'STATIC'+'target_link_libraries(toy PRIVATE Threads::Threads)\n',cfg=C%TH))
+API={'include/toy/toy.h':'#pragma once\nTOY_API int toy();\n'}
+w('f08',1,'header-breaks',v(body=A2%'STATIC'+'target_compile_definitions(toy PUBLIC TOY_API=)\n',more=API),v(N,body=A2%'STATIC'+'target_compile_definitions(toy PRIVATE TOY_API=)\n',more=API))
+CON={'include/toy/toy.h':'#pragma once\ntemplate<class T> concept Any = true;\nint toy();\n'}
+w('f09',0,'newer-standard',O,v(N,body=A2%'STATIC'+'target_compile_features(toy PUBLIC cxx_std_20)\n',more=CON))
+w('f10',1,'header-breaks',O,v(N,body=A2%'STATIC'+'set_target_properties(toy PROPERTIES CXX_STANDARD 20)\n',more=CON))
+PARTS='@PACKAGE_INIT@\nforeach(c IN LISTS toy_FIND_COMPONENTS)\n  set(f "${CMAKE_CURRENT_LIST_DIR}/toy-${c}-targets.cmake")\n  if(EXISTS "${f}")\n    include("${f}")\n    set(toy_${c}_FOUND 1)\n  endif()\nendforeach()\ncheck_required_components(toy)\n'
+def split(*names,rename={}):
+    body='include_directories(include)\n'+''.join(f'add_library({x} STATIC toy.cpp)\ntarget_include_directories({x} INTERFACE $<INSTALL_INTERFACE:include>)\nset_target_properties({x} PROPERTIES EXPORT_NAME {rename.get(x,x)})\ninstall(TARGETS {x} EXPORT e{x})\ninstall(EXPORT e{x} NAMESPACE toy:: FILE toy-{x}-targets.cmake DESTINATION ${{CMAKE_INSTALL_LIBDIR}}/cmake/toy)\n' for x in names)
+    return dict(body=body,inst=D,cfg=PARTS,exp=E.split('\n',1)[1])
+w('f11',1,'lost-component',v(**split('core','net')),v(N,**split('core')))
+w('f12',1,'lost-target',v(**split('core','net')),v(N,**split('core','net',rename={'net':'network'})))
+w('f13',1,'lost-version',O,v(N,rule='SameMinorVersion'))
+w('f14',0,'',v(body=IF),v(N))
+FN='function(toy_add_plugin)\nendfunction()\n'
+w('f15',0,'',v(cfg=C%''+FN),v(N,cfg=C%''+'include("${CMAKE_CURRENT_LIST_DIR}/toyMacros.cmake")\n',more={'toyMacros.cmake':FN},after='install(FILES toyMacros.cmake DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/toy)\n'))
+w('f16',0,'lost-function',v(cfg=C%''+'macro(toy_internal_setup)\nendmacro()\n'),v(N))
+w('f17',1,'lost-variable',v(cfg='@PACKAGE_INIT@\nset_and_check(TOY_INCLUDE_DIR "@PACKAGE_CMAKE_INSTALL_INCLUDEDIR@")\n'+(C%'').split('\n',1)[1],exp=E.replace('/cmake/toy)\nwrite','/cmake/toy PATH_VARS CMAKE_INSTALL_INCLUDEDIR)\nwrite')),v(N))
+OLD='@PACKAGE_INIT@\nset(TOY_INCLUDE_DIRS "${PACKAGE_PREFIX_DIR}/include")\nset(TOY_LIBRARIES "${PACKAGE_PREFIX_DIR}/lib/libtoy.a")\n'
+NOX=dict(inst='install(TARGETS toy DESTINATION lib)\n'+X.split('\n',1)[1],exp=E.split('\n',1)[1])
+w('f18',0,'',v(cfg=OLD,**NOX),v(N,cfg=OLD+'include("${CMAKE_CURRENT_LIST_DIR}/toyTargets.cmake")\n'))
+w('f19',1,'lost-header',v(cfg=OLD,more=more('x.h'),**NOX),v(N,cfg=OLD,**NOX))
+UTIL='file(WRITE ${PROJECT_BINARY_DIR}/u/toyutil-config.cmake "add_library(toy::util INTERFACE IMPORTED)\\n")\ninstall(DIRECTORY ${PROJECT_BINARY_DIR}/u/ DESTINATION lib/cmake/toyutil)\n'
+w('f20',1,'lost-package',v(after=UTIL),v(N))
+GEN={'gen.cpp':'int main(){}\n'}; GENB='add_executable(gen gen.cpp)\ninstall(TARGETS gen EXPORT toyTargets)\n'
+w('f21',1,'lost-target',v(body=A2%'STATIC'+GENB,more=GEN),v(N))
+w('f22',0,'',v(body=A2%'STATIC'+GENB,more=GEN),v(N,body=A2%'STATIC'+GENB,more=GEN))
+PC=lambda n:f'file(WRITE ${{PROJECT_BINARY_DIR}}/{n} "Name: toy\\nDescription: toy\\nVersion: 1\\n")\ninstall(FILES ${{PROJECT_BINARY_DIR}}/{n} DESTINATION ${{CMAKE_INSTALL_LIBDIR}}/pkgconfig)\n'
+w('f23',1,'lost-pc-file',v(after=PC('toy.pc')),v(N,after=PC('toy-1.pc')))
+w('f24',0,'lost-package',O,v('2.0.0',exp=E.replace('toyConfig','toy2Config').replace('cmake/toy)','cmake/toy2)')))
+w('f25',1,'lost-header',v(more=more('Core',text='#include "toy.h"\n')),v(N))
+w('f26',0,'',v(more=more('experimental/x.h')),v(N))
+w('f27',2,'dependency-not-here',O,v(N,cfg=C%'include(CMakeFindDependencyMacro)\nfind_dependency(NoSuchThing)\n'))
+OPT='option(TOY_INSTALL "" OFF)\nif(NOT TOY_INSTALL)\n  return()\nendif()\n'
+w('f28',0,'',v(body=A2%'STATIC'+OPT),v(N,body=A2%'STATIC'+OPT),'-- -DTOY_INSTALL=ON')
+FS2='install(TARGETS toy EXPORT toyTargets FILE_SET HEADERS)\n'
+w('f29',1,'lost-header',v(more=more('x.h')),v(N,more=more('x.h'),body='add_library(toy STATIC toy.cpp)\n'+FS,inst=FS2))
+w('f30',0,'',O,v(N,more={'include/toy/toy.h':'#pragma once\nint toy2();\n','toy.cpp':'int toy2(){return 1;}\n'}))
+w('f31',1,'target-breaks',O,v(N,body='find_package(Threads REQUIRED)\n'+A2%'STATIC'+'target_link_libraries(toy PUBLIC Threads::Threads)\n'))
+w('f32',0,'',O,O)
+
+S=A2%'STATIC'
+w('g01',0,'',O,v(N),'-- -DCMAKE_BUILD_TYPE=Debug')
+SO='set_target_properties(toy PROPERTIES SOVERSION %s VERSION %s.0)\n'
+w('g02',0,'',v(body=A2%'SHARED'+SO%(1,1)),v(N,body=A2%'SHARED'+SO%(2,2)))
+LOW=E.replace('toyConfig.cmake INSTALL','toy-config.cmake INSTALL').replace('toyConfigVersion','toy-config-version').replace('FILES ${PROJECT_BINARY_DIR}/toyConfig.cmake','FILES ${PROJECT_BINARY_DIR}/toy-config.cmake')
+w('g03',0,'',v(exp=LOW),v(N))
+GUARD=(C%'').replace('@PACKAGE_INIT@\n','@PACKAGE_INIT@\nif(TARGET toy::toy)\n  return()\nendif()\n')
+w('g04',0,'',v(cfg=GUARD),v(N,cfg=GUARD))
+NEED='if(NOT toy_FIND_COMPONENTS)\n  set(toy_FOUND 0)\n  set(toy_NOT_FOUND_MESSAGE "name a component")\n  return()\nendif()\n'
+def need(names): return dict(split(*names),cfg=PARTS.replace('foreach(c',NEED+'foreach(c',1))
+w('g05',1,'lost-component',v(**need(['core','net'])),v(N,**need(['core'])))
+def stops(names): return dict(split(*names),cfg=PARTS.replace('endif()\nendforeach','else()\n    message(FATAL_ERROR "no component ${c}")\n  endif()\nendforeach').replace('  endif()\n  else()','  else()'))
+w('g06',1,'lost-component',v(**stops(['core','net'])),v(N,**stops(['core'])))
+w('g07',1,'lost-header',v(more=more('x.hpp')),v(N,more=more('x.h')))
+GH='file(WRITE ${PROJECT_BINARY_DIR}/gen/toy/version.h "#define TOY 1\\n")\ninstall(DIRECTORY ${PROJECT_BINARY_DIR}/gen/ DESTINATION include)\n'
+w('g08',1,'lost-header',v(after=GH),v(N))
+TWO='add_library(a STATIC toy.cpp)\nadd_library(b STATIC toy.cpp)\ninclude_directories(a b include)\ntarget_include_directories(a INTERFACE $<INSTALL_INTERFACE:include/a>)\ntarget_include_directories(b INTERFACE $<INSTALL_INTERFACE:include/b>)\n'
+TI='install(TARGETS a b EXPORT toyTargets)\ninstall(DIRECTORY a b DESTINATION include)\n'
+ONE='#pragma once\n'
+w('g09',1,'lost-header',v(body=TWO,inst=TI,more={'a/x.h':ONE,'a/a.h':ONE,'b/b.h':ONE}),v(N,body=TWO,inst=TI,more={'b/x.h':ONE,'a/a.h':ONE,'b/b.h':ONE}))
+w('g10',0,'',v(body=TWO,inst=TI,more={'a/x.h':ONE,'a/a.h':ONE,'b/b.h':ONE}),v(N,body=TWO+'target_link_libraries(a PUBLIC b)\n',inst=TI,more={'b/x.h':ONE,'a/a.h':ONE,'b/b.h':ONE}))
+w('g11',1,'target-breaks',O,v(N,body='find_package(Threads REQUIRED)\n'+S+'target_link_libraries(toy PRIVATE Threads::Threads)\n'))
+w('g12',1,'lost-target',v('2026.1.0'),v('2026.2.0',body=S+CORE))
+w('g13',1,'lost-target',v('0.3.1'),v('0.3.2',body=S+CORE))
+w('g14',0,'',v(rule='AnyNewerVersion'),v('2.0.0',rule='AnyNewerVersion'))
+NOV=E.replace('write_basic_package_version_file(${PROJECT_BINARY_DIR}/toyConfigVersion.cmake COMPATIBILITY SameMajorVersion)\n','').replace(' ${PROJECT_BINARY_DIR}/toyConfigVersion.cmake','')
+w('g15',0,'new-major-version',v(exp=NOV),v('2.0.0',body=S+CORE,exp=NOV))
+w('g16',1,'lost-version',v('2.0.0'),v('1.9.0'))
+w('g17',1,'lost-target',v(body=S+'add_library(headers INTERFACE)\ntarget_include_directories(headers INTERFACE $<INSTALL_INTERFACE:include>)\ninstall(TARGETS headers EXPORT toyTargets)\n'),v(N))
+w('g18',0,'',v(cfg=C%''+'macro(toy_add)\nendmacro()\n'),v(N,cfg=C%''+'function(TOY_ADD)\nendfunction()\n'))
+w('g19',1,'header-breaks',v(more=more('x.h')),v(N,more=more('x.h',text='#error x.h is gone, include toy.h\n')))
+CL=lambda f:{k:t.replace('LANGUAGES C CXX','LANGUAGES C').replace('toy.cpp','toy.c') if k=='CMakeLists.txt' else t for k,t in {**f,'toy.c':'int toy(void){return 1;}\n','toy.cpp':None,'include/toy/toy.h':'#pragma once\nint toy(void);\n'}.items()}
+w('g20',0,'',CL(v()),CL(v(N)))
+LAX='@PACKAGE_INIT@\ninclude_guard(GLOBAL)\nmessage(STATUS "toy ${toy_FIND_COMPONENTS}")\n'+(C%'').split('\n',1)[1].replace('check_required_components(toy)\n','')
+w('g21',0,'',v(cfg=LAX),v(N,cfg=LAX))
+LN='install(CODE "file(CREATE_LINK toy.h \\"\\${CMAKE_INSTALL_PREFIX}/include/toy/t.h\\" SYMBOLIC)")\n'
+w('g22',0,'',v(after=LN),v(N,after=LN))
+w('g23',0,'',v(after=UTIL),v(N,after=UTIL.replace('lib/cmake/toyutil','share/cmake/toyutil')))
+w('g24',1,'lost-header',v(more=more('Part.h')),v(N,more=more('part.h')))
+w('g25',0,'',O,v(N,exp=E.replace('${CMAKE_INSTALL_LIBDIR}/cmake/toy','share/toy/cmake')))
+
 wrong=0
+only=sys.argv[3] if len(sys.argv)>3 else ''
 for n,(code,kind,args) in P.items():
+    if not n.startswith(only): continue
     r=subprocess.run([tool,'check',f'{folder}/{n}','--quiet']+args.split(),capture_output=True,text=True)
     good=r.returncode==code and (not kind or f'[{kind}]' in r.stdout) and (code or kind or '\nNotes' not in r.stdout)
     if not good:
         wrong+=1
         print('DIFFERENT:',n,'expected',code,kind,'and got',r.returncode,'\n'+(r.stdout+r.stderr)[:900])
-print(len(P)-wrong,'as expected,',wrong,'not')
+print(sum(n.startswith(only) for n in P)-wrong,'as expected,',wrong,'not')
 sys.exit(wrong>0)

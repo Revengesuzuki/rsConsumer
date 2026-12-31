@@ -459,9 +459,47 @@ The audit, with the code of 1.0.0 after that correction:
 
 Not tried: real libraries, and the comparison of files on macOS and Windows.
 
+## 2.0.0: what consumers of the previous version lose
+
+31 December 2026. The feature is `--previous DIR`.
+
+Why this one:
+
+- A release that renames a target or drops a header breaks every consumer, and the author's own tests are green. At least one widely used library had to take back the new name of a target in a small release, because builds elsewhere stopped.
+- For functions and types there are maintained tools, ABI Compliance Checker and libabigail. They read headers and library files. Neither knows the CMake package: targets, components, accepted versions, variables, functions, and which folder a target gives.
+- For other languages there are such tools for whole packages, for example for NuGet and R. I found none for CMake packages.
+- pkg-config was the other candidate and is next.
+
+The search was a handful of web searches on 31 December 2026, not a survey.
+
+Decisions:
+
+- Both versions are installed and used. Text in the files of the package is read only to find names to try.
+- Only what works with the previous version counts. If it did not work there, it is "not checked".
+- After a new major version, or a new minor one for 0.x, everything lost is a note. The version comes from the version file, or else from `project()`.
+- A refused version is a note if the version file of the previous version, with the new number put in, is the same text. Then the author has always wanted that.
+- Both versions stay where they were installed. A package that breaks when it is moved is the business of the other check.
+- Headers in private folders are left out. A lost header that did not compile alone before is a note.
+- A folder with the previous version may be inside of the source, because a workflow has only one folder. It is left out of the copy. Before that, a README in it gave a wrong note.
+
+The audit, with the code of 2.0.0:
+
+- Tests on Linux: 447 with GCC 13, 449 with GCC 14, 445 with Clang 18, and 447 with the address and undefined behaviour sanitizers. The 42 new ones also with CMake 3.20 and 4.1.
+- Windows and macOS: in run 42 one new test failed on Windows. It expected a name in the message of the compiler that Visual Studio does not write. The program was right. In run 43 all tests are green, 148 of them with MinGW and 33 with Visual Studio's project files. Only `harmless.py` with Visual Studio complained, about a folder that every home folder has and the empty one of the script did not. Run 44 repeats that job.
+- `packages.py`: 32 pairs of packages, `f01` to `f32`, with the answers written down before the first run. Two showed mistakes in the program: the headers of a package that has only variables were not compared, and a missing dependency gave exit code 0 in place of 2. Both are fixed and have tests. After that 25 more pairs, `g01` to `g25`, and no mistake. All 187 packages are as expected.
+- `strange.py` with an account that is not root: all 28 as expected. Each of them was also compared with itself: no crash, nothing lost, nothing left behind. The slowest was the header of random bytes again, 156 seconds.
+- `damaged.cpp` with seed 2012028: 24000 damaged files, no error.
+- The commands of README.md, in an empty folder, with a copy in place of the clone.
+- `harmless.py` is new. It compares the project, `.git`, the home folder, the folder for temporary files and a folder that links lead to, before and after each run, and looks for processes that are left. On Linux and macOS 28 runs with eight projects, 18 of them stopped by Ctrl-C, SIGTERM or SIGHUP at six moments. On Windows with MinGW 15 runs, without the package registry and with six stopped by Ctrl-Break, and five with Visual Studio. Everything was the same, except for the next point.
+- With Visual Studio's compiler, files appeared in `AppData\Local\Microsoft` of the home folder, among them `dyntelconfig.json`. With MinGW nothing was written there, so they come from the compiler's own programs. The script leaves that folder out, and the README names it.
+- With `--previous` the program and what it starts opened no socket on Linux.
+- Text that looks like a command to GitHub, and quotes and `$(...)` in the inputs of the action and in the name of a folder, started nothing.
+
+Not tried: real libraries. So nobody knows how often these findings are wrong or unwanted there.
+
 ## Next
 
-2.0.0 needs a large feature of its own. Two candidates, neither of them chosen: a comparison with the previous release that shows what a consumer of the old package loses (targets, headers, components, accepted versions), and programs that find the library with pkg-config. For the first, look at what the maintained ABI and API tools already say about a package. If neither holds up, choose something else. 3.0.0 comes after that.
+3.0.0: programs that find the library with pkg-config. A first look on 31 December 2026: `pkg-config --validate` reads the syntax, and projects that care have scripts of their own that ask for the version and the flags. The issue trackers of libraries show the same mistakes for years: paths such as `${prefix}//usr/lib` when an absolute folder is given, names in `@...@` that were not filled in, a static library whose needs are only in `Libs.private`, and a wrong prefix after `cmake --install --prefix`. No tool was found that builds a program with every installed `.pc` file. Before starting, look once more, and decide what counts if only a static library is installed.
 
 ## Build and layout
 
@@ -473,8 +511,8 @@ Linux comes first. macOS and Windows are listed as supported only after a real r
 
 | Until | Work |
 |---|---|
-| 31 December 2026 | 0.3.19 and 1.0.0 |
-| 7 January 2027, 00:00 | 2.0.0 and 3.0.0, one after the other, as far as each passes its tests. No test is left out for the date |
+| 31 December 2026 | 0.3.19, 1.0.0 and 2.0.0 |
+| 7 January 2027, 00:00 | 3.0.0, if it passes its tests. No test is left out for the date |
 
 The first version is good enough when it finds the 7 usability and path problems from the trial again, reports no false alarm at exit code 1 on the 60 clean projects, and does the same on the second sample after a hand check.
 

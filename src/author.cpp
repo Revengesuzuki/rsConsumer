@@ -47,7 +47,7 @@ void step(const Options& opt, std::string_view what) {
 
 // Links stay links. What is neither a file nor a folder is left out, such as the
 // socket that Git keeps in .git while it watches the files.
-void copy_folder(const fs::path& from, const fs::path& to) {
+void copy_folder(const fs::path& from, const fs::path& to, const fs::path& without) {
   std::error_code ec;
   auto check = [&](const fs::path& p) {
     if (ec) throw CheckStopped("cannot copy the source, " + p.generic_string() + ": " + ec.message());
@@ -58,13 +58,14 @@ void copy_folder(const fs::path& from, const fs::path& to) {
     check(from);
     if (it == end) return;
     const fs::path& p = it->path();
+    if (p == without) continue;
     const auto type = it->symlink_status(ec).type();
     if (!ec && type == fs::file_type::symlink) fs::copy_symlink(p, to / p.filename(), ec);
     else if (!ec && type == fs::file_type::regular) fs::copy_file(p, to / p.filename(), ec);
     check(p);
     // Visual Studio's library has a type of its own for the junctions of Windows.
     std::error_code no;
-    if (type == fs::file_type::directory || (type != fs::file_type::symlink && fs::is_directory(p, no))) copy_folder(p, to / p.filename());
+    if (type == fs::file_type::directory || (type != fs::file_type::symlink && fs::is_directory(p, no))) copy_folder(p, to / p.filename(), without);
     if (interrupted()) throw CheckStopped("interrupted");
   }
 }
@@ -145,8 +146,13 @@ void Workspace::forget_registration() const {
     if (std::find(had_registry_.begin(), had_registry_.end(), *p) == had_registry_.end()) fs::remove(*p, ec);
 }
 
+// A second workspace is made beside the first one and not in its tmp folder.
+static fs::path common_temp;
+static int workspaces = 0;
+
 Workspace::Workspace(const Options& opt) : opt_(opt), had_registry_(registry_folders()) {
-  fs::path tmp = real_path(fs::temp_directory_path());
+  if (workspaces == 0) common_temp = real_path(fs::temp_directory_path());
+  const fs::path tmp = common_temp;
   if (!opt.source.empty() && is_inside(tmp, real_path(opt.source)))
     throw CheckStopped("the temporary folder " + tmp.generic_string() +
                        " is inside the source folder. Set TMPDIR to another place.");
@@ -160,6 +166,7 @@ Workspace::Workspace(const Options& opt) : opt_(opt), had_registry_(registry_fol
     throw CheckStopped("CMake cannot load packages from " + real_path(opt.prefix).generic_string() +
                        ", because of a special character in the path.");
   root_ = make_temp_folder(tmp);
+  ++workspaces;
   // Compilers that are killed leave their temporary files behind. Keep those
   // in our folder too.
   fs::create_directory(root_ / "tmp");
@@ -175,6 +182,7 @@ Workspace::Workspace(const Options& opt) : opt_(opt), had_registry_(registry_fol
 }
 
 Workspace::~Workspace() {
+  --workspaces;
   for (size_t i = 0; i < std::size(kTempVariables); ++i) set_env(kTempVariables[i], old_temp_[i]);
   if (opt_.keep) {
     std::cerr << "rsconsumer: kept " << root_.generic_string() << "\n";
@@ -190,7 +198,8 @@ void Workspace::copy_source() {
     throw CheckStopped("there is no CMakeLists.txt in " + opt_.source.generic_string());
   step(opt_, "copying the source");
   fs::create_directories(src0_.parent_path());
-  copy_folder(real_path(opt_.source), src0_);
+  // A workflow has only one folder, so the other version can be inside of it.
+  copy_folder(real_path(opt_.source), src0_, opt_.previous.empty() ? fs::path() : real_path(opt_.previous));
 }
 
 void Workspace::build_and_install() {

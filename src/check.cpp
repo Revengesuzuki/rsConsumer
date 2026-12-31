@@ -7,6 +7,7 @@
 #include <functional>
 #include <iostream>
 #include <map>
+#include <memory>
 #include <set>
 #include <sstream>
 #include <tuple>
@@ -15,6 +16,7 @@
 #include "consumer.h"
 #include "elf_files.h"
 #include "includes.h"
+#include "previous.h"
 #include "subproject.h"
 
 namespace {
@@ -31,8 +33,9 @@ std::string relative(const Workspace& ws, const fs::path& p) {
   return "<prefix>/" + p.lexically_relative(ws.prefix()).generic_string();
 }
 
-// The first error in a CMake or compiler log, without blank lines.
-std::vector<std::string> error_lines(const Workspace& ws, const RunResult& r, size_t limit = 8) {
+}  // namespace
+
+std::vector<std::string> error_lines(const Workspace& ws, const RunResult& r, size_t limit) {
   if (r.timed_out) return {"time limit reached"};
   std::vector<std::string> out;
   bool in = false;
@@ -53,6 +56,8 @@ std::vector<std::string> error_lines(const Workspace& ws, const RunResult& r, si
   if (out.size() > limit) out.erase(out.begin(), out.end() - static_cast<std::ptrdiff_t>(limit));
   return out;
 }
+
+namespace {
 
 // Only the error of CMake that has the word in it, if there is one.
 RunResult about(RunResult r, const std::string& word) {
@@ -100,8 +105,8 @@ bool mentions_components(const std::string& text, const std::string& package) {
   return false;
 }
 
-// Packages CMake says it could not find while loading pkg, or not in the wanted
-// version.
+}  // namespace
+
 std::vector<std::string> packages_not_found(const std::string& output, const std::string& pkg) {
   std::set<std::string> names;
   // A package can look for others that it does not need. If there is an error
@@ -138,6 +143,8 @@ std::vector<std::string> packages_not_found(const std::string& output, const std
   }
   return {names.begin(), names.end()};
 }
+
+namespace {
 
 // The folders in 'Imported target "a::a" includes non-existent path "x"'.
 std::set<std::string> missing_folders(const std::string& output) {
@@ -233,9 +240,8 @@ bool looks_for(const CMakeCommand& c, const PackageConfig& from, const PackageCo
   return arg == name || !component.empty();
 }
 
-// The packages that a config file always looks for. Those inside of an if() may
-// belong to something that is off. With gave_up, also those that it looks for
-// with QUIET and gives up without.
+}  // namespace
+
 std::vector<std::string> packages_asked_for(const fs::path& config, bool gave_up) {
   const std::string code = gave_up ? cmake_code(read_file(config)) : "";
   std::vector<std::string> out;
@@ -265,6 +271,8 @@ std::vector<std::string> packages_asked_for(const fs::path& config, bool gave_up
   }
   return out;
 }
+
+namespace {
 
 // Only the ELF systems let a shared library go with symbols that nobody defines.
 #if defined(_WIN32) || defined(__APPLE__)
@@ -2568,12 +2576,14 @@ void check_leaked_paths(const Workspace& ws, const std::function<bool(const fs::
   }
 }
 
-static Report check_once(const Options& opt) {
+// With keep, the installed library stays there for the next check.
+static Report check_once(const Options& opt, std::unique_ptr<Workspace>* keep = nullptr) {
   Report r;
   try {
-    Workspace ws(opt);
-    if (opt.prefix.empty()) ws.build_and_install();
-    r = Checker(opt, ws).run();
+    auto ws = std::make_unique<Workspace>(opt);
+    if (opt.prefix.empty()) ws->build_and_install();
+    r = Checker(opt, *ws).run();
+    if (keep) *keep = std::move(ws);
     if (interrupted()) r.stopped = "interrupted";
   } catch (const CheckStopped& e) {
     r = Report();
@@ -2582,8 +2592,8 @@ static Report check_once(const Options& opt) {
   return r;
 }
 
-static std::vector<Report> check_installed(const Options& opt) {
-  if (!opt.shared_and_static) return {check_once(opt)};
+static std::vector<Report> check_installed(const Options& opt, std::unique_ptr<Workspace>& keep) {
+  if (!opt.shared_and_static) return {check_once(opt, opt.previous.empty() ? nullptr : &keep)};
   std::vector<Report> out;
   for (const auto& [name, value] : {std::pair{"static", "OFF"}, {"shared", "ON"}}) {
     Options o = opt;
@@ -2601,10 +2611,18 @@ static std::vector<Report> check_installed(const Options& opt) {
 
 std::vector<Report> check(const Options& opt) {
   std::vector<Report> out;
-  if (opt.installed) out = check_installed(opt);
-  if (!opt.subproject || interrupted()) return out;
-  if (out.size() == 1) out[0].build = "installed";
-  if (!opt.quiet) std::cerr << "rsconsumer: as a part of another project\n";
-  out.push_back(check_subproject(opt));
+  std::unique_ptr<Workspace> now;
+  if (opt.installed) out = check_installed(opt, now);
+  if (interrupted()) return out;
+  if (out.size() == 1 && (opt.subproject || !opt.previous.empty())) out[0].build = "installed";
+  if (!opt.previous.empty()) {
+    if (!opt.quiet) std::cerr << "rsconsumer: compared with the previous version\n";
+    out.push_back(check_previous(opt, std::move(now)));
+    if (interrupted()) return out;
+  }
+  if (opt.subproject) {
+    if (!opt.quiet) std::cerr << "rsconsumer: as a part of another project\n";
+    out.push_back(check_subproject(opt));
+  }
   return out;
 }

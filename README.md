@@ -1,6 +1,6 @@
 <picture><source media="(prefers-color-scheme: light)" srcset="docs/images/art/banner-light.webp"><img width="100%" src="docs/images/art/banner-dark.webp" alt="rsConsumer. A tin labelled lib. Its ring pull has broken off."></picture>
 
-rsConsumer is for authors of C++ libraries that install a CMake package. It installs your library in a temporary folder, plays the part of the first person who calls `find_package`, and shows what goes wrong for them. It can do the same for people who add your source with `FetchContent` or `add_subdirectory`. You do not have to change the library or write a test project.
+rsConsumer is for authors of C++ libraries that install a CMake package. It installs your library in a temporary folder, plays the part of the first person who calls `find_package`, and shows what goes wrong for them. It can do the same for people who add your source with `FetchContent` or `add_subdirectory`, and show what the users of your last release would lose with the next one. You do not have to change the library or write a test project.
 
 Try it on Linux or macOS, with the path of your library at the end:
 
@@ -41,9 +41,9 @@ The library compiled and installed without a warning, and rsConsumer exits with 
 
 Your source folder is only read. But the CMake files and install scripts of the library run on your machine with your rights, as in any build. Check only code that you would build anyway.
 
-rsConsumer itself starts `cmake` and your compiler, from the full paths in your `PATH` and never from the folder of the library. It installs nothing on your system and opens no network connection. It does not stop the library from doing so, for example with `FetchContent`.
+rsConsumer itself starts `cmake` and your compiler, from the full paths in your `PATH` and never from the folder of the library. It installs nothing on your system and opens no network connection. It does not stop the library from doing so, for example with `FetchContent`. Visual Studio's own programs keep a cache in `AppData\Local\Microsoft`, here as in every build with them.
 
-Everything is written to a folder called `rsconsumer-` and some letters in the folder for temporary files. It is removed at the end, also after Ctrl-C. If the program is killed by force, that folder stays and you can delete it. If the library enters its build folder in CMake's package registry, the entry is removed too, but not on Windows.
+Everything is written to a folder called `rsconsumer-` and some letters in the folder for temporary files. It is removed at the end, also after Ctrl-C. With `--previous` there are two. If the program is killed by force, that folder stays and you can delete it. If the library enters its build folder in CMake's package registry, the entry is removed too, but not on Windows.
 
 ## Get it
 
@@ -106,6 +106,37 @@ Findings
 
 `--subproject-only` leaves out the installed library, for example if yours has no install rules. The libraries that are tried are those with an alias and those that `install(TARGETS)` names. If there are none, it is every library outside of folders such as `tests` and `third_party`.
 
+### Before a new release
+
+Give it the version that people have now, and it shows what breaks for them:
+
+```sh
+git worktree add ../toy-1.4 v1.4.0
+rsconsumer check . --previous ../toy-1.4
+```
+
+Both versions are installed. Everything a consumer could do with the old one is then tried with the new one: `find_package` with the name and the old version, the targets, components, variables and functions of the package, and the `#include` lines. Only what worked before and does not work now is a finding. For a library that renamed a target and a header this comes out:
+
+```console
+== compared with the previous version ==
+toy: 1.4.0 before, 1.5.0 now
+built a consumer for toy::io (package toy)
+NO consumer builds for toy::toy (package toy)
+
+Findings
+  [lost-target] toy::toy
+      was there after find_package(toy) with the previous version, and is not there now. New in this version: toy::core.
+  [lost-header] #include <toy/part.h>
+      worked for those that link to toy::io with the previous version, and the file is not found now.
+      > <toy/part.h> may be <prefix>/include/toy/inner/part.h now
+```
+
+After a new major version, or a new minor one if the major version is 0, consumers expect changes. Then the same list appears under "Notes" and the exit code stays 0.
+
+The folder can also be an install of the previous version, the folder above `lib` and `include`, and `--previous` works together with `--prefix`. The options after `--` go to both versions. `--previous-only` leaves out the other checks.
+
+Functions and classes are not compared. If a header is still there and compiles alone, a function that is gone from it is not noticed. [ABI Compliance Checker](https://lvc.github.io/abi-compliance-checker/) and [libabigail](https://sourceware.org/libabigail/) look at those.
+
 `--json result.json` also writes the result as JSON, see [below](#json). A file that is already there is replaced.
 
 ## In GitHub Actions
@@ -114,12 +145,27 @@ Findings
 
 ```yaml
 - uses: actions/checkout@v5
-- uses: Revengesuzuki/rsConsumer@v1.0.0
+- uses: Revengesuzuki/rsConsumer@v2.0.0
   with:
     cmake-args: |
       -DTOY_INSTALL=ON
     options: |
       --shared-and-static
+```
+
+To compare with the last release, check it out into a folder of its own. Give its name in the options:
+
+```yaml
+- uses: actions/checkout@v5
+- uses: actions/checkout@v5
+  with:
+    ref: v1.4.0
+    path: previous
+- uses: Revengesuzuki/rsConsumer@v2.0.0
+  with:
+    options: |
+      --previous
+      previous
 ```
 
 `cmake-args` and `options` take one argument per line. `path` is the folder of the library, if it is not the top of the repository. Findings appear as annotations on the run and fail the job. Set `fail: false` to only show them. The job still fails if there is no result. Install the library's own dependencies in an earlier step. The outputs `exit-code` and `json` are there for later steps. The action writes only to the runner's folder for temporary files, and `permissions: contents: read` is enough for it.
@@ -159,6 +205,23 @@ With `--subproject` there are these too, and `headers-unreachable` can mean the 
 | `subproject-header` | A header compiles in your own build, but not for a project that links to the library |
 | `subproject-build` | Something else that is built there by default fails, such as an example |
 
+With `--previous` there are these, for what worked with the previous version:
+
+| | |
+|---|---|
+| `lost-package` | `find_package` does not find the package by its old name |
+| `package-breaks` | The package is there, and stops CMake with an error |
+| `lost-version` | `find_package(toy 1.4.0)`, with the number of the previous version, is refused. It is a note if the previous version had the same rule, such as `SameMinorVersion` |
+| `lost-target`, `target-breaks` | A target is not there, or a program that links to it does not build |
+| `lost-header` | An `#include` line does not find its file. It is a note if the file is still there by another path, or did not compile alone before |
+| `header-breaks` | A header is there and does not compile alone any more |
+| `lost-component` | `find_package(toy COMPONENTS net)` is refused |
+| `lost-variable` | A variable such as `TOY_LIBRARIES` or `TOY_INCLUDE_DIRS` is empty. It is a note for variables with other names |
+| `lost-function` | A CMake function or macro of the package is not there |
+| `lost-pc-file` | A file for pkg-config was not installed |
+
+What looks private is a note, such as a target that others needed only to link, or a function with `internal` in its name. Headers in folders such as `detail` are not looked at.
+
 Use `--allow-fixed-prefix` if your package is not meant to be moved.
 
 If a target fails only because it links to a broken one, the finding is about the broken one and names the other.
@@ -191,6 +254,10 @@ These names appear only under "Notes" or "Not checked". Some of the names above 
 | `other-name` | The target is `toy::toy` after `find_package`, and only `toy` in a project that adds the source |
 | `builds-extras` | Tests or examples are built in every project that adds the source |
 | `common-target-name` | A target with a name such as `uninstall` or `docs`. Two of them in one project are an error in CMake |
+| `new-major-version` | What is lost is only a note, because of the step in the version |
+| `accepts-old-version` | The version file accepts requests for the previous version after such a step, although something is lost |
+| `new-dependency` | The package looks for another package, and did not before |
+| `newer-standard` | A target asks its consumers for a newer C++ standard than before |
 | `writes-to-consumer` | The library writes a file to the source folder of the project that adds it |
 
 | Not checked | |
@@ -201,6 +268,7 @@ These names appear only under "Notes" or "Not checked". Some of the names above 
 | `dependency-not-here`, `external-header` | A package or header of somebody else, or a compiler for a language that the package enables, is not on this machine, or only a target that was not tried may lead to that header |
 | `config-file` | A helper of another package, or one of two versions |
 | `headers` | No installed header could be tried |
+| `previous-version` | A package or target that did not work with the previous version either |
 
 ## JSON
 
@@ -208,8 +276,9 @@ These names appear only under "Notes" or "Not checked". Some of the names above 
 |---|---|
 | `rsconsumer`, `format` | Version of the program, and of this layout, now 1. A new field does not change `format` |
 | `exit_code` | As above |
-| `builds` | One entry, or more with `--shared-and-static` and `--subproject`. The rest of the table is about an entry |
-| `build` | `default`, `static` or `shared`. With `--subproject` it is `installed` in place of `default`, and there is one more entry, `subproject` |
+| `builds` | One entry, or more with `--shared-and-static`, `--previous` and `--subproject`. The rest of the table is about an entry |
+| `build` | `default`, `static` or `shared`. With `--previous` or `--subproject` it is `installed` in place of `default`, and there is one more entry for each, `comparison` and `subproject` |
+| `versions` | With `--previous`, a text such as `toy: 1.4.0 before, 1.5.0 now` for each package. Else empty |
 | `no_result_because` | The reason if the check stopped, else `null` |
 | `usable_targets`, `unusable_targets` | Targets for which a consumer builds or does not. A package that does not load is in the second list |
 | `headers_followed` | Number of installed headers whose `#include` lines were followed |
@@ -233,7 +302,7 @@ The others did not configure, build or install here, ran out of time, or needed 
 
 The first five samples showed four false alarms, and in two more projects a wrong finding stood next to real ones. The rules were changed each time and the table is from after that. The last two samples showed none. The table was made with version 0.3.0, always with a Release build.
 
-Version 0.3.1 fixes false alarms that the samples could not show, for example with `-DCMAKE_BUILD_TYPE=Debug`. It was compared with 0.3.0 on 36 well-known libraries. The output was the same for 34 of them. In the other two, a note about a header that has an installed namesake is gone. Ten of these libraries were also checked as Debug builds: 0.3.0 had wrong findings for all ten, 0.3.1 has one finding, and that one is real. Version 0.3.2 gave the same output as 0.3.1 in all 46 of these runs. Versions 0.3.3 to 1.0.0 were tried on about 2000 small packages written for that purpose, and on no real library. So nobody has measured how often the findings of `--subproject`, `version-refused`, `function-broken`, `needs-language`, `changes-consumer` and `second-find-package`, and the checks of programs and plugins, are wrong on real packages. Still, expect an occasional false alarm on a project with an unusual layout.
+Version 0.3.1 fixes false alarms that the samples could not show, for example with `-DCMAKE_BUILD_TYPE=Debug`. It was compared with 0.3.0 on 36 well-known libraries. The output was the same for 34 of them. In the other two, a note about a header that has an installed namesake is gone. Ten of these libraries were also checked as Debug builds: 0.3.0 had wrong findings for all ten, 0.3.1 has one finding, and that one is real. Version 0.3.2 gave the same output as 0.3.1 in all 46 of these runs. Versions 0.3.3 to 2.0.0 were tried on about 2100 small packages written for that purpose, and on no real library. So nobody has measured how often the findings of `--previous`, `--subproject`, `version-refused`, `function-broken`, `needs-language`, `changes-consumer` and `second-find-package`, and the checks of programs and plugins, are wrong on real packages. Still, expect an occasional false alarm on a project with an unusual layout.
 
 ### Systems
 
@@ -241,8 +310,8 @@ Version 0.3.1 fixes false alarms that the samples could not show, for example wi
 |---|---|
 | Linux, GCC 13, GCC 14 and Clang 18, CMake 3.20, 3.28 and 4.5 | The tests, and the samples above with GCC 13 and CMake 3.28 or 3.31 |
 | macOS 15, Apple Clang 17 | The tests |
-| Windows Server 2025, Visual Studio 2026 (MSVC 19.52) | The tests with Ninja, 28 of them also with Visual Studio's own project files |
-| Windows Server 2025, MinGW GCC 15 | 106 of the tests with Ninja, one healthy library with Makefiles |
+| Windows Server 2025, Visual Studio 2026 (MSVC 19.52) | The tests with Ninja, 33 of them also with Visual Studio's own project files |
+| Windows Server 2025, MinGW GCC 15 | 148 of the tests with Ninja, one healthy library with Makefiles |
 
 The GitHub Action was run on `ubuntu-24.04`, `macos-15` and `windows-2025`, on a healthy library and on one without its header. The repository [rsConsumer-example](https://github.com/Revengesuzuki/rsConsumer-example) does the same from outside, with the lines from above.
 
@@ -277,6 +346,8 @@ Dropping a compile feature or a macro from the package was tried 43 times and ne
 
 If you can add a check to your own CMake files, look at KDE's [ECMInstalledLibraryCheck](https://api.kde.org/ecm/module/ECMInstalledLibraryCheck.html) first. You list the public headers, and it builds a consumer with one source file for each. It can also test version macros and compile definitions, which rsConsumer does not. Its manual says nothing about moving the installed files, so it can miss a path that still exists on your machine.
 
+For a new release, [ABI Compliance Checker](https://lvc.github.io/abi-compliance-checker/) and [libabigail](https://sourceware.org/libabigail/) compare the functions and types of two versions. I found no tool that compares two versions of a CMake package.
+
 I found no tool that adds the source of a library to another project and says what breaks. Some libraries have a test project of their own for it, and if yours does, you need `--subproject` less.
 
 CMake's own [VERIFY_INTERFACE_HEADER_SETS](https://cmake.org/cmake/help/latest/prop_tgt/VERIFY_INTERFACE_HEADER_SETS.html) compiles each header in your header sets alone. It works in the build folder and looks at no installed file.
@@ -294,6 +365,7 @@ CMake's own [VERIFY_INTERFACE_HEADER_SETS](https://cmake.org/cmake/help/latest/p
 - A header is fine here if one of the targets makes it work. If two targets share an include folder, and only one of them passes a dependency on that both need, the mistake in the other is not noticed.
 - The headers inside of a macOS framework are not followed, so a header that is missing there is not noticed.
 - Nothing is run. A library that builds and links but behaves differently for consumers looks fine here. That goes for installed programs and plugins too, and for functions and macros of the package. rsConsumer only reads them, and sees a file or target of yours that they name and that is not there.
+- `--previous` compiles at most 25 headers of a target to see if they still work, those near the top first. It looks for the files of all of them. A CMake file that consumers `include()` themselves is not compared.
 - Library files that a target names are not looked at with Visual Studio, or if they are named only in `INTERFACE_LINK_OPTIONS`. With `--prefix` the name of the file has to contain the name of the package.
 - The small projects are written in C++, and for a C library one of them in C. Headers of a C library that are no C++ are compiled as C. CMake tells Visual Studio's compiler that the headers of an installed package are external, and then it accepts a few mistakes, such as a missing type in some places. Consumers get no error there, and rsConsumer does not report one. Fortran module files are not checked.
 - The dependencies of your library have to be installed. A dependency that is missing on this machine, or here only in a wrong version, is reported as not checked.

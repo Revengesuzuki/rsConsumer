@@ -4,6 +4,7 @@
 #include <sstream>
 
 #include "check.h"
+#include "cmake_files.h"
 
 namespace {
 
@@ -22,6 +23,10 @@ options:
   --subproject          also add the source to another project, as
                         add_subdirectory and FetchContent do
   --subproject-only     only that, for a library that installs nothing
+  --previous DIR        also compare with an older version and show what its
+                        consumers lose. DIR has its source, or is the folder
+                        above lib and include if it is installed
+  --previous-only       only that comparison
   --json FILE           also write the result as JSON (can be repeated)
   --annotations         also print GitHub Actions annotations
   --headers             also compile every public header alone (noisy)
@@ -84,6 +89,7 @@ std::vector<std::string> plain_cmake_args(const std::vector<std::string>& args, 
 
 Options parse(const std::vector<std::string>& args, Output& output) {
   Options o;
+  bool previous_only = false;
   for (size_t i = 1; i < args.size(); ++i) {
     const std::string& a = args[i];
     auto value = [&]() -> const std::string& {
@@ -104,6 +110,10 @@ Options parse(const std::vector<std::string>& args, Output& output) {
     } else if (a == "--subproject" || a == "--subproject-only") {
       o.subproject = true;
       if (a == "--subproject-only") o.installed = false;
+    } else if (a == "--previous") {
+      o.previous = value();
+    } else if (a == "--previous-only") {
+      previous_only = true;
     } else if (a == "--json") {
       output.json.push_back(fs::absolute(value()).generic_string());
     } else if (a == "--annotations") {
@@ -141,8 +151,18 @@ Options parse(const std::vector<std::string>& args, Output& output) {
     for (std::string_view no : {"-S", "-B", "-G", "--preset", "--install-prefix", "-DCMAKE_INSTALL_PREFIX", "-DCMAKE_STAGING_PREFIX"})
       if (a.starts_with(no)) bad_usage(a + " cannot be passed on, rsconsumer chooses the folders and -G goes before --");
   if (o.subproject && !o.prefix.empty()) bad_usage("--subproject needs the source");
-  if (!o.installed && (o.shared_and_static || o.headers || o.allow_fixed_prefix || !o.packages.empty() || !o.components.empty()))
-    bad_usage("--shared-and-static, --headers, --allow-fixed-prefix, --package and --components are about the installed library, --subproject-only does not install it");
+  if (previous_only) {
+    if (o.previous.empty()) bad_usage("--previous-only needs --previous");
+    o.installed = false;
+  }
+  if (!o.previous.empty()) {
+    if (!fs::is_directory(o.previous)) bad_usage(o.previous.generic_string() + " is not a folder");
+    if (!is_file(o.previous / "CMakeLists.txt") && package_configs(o.previous).empty())
+      bad_usage(o.previous.generic_string() + " has neither a CMakeLists.txt nor an installed CMake package");
+  }
+  if (!o.installed && (o.shared_and_static || o.headers || o.allow_fixed_prefix || (o.previous.empty() && (!o.packages.empty() || !o.components.empty()))))
+    bad_usage(previous_only ? "--shared-and-static, --headers and --allow-fixed-prefix are not about the comparison, and --previous-only does nothing else"
+                            : "--shared-and-static, --headers, --allow-fixed-prefix, --package and --components are about the installed library, --subproject-only does not install it");
   if (o.shared_and_static) {
     if (!o.prefix.empty()) bad_usage("--shared-and-static needs the source");
     for (const auto& a : o.cmake_args)

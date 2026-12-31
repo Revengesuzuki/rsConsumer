@@ -60,6 +60,12 @@ class ConsumerLab {
   // With search, find_package looks there and not in the prefix.
   Probe probe(const PackageConfig& pkg, const std::vector<std::string>& names, bool hint, const fs::path& search = {});
 
+  // find_package and more commands. Nothing is built.
+  RunResult ask(const PackageConfig& pkg, const std::string& more);
+
+  // Only configures the text. It is told which package is meant.
+  RunResult ask_plainly(const PackageConfig& pkg, const std::string& text);
+
   // find_package in a project that enables only C++, unless with_c is true. With
   // settings it also asks for a C++ standard and has folders of its own. With twice
   // it ends with a second find_package.
