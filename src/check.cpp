@@ -15,6 +15,7 @@
 #include "consumer.h"
 #include "elf_files.h"
 #include "includes.h"
+#include "subproject.h"
 
 namespace {
 
@@ -2581,7 +2582,7 @@ static Report check_once(const Options& opt) {
   return r;
 }
 
-std::vector<Report> check(const Options& opt) {
+static std::vector<Report> check_installed(const Options& opt) {
   if (!opt.shared_and_static) return {check_once(opt)};
   std::vector<Report> out;
   for (const auto& [name, value] : {std::pair{"static", "OFF"}, {"shared", "ON"}}) {
@@ -2595,5 +2596,15 @@ std::vector<Report> check(const Options& opt) {
   if (out[0].stopped.empty() && out[1].stopped.empty() && !out[0].types.empty() && out[0].types == out[1].types)
     out[1].add({Level::Note, "same-build", "BUILD_SHARED_LIBS",
                 "made no difference, both builds installed the same kinds of targets.", {}});
+  return out;
+}
+
+std::vector<Report> check(const Options& opt) {
+  std::vector<Report> out;
+  if (opt.installed) out = check_installed(opt);
+  if (!opt.subproject || interrupted()) return out;
+  if (out.size() == 1) out[0].build = "installed";
+  if (!opt.quiet) std::cerr << "rsconsumer: as a part of another project\n";
+  out.push_back(check_subproject(opt));
   return out;
 }

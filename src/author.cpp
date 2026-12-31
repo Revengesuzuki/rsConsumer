@@ -24,10 +24,6 @@ struct Variable {
 
 constexpr const char* kTempVariables[] = {"TMPDIR", "TMP", "TEMP"};
 
-void step(const Options& opt, std::string_view what) {
-  if (!opt.quiet) std::cerr << "rsconsumer: " << what << "\n";
-}
-
 std::string tail(const std::string& output, size_t lines) {
   auto all = split_lines(output);
   size_t from = all.size() > lines ? all.size() - lines : 0;
@@ -41,6 +37,12 @@ bool sets(const std::vector<std::string>& args, std::string_view name) {
     if (a.starts_with("-D" + std::string(name) + "=") || a.starts_with("-D" + std::string(name) + ":"))
       return true;
   return false;
+}
+
+}  // namespace
+
+void step(const Options& opt, std::string_view what) {
+  if (!opt.quiet) std::cerr << "rsconsumer: " << what << "\n";
 }
 
 // Links stay links. What is neither a file nor a folder is left out, such as the
@@ -67,7 +69,18 @@ void copy_folder(const fs::path& from, const fs::path& to) {
   }
 }
 
-}  // namespace
+std::vector<std::string> library_args(const Options& opt) {
+  std::vector<std::string> args;
+  if (!opt.generator.empty()) args = {"-G", opt.generator};
+  if (!sets(opt.cmake_args, "CMAKE_BUILD_TYPE")) args.push_back("-DCMAKE_BUILD_TYPE=Release");
+  if (!sets(opt.cmake_args, "BUILD_TESTING")) args.push_back("-DBUILD_TESTING=OFF");
+  args.insert(args.end(), opt.cmake_args.begin(), opt.cmake_args.end());
+  return args;
+}
+
+std::string parallel_jobs(const Options& opt) {
+  return std::to_string(opt.jobs > 0 ? opt.jobs : static_cast<int>(std::max(1u, std::thread::hardware_concurrency())));
+}
 
 std::string reason(const RunResult& r) {
   if (interrupted()) return ", because it was interrupted";
@@ -171,20 +184,20 @@ Workspace::~Workspace() {
   if (!remove_folder(root_)) std::cerr << "rsconsumer: could not remove " << root_.generic_string() << "\n";
 }
 
-void Workspace::build_and_install() {
+void Workspace::copy_source() {
   own_ = true;
   if (!is_file(opt_.source / "CMakeLists.txt"))  // before the copy, the folder can be a large one
     throw CheckStopped("there is no CMakeLists.txt in " + opt_.source.generic_string());
   step(opt_, "copying the source");
   fs::create_directories(src0_.parent_path());
   copy_folder(real_path(opt_.source), src0_);
+}
 
+void Workspace::build_and_install() {
+  copy_source();
   write_file(build0_ / ".cmake/api/v1/query/codemodel-v2", "");  // see library_sources()
   std::vector<std::string> args{"cmake", "-S", src0_.generic_string(), "-B", build0_.generic_string()};
-  if (!opt_.generator.empty()) args.insert(args.end(), {"-G", opt_.generator});
-  if (!sets(opt_.cmake_args, "CMAKE_BUILD_TYPE")) args.push_back("-DCMAKE_BUILD_TYPE=Release");
-  if (!sets(opt_.cmake_args, "BUILD_TESTING")) args.push_back("-DBUILD_TESTING=OFF");
-  args.insert(args.end(), opt_.cmake_args.begin(), opt_.cmake_args.end());
+  for (auto& a : library_args(opt_)) args.push_back(std::move(a));
   // Last, so nothing above can point the install at a real folder, and so that
   // export(PACKAGE) does not write to ~/.cmake.
   args.push_back("-DCMAKE_INSTALL_PREFIX=" + prefix0_.generic_string());
@@ -199,12 +212,11 @@ void Workspace::build_and_install() {
     throw CheckStopped("the library does not configure" + pretty(reason(r)));
 
   step(opt_, "building the library");
-  int jobs = opt_.jobs > 0 ? opt_.jobs : static_cast<int>(std::max(1u, std::thread::hardware_concurrency()));
   // Only for these generators. With the others, --install --config Release
   // leaves out files of a library that is built as Debug.
   std::vector<std::string> which;
   if (several_configs(build0_)) which = {"--config", config()};
-  args = {"cmake", "--build", build0_.generic_string(), "--parallel", std::to_string(jobs)};
+  args = {"cmake", "--build", build0_.generic_string(), "--parallel", parallel_jobs(opt_)};
   args.insert(args.end(), which.begin(), which.end());
   if (auto r = run(args, root_, opt_.timeout); !r.ok())
     throw CheckStopped("the library does not build" + pretty(reason(r)));
@@ -232,6 +244,7 @@ void Workspace::build_and_install() {
     if (auto off = disabled_install_options(build0_); !off.empty())
       why += ". These options are off: " + join(off, ", ") + ". Pass one after --, for example -- -D" + off[0] + "=ON";
     if (!left_out_.empty()) why += ". " + left_out_text(left_out_);
+    else if (why.back() != 'N') why += ". If others only add the source to their project, use --subproject-only";
     throw CheckStopped(why);
   }
 }
