@@ -1,0 +1,7 @@
+prefix=@CMAKE_INSTALL_PREFIX@
+
+Name: toy
+Description: A small library that works
+Version: @PROJECT_VERSION@
+Cflags: -I${prefix}/include
+Libs: -L${prefix}/lib -ltoy
