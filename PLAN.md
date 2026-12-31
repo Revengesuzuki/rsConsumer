@@ -485,7 +485,7 @@ Decisions:
 The audit, with the code of 2.0.0:
 
 - Tests on Linux: 447 with GCC 13, 449 with GCC 14, 445 with Clang 18, and 447 with the address and undefined behaviour sanitizers. The 42 new ones also with CMake 3.20 and 4.1.
-- Windows and macOS: in run 42 one new test failed on Windows. It expected a name in the message of the compiler that Visual Studio does not write. The program was right. In run 43 all tests are green, 148 of them with MinGW and 33 with Visual Studio's project files. Only `harmless.py` with Visual Studio complained, about a folder that every home folder has and the empty one of the script did not. Run 44 repeats that job.
+- Windows and macOS: in run 42 one new test failed on Windows. It expected a name in the message of the compiler that Visual Studio does not write. The program was right. In run 43 all tests are green, 148 of them with MinGW and 33 with Visual Studio's project files. Only `harmless.py` with Visual Studio complained, about a folder that every home folder has and the empty one of the script did not. Run 44 repeated that job and was green.
 - `packages.py`: 32 pairs of packages, `f01` to `f32`, with the answers written down before the first run. Two showed mistakes in the program: the headers of a package that has only variables were not compared, and a missing dependency gave exit code 0 in place of 2. Both are fixed and have tests. After that 25 more pairs, `g01` to `g25`, and no mistake. All 187 packages are as expected.
 - `strange.py` with an account that is not root: all 28 as expected. Each of them was also compared with itself: no crash, nothing lost, nothing left behind. The slowest was the header of random bytes again, 156 seconds.
 - `damaged.cpp` with seed 2012028: 24000 damaged files, no error.
@@ -497,10 +497,46 @@ The audit, with the code of 2.0.0:
 
 Not tried: real libraries. So nobody knows how often these findings are wrong or unwanted there.
 
+## 3.0.0: consumers with pkg-config
+
+31 December 2026. The feature is `--pkg-config`.
+
+Why this one:
+
+- A library with a CMake package often installs a `.pc` file too, for Makefiles, Autotools and Meson. No CMake test ever reads it, so mistakes in it stay for years. The first look, before 3.0.0 was started, found the same few again and again in the issue trackers of libraries: paths such as `${prefix}//usr/lib`, names in `@...@` that were not filled in, needs of a static library that are in `Libs.private` only, and a wrong prefix.
+- `pkg-config --validate` reads the syntax. `pccritic`, new in pkgconf 3, reads the text and gives a grade from A to F. Its manual names metadata, versions, `Cflags`, `Libs` and `Requires` and says nothing about building a program. Debian's `adequate` runs `pkg-config --exists`. Some projects have scripts of their own that ask for the version and the flags.
+- I found no maintained tool that compiles the headers and links a program with the files that a library installs. A file can be fine to read and name a library that is not there, so this is the part that was missing.
+
+The search was four web searches on 31 December 2026, not a survey.
+
+Decisions:
+
+- The library stays where it was installed. A full prefix in the file is normal. The moved library is tried once more with `--define-prefix`, and what still names the old folder is a note.
+- The compiler gets what pkg-config prints, as in a Makefile, and not CMake's `pkg_check_modules`. That one looks for the libraries itself and could hide a wrong `-L`.
+- A header that fails is a finding only if it works with the flags of the CMake target that has the same library file. Without such a target, the macros, the standard and the outside folders of the author's build are tried, but only if there is one `.pc` file. Else nobody knows whose header it is.
+- A newer C++ standard is a note, because a `.pc` file has no usual place for it.
+- If only a static library is installed: first without `--static`. If only `--static` works, that is a note, because it is the documented way. If `--static` fails too, it is a finding, but only if a library is found that helps or the CMake target links.
+- Every object of the static library is linked. If two libraries have the same function, it is done without that.
+- A C library is linked to a C program too, because g++ adds libm.
+- Options such as `-o`, `-fplugin` or `-Wl,-Map=` are never passed on. A program that checks a file must not write where that file says.
+- Not with Visual Studio's compiler. The flags are written for GCC and Clang.
+
+The audit, with the code of 3.0.0:
+
+- Tests on Linux: 487 with GCC 13, 489 with GCC 14, 485 with Clang 18, and 487 with the address and undefined behaviour sanitizers. The 40 new ones also with CMake 3.20 and 4.1, and with pkgconf 3.0 and the older pkg-config 0.29 in place of pkgconf 1.8.
+- Windows and macOS: run 47 failed. `pkgconfig.cpp` did not compile on Windows, and two tests expected that a C program lacks `cos`, which is so only on Linux. Run 48 is green, with 189 tests with MinGW and pkgconf 3.0, 33 with Visual Studio's project files and all with macOS. The 40 new tests are left out with Visual Studio's compiler, and the two about `cos` everywhere but on Linux.
+- `packages.py`: 264 packages for pkg-config, with the answers written down before the first run. The first rounds showed mistakes in the program: a version without a number, a name in `Requires` that is nearly that of another file of the library, a library in `Libs.private` that is not there, a note about a file that only names others, a plugin taken for a library, `@@` left in the text, and headers in an inner folder without a CMake target. Each is fixed. After the last change came two rounds of 20 new packages each, `r` and `s`, without a mistake. Eight answers were wrong themselves, see the top of the script.
+- By hand: a temporary folder or a prefix with a space in its path gave wrong findings for every library, because files for pkg-config do not escape it. Now there is no result, with the reason.
+- `strange.py` has 12 packages more, for example 3 GB of zeros, a variable that needs itself, and 60 variables that double each other. With an account that is not root all are as expected, and the old 28 too.
+- `damaged.cpp` with seeds 3012028 and 3012029: 39000 damaged files, no error.
+- `harmless.py`: 31 runs on Linux with nine projects, 18 of them stopped halfway, and the same script on macOS, MinGW and Visual Studio in run 48. Everything was the same. One project asks in its `.pc` file for `-o` and `-Wl,-Map=` in the source folder, and nothing was written there.
+- With `--pkg-config-only` the program and what it starts opened no socket on Linux, and the only new program is `pkg-config`.
+
+Not tried: real libraries. The rule for 3.0.0 asks for that before a release, so this version is ready and not released. Nobody knows how often these findings are wrong or unwanted there.
+
 ## Next
 
-3.0.0: programs that find the library with pkg-config. A first look on 31 December 2026: `pkg-config --validate` reads the syntax, and projects that care have scripts of their own that ask for the version and the flags. The issue trackers of libraries show the same mistakes for years: paths such as `${prefix}//usr/lib` when an absolute folder is given, names in `@...@` that were not filled in, a static library whose needs are only in `Libs.private`, and a wrong prefix after `cmake --install --prefix`. No tool was found that builds a program with every installed `.pc` file. Before starting, look once more, and decide what counts if only a static library is installed.
-
+The trial of `--pkg-config` on real projects. If it shows false alarms, the rules change first. Then the release of 3.0.0 and the new version in rsConsumer-example.
 ## Build and layout
 
 C++20 and CMake, no third-party libraries. Separate files for running processes, reading exported CMake files, generating consumers, scanning paths and headers, and printing results. A composite GitHub Action builds the tool and runs `check`. License GPL-3.0-or-later, with a NOTICE file that keeps the Revengesuzuki name.
@@ -511,8 +547,8 @@ Linux comes first. macOS and Windows are listed as supported only after a real r
 
 | Until | Work |
 |---|---|
-| 31 December 2026 | 0.3.19, 1.0.0 and 2.0.0 |
-| 7 January 2027, 00:00 | 3.0.0, if it passes its tests. No test is left out for the date |
+| 31 December 2026 | 0.3.19, 1.0.0 and 2.0.0. 3.0.0 is written and not released |
+| 7 January 2027, 00:00 | 3.0.0, if the trial on real projects goes well. No test is left out for the date |
 
 The first version is good enough when it finds the 7 usability and path problems from the trial again, reports no false alarm at exit code 1 on the 60 clean projects, and does the same on the second sample after a hand check.
 
