@@ -101,7 +101,8 @@ jobs:
       # The runner has none that starts without a shell.
       - name: pkgconf for MinGW
         if: matrix.part == 'windows-other' && !cancelled()
-        run: python -m pip install --only-binary :all: pkgconf==3.0.7.post0
+        run: |
+          python -m pip install --only-binary pkgconf pkgconf==3.0.7.post0
 
       # Only what depends on the compiler, the linker or the names of files.
       - name: Tests with MinGW
