@@ -167,6 +167,15 @@ foreach(name IN ITEMS ${some_systems}
     subproject_program_breaks subproject_standard subproject_macro subproject_does_not_configure
     subproject_does_not_build subproject_no_library subproject_writes subproject_c_library subproject_header_not_alone
     subproject_bundled subproject_shared_and_static subproject_with_prefix_option
+    previous_healthy previous_and_installed previous_target_renamed previous_target_kept previous_header_moved
+    previous_private_header previous_header_not_alone previous_header_breaks previous_header_broken_before
+    previous_target_breaks previous_version_refused previous_version_always_refused previous_version_file_gone
+    previous_version_lower previous_new_major previous_new_major_nothing_lost previous_new_major_accepts
+    previous_zero_version previous_package_renamed previous_package_breaks previous_component
+    previous_component_kept previous_components_not_read previous_target_of_a_component previous_variable
+    previous_function previous_dependency previous_standard previous_private_target previous_pc_file
+    previous_does_not_build previous_did_not_work previous_not_a_folder previous_nothing_there
+    previous_only_alone previous_and_subproject previous_relative_dependency previous_variables previous_variables_gone previous_dependency_not_here previous_inside_the_source previous_installed
     options c_compiler_missing short_timeout unknown_generator keep
     headers_alone prefix_mode prefix_with_space source_untouched)
   add_test(NAME case.${name} COMMAND cases $<TARGET_FILE:rsconsumer> ${name})

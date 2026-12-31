@@ -1903,6 +1903,103 @@ std::map<std::string, Case> cases() {
   c["subproject_shared_and_static"] = {toy_with(sub_lib("set(CMAKE_WINDOWS_EXPORT_ALL_SYMBOLS ON)\n", replace_all(kStatic, " STATIC", "") + alias)), 0, {"== static build ==", "== shared build ==", kOther}, {"Findings"}, {as_part, "--shared-and-static"}, {}};
   c["subproject_with_prefix_option"] = {toy(), 2, {"--package"}, {}, {"--subproject-only", "--package", "toy"}, {}};
 
+  // The previous version next to the source, and what its consumers lose.
+  {
+  const std::string kSince = "== compared with the previous version ==";
+  const std::vector<std::string> since{"--previous", "@SOURCE@/../before", "--previous-only"}, since_too{"--previous", "@SOURCE@/../before"};
+  auto compared = [&](Files now, const Files& before) {
+    for (const auto& [name, text] : before) now["../before/" + name] = text;
+    return now;
+  };
+  // rule is the COMPATIBILITY of the version file, body the CMakeLists.txt between project() and the package.
+  auto release = [&](const std::string& version, const std::string& rule, const Files& changes = {}, const std::string& body = "", const std::string& after = "") {
+    Files f = toy_with(changes);
+    f["CMakeLists.txt"] = "cmake_minimum_required(VERSION 3.20)\nproject(toy VERSION " + version + " LANGUAGES CXX)\n" + (body.empty() ? kStatic : body) + kInstall + kInstallConfig +
+                          "include(CMakePackageConfigHelpers)\nwrite_basic_package_version_file(${CMAKE_BINARY_DIR}/toyConfigVersion.cmake COMPATIBILITY " + rule + ")\n"
+                          "install(FILES ${CMAKE_BINARY_DIR}/toyConfigVersion.cmake DESTINATION lib/cmake/toy)\n" + after;
+    return f;
+  };
+  const std::string major = "SameMajorVersion";
+  const Files first = release("1.2.0", major);
+  const std::string kCore = replace_all(replace_all(replace_all(kStatic, "add_library(toy", "add_library(core"), "include_directories(toy", "include_directories(core"), "TARGETS toy", "TARGETS core");
+  const std::string shim = kConfig + "add_library(toy::toy INTERFACE IMPORTED)\nset_target_properties(toy::toy PROPERTIES INTERFACE_LINK_LIBRARIES toy::core)\n";
+
+  c["previous_healthy"] = {compared(release("1.3.0", major, {{"include/toy/more.h", "#pragma once\n"}}), first), 0,
+                           {kSince, "toy: 1.2.0 before, 1.3.0 now", "built a consumer for toy::toy", "Still there: 1 target of the previous version."}, {"Findings", "Notes", "Not checked"}, since, {}};
+  c["previous_and_installed"] = {compared(release("1.3.0", major, {{"include/toy/toy.h", "#pragma once\nint toy();\n"}, {"include/toy/part.h", ""}}), first), 1,
+                                 {"== installed build ==", "Nothing found in 1 target.", kSince, "[lost-header] #include <toy/part.h>"}, {}, since_too, {}};
+  c["previous_target_renamed"] = {compared(release("1.3.0", major, {}, kCore), first), 1,
+                                  {"[lost-target] toy::toy", "toy::core", "NO consumer builds for toy::toy"}, {}, since, {}};
+  c["previous_target_kept"] = {compared(release("1.3.0", major, {{"toyConfig.cmake", shim}}, kCore), first), 0, {"built a consumer for toy::toy"}, {"Findings", "Notes"}, since, {}};
+  c["previous_header_moved"] = {compared(release("1.3.0", major, {{"include/toy/part.h", ""}, {"include/toy/inner/part.h", "#pragma once\nstruct Part {};\n"}, {"include/toy/toy.h", "#pragma once\n#include \"inner/part.h\"\nint toy();\n"}}), first), 1,
+                                {"[lost-header] #include <toy/part.h>", "<prefix>/include/toy/inner/part.h"}, {}, since, {}};
+  c["previous_private_header"] = {compared(release("1.3.0", major), release("1.2.0", major, {{"include/toy/detail/x.h", "#pragma once\n"}})), 0, {"Still there"}, {"Findings", "Notes"}, since, {}};
+  c["previous_header_not_alone"] = {compared(release("1.3.0", major), release("1.2.0", major, {{"include/toy/x.h", "#ifndef TOY\n#error only from toy.h\n#endif\n"}})), 0, {"Notes", "[lost-header] #include <toy/x.h>"}, {"Findings"}, since, {}};
+  c["previous_header_breaks"] = {compared(release("1.3.0", major, {{"include/toy/part.h", "#pragma once\nstruct Part { TOY_SIZE x; };\n"}, {"toy.cpp", "#define TOY_SIZE int\n#include <toy/toy.h>\nint toy() { return 1; }\n"}}), first), 1,
+                                 {"[header-breaks] #include <toy/part.h>", "TOY_SIZE", "and 1 more"}, {"[lost-header]"}, since, {}};
+  c["previous_header_broken_before"] = {compared(release("1.3.0", major, {{"include/toy/x.h", "nonsense\n"}}), release("1.2.0", major, {{"include/toy/x.h", "more nonsense\n"}})), 0, {}, {"Findings", "Notes"}, since, {}};
+  c["previous_target_breaks"] = {compared(release("1.3.0", major, {}, kStatic + "target_link_libraries(toy INTERFACE rsconsumer_no_such_library)\n"), first), 1,
+                                 {"[target-breaks] toy::toy", "NO consumer builds for toy::toy"}, {"[lost-target]"}, since, {}};
+  c["previous_version_refused"] = {compared(release("1.3.0", "ExactVersion"), first), 1, {"[lost-version] find_package(toy 1.2.0)", "1.3.0"}, {}, since, {}};
+  c["previous_version_always_refused"] = {compared(release("1.3.0", "SameMinorVersion"), release("1.2.0", "SameMinorVersion")), 0, {"Notes", "[lost-version] find_package(toy 1.2.0)"}, {"Findings"}, since, {}};
+  c["previous_version_file_gone"] = {compared(toy(), first), 1, {"[lost-version] find_package(toy 1.2.0)", "no version file"}, {}, since, {}};
+  c["previous_version_lower"] = {compared(release("1.1.0", major), first), 1, {"[lost-version]", "lower"}, {}, since, {}};
+  c["previous_new_major"] = {compared(release("2.0.0", major, {}, kCore), first), 0, {"[new-major-version] toy", "[lost-target] toy::toy"}, {"Findings", "[lost-version]", "[accepts-old-version]"}, since, {}};
+  c["previous_new_major_nothing_lost"] = {compared(release("2.0.0", major), first), 0, {"Still there"}, {"Findings", "Notes"}, since, {}};
+  c["previous_new_major_accepts"] = {compared(release("2.0.0", "AnyNewerVersion", {}, kCore), first), 0, {"[accepts-old-version] find_package(toy 1.2.0)", "[lost-target] toy::toy"}, {"Findings"}, since, {}};
+  c["previous_zero_version"] = {compared(release("0.4.0", major, {}, kCore), release("0.3.0", major)), 0, {"[new-major-version]", "[lost-target]"}, {"Findings"}, since, {}};
+  Files other_name = release("1.3.0", major);
+  other_name["CMakeLists.txt"] = replace_all(other_name["CMakeLists.txt"], "toyConfig.cmake DESTINATION", "toyConfig.cmake RENAME toylibConfig.cmake DESTINATION");
+  c["previous_package_renamed"] = {compared(other_name, first), 1, {"[lost-package] find_package(toy)", "toylib"}, {}, since, {}};
+  c["previous_package_breaks"] = {compared(release("1.3.0", major, {{"toyConfig.cmake", "message(FATAL_ERROR \"set TOY_KIND\")\n"}}), first), 1, {"[package-breaks] find_package(toy)", "set TOY_KIND"}, {}, since, {}};
+  auto parts = [&](const std::string& names) {
+    return Files{{"toyConfig.cmake", "foreach(c IN LISTS toy_FIND_COMPONENTS)\n  if(NOT c MATCHES \"^(" + names + ")$\")\n    set(toy_FOUND 0)\n    set(toy_NOT_FOUND_MESSAGE \"no component ${c}\")\n    return()\n  endif()\nendforeach()\n"
+                  "set(toy_known " + replace_all(names, "|", " ") + ")\n" + kConfig}};
+  };
+  c["previous_component"] = {compared(release("1.3.0", major, parts("core")), release("1.2.0", major, parts("core|net"))), 1, {"[lost-component] find_package(toy COMPONENTS net)", "no component net"}, {"COMPONENTS core)"}, since, {}};
+  c["previous_component_kept"] = {compared(release("1.3.0", major, parts("core|net|more")), release("1.2.0", major, parts("core|net"))), 0, {}, {"Findings", "Notes"}, since, {}};
+  c["previous_components_not_read"] = {compared(release("1.3.0", major), release("1.2.0", major, {{"toyConfig.cmake", "set(toy_known ${toy_FIND_COMPONENTS})\n" + kConfig}})), 0, {}, {"Findings", "lost-component"}, since, {}};
+  Files net = release("1.2.0", major, {{"toyConfig.cmake", kConfig + "if(net IN_LIST toy_FIND_COMPONENTS)\n  add_library(toy::net INTERFACE IMPORTED)\nendif()\nforeach(c IN LISTS toy_FIND_COMPONENTS)\n  if(NOT c STREQUAL \"net\")\n    set(toy_FOUND 0)\n  endif()\nendforeach()\n"}}), no_net = net;
+  no_net["toyConfig.cmake"] = replace_all(no_net["toyConfig.cmake"], "add_library(toy::net ", "add_library(toy::web ");
+  no_net["CMakeLists.txt"] = replace_all(no_net["CMakeLists.txt"], "1.2.0", "1.3.0");
+  c["previous_target_of_a_component"] = {compared(no_net, net), 1, {"[lost-target] toy::net", "with the component net"}, {"toy::toy\n      was"}, since, {}};
+  c["previous_variable"] = {compared(release("1.3.0", major), release("1.2.0", major, {{"toyConfig.cmake", kConfig + "set(TOY_LIBRARIES toy::toy)\nset(TOY_EXTRA 1)\n"}})), 1, {"[lost-variable] TOY_LIBRARIES", "[lost-variable] TOY_EXTRA"}, {}, since, {}};
+  const std::string function = "function(toy_generate)\nendfunction()\nfunction(_toy_inner)\nendfunction()\n";
+  c["previous_function"] = {compared(release("1.3.0", major), release("1.2.0", major, {{"toyConfig.cmake", kConfig + function}})), 1, {"[lost-function] toy_generate()"}, {"_toy_inner"}, since, {}};
+  c["previous_dependency"] = {compared(release("1.3.0", major, {{"toyConfig.cmake", "include(CMakeFindDependencyMacro)\nfind_dependency(Threads)\n" + kConfig}}), first), 0, {"[new-dependency] Threads"}, {"Findings"}, since, {}};
+  c["previous_standard"] = {compared(release("1.3.0", major, {}, kStatic + "target_compile_features(toy PUBLIC cxx_std_20)\n"), release("1.2.0", major, {}, kStatic + "target_compile_features(toy PUBLIC cxx_std_17)\n")), 0, {"[newer-standard] toy::toy", "C++20"}, {"Findings"}, since, {}};
+  c["previous_private_target"] = {compared(release("1.3.0", major), release("1.2.0", major, {{"part.cpp", "int part() { return 1; }\n"}}, kStatic + "add_library(part STATIC part.cpp)\ntarget_link_libraries(toy PRIVATE part)\ninstall(TARGETS part EXPORT toyTargets)\n")), 0,
+                                  {"Notes", "[lost-target] toy::part"}, {"Findings"}, since, {}};
+  const std::string pc = "file(WRITE ${CMAKE_BINARY_DIR}/toy.pc \"Name: toy\\nDescription: toy\\nVersion: 1\\n\")\ninstall(FILES ${CMAKE_BINARY_DIR}/toy.pc DESTINATION lib/pkgconfig)\n";
+  c["previous_pc_file"] = {compared(release("1.3.0", major), release("1.2.0", major, {}, "", pc)), 1, {"[lost-pc-file] toy.pc"}, {}, since, {}};
+  c["previous_does_not_build"] = {compared(release("1.3.0", major), release("1.2.0", major, {{"toy.cpp", "int toy( {\n"}})), 2, {"No result: the previous version: the library does not build"}, {}, since, {}};
+  c["previous_did_not_work"] = {compared(release("1.3.0", major), release("1.2.0", major, {{"toyConfig.cmake", "message(FATAL_ERROR \"no\")\n"}})), 2, {"[previous-version] find_package(toy)"}, {"Findings"}, since, {}};
+  c["previous_not_a_folder"] = {toy(), 2, {"is not a folder"}, {}, since, {}};
+  c["previous_nothing_there"] = {toy_with({{"../before/readme.txt", "\n"}}), 2, {"neither a CMakeLists.txt nor an installed CMake package"}, {}, since, {}};
+  c["previous_only_alone"] = {toy(), 2, {"--previous-only needs --previous"}, {}, {"--previous-only"}, {}};
+  c["previous_and_subproject"] = {compared(release("1.3.0", major, {}, kStatic + alias), first), 0, {"== installed build ==", kOther, kSince}, {"Findings"}, {"--previous", "@SOURCE@/../before", "--subproject"}, {}};
+  c["previous_relative_dependency"] = {
+      compared(release("1.3.0", major, {{"deps/lib/cmake/ext/extConfig.cmake", "set(ext_OK 1)\n"}}, "find_package(ext REQUIRED)\n" + kStatic), release("1.2.0", major, {}, "find_package(ext REQUIRED)\n" + kStatic)), 0,
+      {"Still there"}, {"Findings"}, {"--previous", "@SOURCE@/../before", "--previous-only", "--", "-DCMAKE_PREFIX_PATH=deps"}, {}};
+  auto by_variables = [&](const std::string& version, const Files& changes) {
+    Files f = release(version, major, changes);
+    f["toyConfig.cmake"] = "get_filename_component(p \"${CMAKE_CURRENT_LIST_DIR}/../../..\" ABSOLUTE)\nset(TOY_INCLUDE_DIRS \"${p}/include\")\nfile(GLOB TOY_LIBRARIES \"${p}/lib/*toy*.*\")\n";
+    f["CMakeLists.txt"] = replace_all(replace_all(f["CMakeLists.txt"], " EXPORT toyTargets)", ")"), "install(EXPORT toyTargets NAMESPACE toy:: DESTINATION lib/cmake/toy)\n", "");
+    return f;
+  };
+  c["previous_variables"] = {compared(by_variables("1.3.0", {{"include/toy/part.h", ""}, {"include/toy/toy.h", "#pragma once\nint toy();\n"}}), by_variables("1.2.0", {})), 1,
+                             {"built a consumer for TOY_LIBRARIES", "[lost-header] #include <toy/part.h>", "1 finding."}, {}, since, {}};
+  c["previous_variables_gone"] = {compared(release("1.3.0", major), by_variables("1.2.0", {})), 1, {"[lost-variable] TOY_LIBRARIES", "[lost-variable] TOY_INCLUDE_DIRS"}, {"[lost-header]", "[target-breaks]"}, since, {}};
+  c["previous_dependency_not_here"] = {compared(release("1.3.0", major, {{"toyConfig.cmake", "find_package(NoSuchThing REQUIRED)\n" + kConfig}}), first), 2, {"[dependency-not-here] find_package(toy)", "NoSuchThing"}, {"Findings"}, since, {}};
+  // In a workflow both are below the same folder. What the old one says about its
+  // files is not about the new ones.
+  Files inside = release("1.3.0", major, {{"include/toy/part.h", ""}, {"include/toy/toy.h", "#pragma once\nint toy();\n"}});
+  for (const auto& [name, text] : first) inside["previous/" + name] = text;
+  inside["previous/README.md"] = "```cpp\n#include <toy/part.h>\n```\n";
+  c["previous_inside_the_source"] = {inside, 1, {"Nothing found in 1 target.", "[lost-header] #include <toy/part.h>"}, {"[documented-header]", "Notes"}, {"--previous", "@SOURCE@/previous"}, {}};
+  // A folder that only has the installed files, see run_case().
+  c["previous_installed"] = {compared(release("1.3.0", major, {{"include/toy/part.h", ""}, {"include/toy/toy.h", "#pragma once\nint toy();\n"}}), first), 1, {}, {}, {}, {}};
+  }
   return c;
 }
 
@@ -1937,7 +2034,7 @@ static int run_case(int argc, char** argv) {
   // A stray DESTDIR must not redirect the install.
   set_env("DESTDIR", (dir / "destdir").generic_string());
   if (name == "package_registry") set_env("HOME", (dir / "home").string());
-  for (const auto& [file, text] : c.files) write_file(src / file, text);
+  for (const auto& [file, text] : c.files) write_file((src / file).lexically_normal(), text);
   const auto writable = fs::status(src / "toy.cpp").permissions();
   if (name == "healthy") fs::permissions(src / "toy.cpp", fs::perms::owner_read | fs::perms::group_read | fs::perms::others_read);
 
@@ -1979,6 +2076,26 @@ static int run_case(int argc, char** argv) {
       r = run({tool, "check", "--prefix", p.string(), "--", "-Dtoy_DIR=" + (p / ("lib/cmake/toy-" + version)).generic_string()}, dir, 200);
       if (r.code != 1 || !contains(r.output, "[package-broken] find_package(toy)")) return fail("broken version " + version, r.output);
     }
+  } else if (name == "previous_installed") {
+    // The old one was installed long ago, the new one may be installed too.
+    const fs::path before = dir / "installed before", now = dir / "installed now";
+    auto from = [&](const fs::path& source, const fs::path& p, const std::string& b) {
+      set_env("DESTDIR", "");
+      RunResult r = run({"cmake", "-S", source.string(), "-B", (dir / b).string(), "-DCMAKE_INSTALL_PREFIX=" + p.string(), "-DCMAKE_BUILD_TYPE=Release"}, dir, 100);
+      if (r.ok()) r = run({"cmake", "--build", (dir / b).string(), "--config", "Release"}, dir, 100);
+      if (r.ok()) r = run({"cmake", "--install", (dir / b).string(), "--config", "Release"}, dir, 100);
+      return r;
+    };
+    if (auto r = from(dir / "before", before, "b1"); !r.ok()) return fail("the previous version does not install", r.output);
+    if (auto r = from(src, now, "b2"); !r.ok()) return fail("the toy library does not install", r.output);
+    const size_t files = list_files(before).size() + list_files(now).size();
+    for (const auto& what : {std::vector<std::string>{"--prefix", now.string()}, {src.string()}}) {
+      args = {tool, "check", "--previous", before.string(), "--previous-only"};
+      args.insert(args.end(), what.begin(), what.end());
+      RunResult r = run(args, dir, 200);
+      if (r.code != 1 || !contains(r.output, "[lost-header] #include <toy/part.h>") || !contains(r.output, "1 finding.")) return fail("compared with an installed one", r.output);
+    }
+    if (list_files(before).size() + list_files(now).size() != files) return fail("an installed folder changed", "");
   } else if (name == "prefix_other_copy_named") {
     // The options or the environment name another copy of a package in the prefix.
     const std::string other = (src / "ext").generic_string();
