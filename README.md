@@ -89,7 +89,7 @@ To check a static and a shared build in one go, add `--shared-and-static`. It bu
 
 ```yaml
 - uses: actions/checkout@v5
-- uses: Revengesuzuki/rsConsumer@v3.0.0
+- uses: Revengesuzuki/rsConsumer@v3.0.1
   with:
     cmake-args: |
       -DTOY_INSTALL=ON
@@ -197,7 +197,7 @@ The others did not configure, build or install here, ran out of time, or needed 
 
 The first five samples showed four false alarms, and in two more projects a wrong finding stood next to real ones. The rules were changed each time and the table is from after that. The last two samples showed none. The table was made with version 0.3.0, always with a Release build.
 
-Version 0.3.1 fixes false alarms that the samples could not show, for example with `-DCMAKE_BUILD_TYPE=Debug`. It was compared with 0.3.0 on 36 well-known libraries. The output was the same for 34 of them. In the other two, a note about a header that has an installed namesake is gone. Ten of these libraries were also checked as Debug builds: 0.3.0 had wrong findings for all ten, 0.3.1 has one finding, and that one is real. Version 0.3.2 gave the same output as 0.3.1 in all 46 of these runs. Versions 0.3.3 to 0.3.18, and 3.0.0, which has the same rules, were tried on about 2000 small packages written for that purpose, and on no real library. So nobody has measured how often `version-refused`, `function-broken`, `needs-language`, `changes-consumer` and `second-find-package`, and the checks of programs and plugins, are wrong on real packages. Still, expect an occasional false alarm on a project with an unusual layout.
+Version 0.3.1 fixes false alarms that the samples could not show, for example with `-DCMAKE_BUILD_TYPE=Debug`. It was compared with 0.3.0 on 36 well-known libraries. The output was the same for 34 of them. In the other two, a note about a header that has an installed namesake is gone. Ten of these libraries were also checked as Debug builds: 0.3.0 had wrong findings for all ten, 0.3.1 has one finding, and that one is real. Version 0.3.2 gave the same output as 0.3.1 in all 46 of these runs. Versions 0.3.3 to 0.3.18, and 3.0.0 and 3.0.1, which have the same rules, were tried on about 2000 small packages written for that purpose, and on no real library. So nobody has measured how often `version-refused`, `function-broken`, `needs-language`, `changes-consumer` and `second-find-package`, and the checks of programs and plugins, are wrong on real packages. Still, expect an occasional false alarm on a project with an unusual layout.
 
 ### Systems
 

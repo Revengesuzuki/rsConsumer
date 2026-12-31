@@ -1,5 +1,14 @@
 # Changes
 
+## 3.0.1
+
+Please update if you use the GitHub Action. The program itself is the same as 3.0.0, and nobody who runs it without the action has to do anything.
+
+- The action built rsConsumer in the folder of the repository that called it. A file or link with the name `cmake` there stopped the build on Linux, and it is not ruled out that files of the repository could change the build in other ways. That matters most if you check pull requests from people you do not know. The action now builds in the runner's folder for temporary files.
+- `path` still starts in the folder of the repository, and later steps start where they did before.
+
+All versions with the action before this one are affected.
+
 ## 3.0.0
 
 The number was chosen so that all 20 projects of the owner have the same version. There was no 1.0 or 2.0, and nothing that worked with 0.3.18 has to be changed.
