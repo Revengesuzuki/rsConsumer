@@ -1361,8 +1361,10 @@ std::map<std::string, Case> cases() {
   application["CMakeLists.txt"] = replace_all(application["CMakeLists.txt"], "install(DIRECTORY include/ DESTINATION include)", "install(FILES include/toy/toy.h DESTINATION include/toy)");
   c["application_with_plugins_header_missing"] = {application, 1, {"[missing-header]", "part.h", "1 finding."}, {}, {}, {}};
   // The linker takes the .tbd file that is beside the library.
-  const std::string with_places = replace_all(dll, "EXPORT toyTargets", "EXPORT toyTargets ARCHIVE DESTINATION lib LIBRARY DESTINATION lib");
-  c["healthy_text_stub"] = {with_code(with_places + "set_target_properties(toy PROPERTIES ENABLE_EXPORTS ON)\n", ""), 0, {"Nothing found in 1 target."}, {"Findings", "Notes"}, {}, {}};
+  const std::string stub = "set_target_properties(toy PROPERTIES ENABLE_EXPORTS ON)\n";
+  c["healthy_text_stub"] = {with_code(replace_all(dll, "install(", stub + "install("), ""), 0, {"Nothing found in 1 target."}, {"Findings", "Notes"}, {}, {}};
+  // install() looks at the property, so this is too late and the .tbd file stays behind.
+  c["text_stub_too_late"] = {with_code(dll + stub, ""), 1, {"[target-broken] target toy::toy", "IMPORTED_IMPLIB", "1 finding."}, {}, {}, {}};
   c["healthy_dylib_by_hand"] = {dll_by_hand("IMPORTED_LOCATION \"${root}/lib/libtoy.dylib\" IMPORTED_SONAME @rpath/libtoy.dylib"), 0, {"Nothing found in 1 target."}, {"Notes", "Not checked"}, {}, {}};
   c["dylib_misspelled"] = {dll_by_hand("IMPORTED_LOCATION \"${root}/lib/libtoyy.dylib\""), 1, {"[library-not-found] target toy::toy", "libtoyy.dylib", "1 finding."}, {}, {}, {}};
 

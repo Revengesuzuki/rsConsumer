@@ -32,7 +32,7 @@ endif()
 if(APPLE)
   list(APPEND some_systems healthy_framework healthy_framework_and_headers healthy_framework_headers_only_outside framework_without_headers
     healthy_plugin_bundle healthy_application healthy_application_with_plugins application_with_plugins_header_missing
-    healthy_text_stub healthy_dylib_by_hand dylib_misspelled)
+    healthy_text_stub text_stub_too_late healthy_dylib_by_hand dylib_misspelled)
 endif()
 if(CMAKE_GENERATOR MATCHES "Visual Studio")
   list(APPEND some_systems healthy_platform)
