@@ -41,7 +41,7 @@ The library compiled and installed without a warning, and rsConsumer exits with 
 
 Your source folder is only read. But the CMake files and install scripts of the library run on your machine with your rights, as in any build. Check only code that you would build anyway.
 
-rsConsumer itself starts `cmake` and your compiler, from the full paths in your `PATH` and never from the folder of the library. It installs nothing on your system and opens no network connection. It does not stop the library from doing so, for example with `FetchContent`.
+rsConsumer itself starts `cmake` and your compiler, from the full paths in your `PATH` and never from the folder of the library. It installs nothing on your system and opens no network connection. It does not stop the library from doing so, for example with `FetchContent`. Visual Studio's own programs keep a cache in `AppData\Local\Microsoft`, here as in every build with them.
 
 Everything is written to a folder called `rsconsumer-` and some letters in the folder for temporary files. It is removed at the end, also after Ctrl-C. With `--previous` there are two. If the program is killed by force, that folder stays and you can delete it. If the library enters its build folder in CMake's package registry, the entry is removed too, but not on Windows.
 
@@ -310,8 +310,8 @@ Version 0.3.1 fixes false alarms that the samples could not show, for example wi
 |---|---|
 | Linux, GCC 13, GCC 14 and Clang 18, CMake 3.20, 3.28 and 4.5 | The tests, and the samples above with GCC 13 and CMake 3.28 or 3.31 |
 | macOS 15, Apple Clang 17 | The tests |
-| Windows Server 2025, Visual Studio 2026 (MSVC 19.52) | The tests with Ninja, 28 of them also with Visual Studio's own project files |
-| Windows Server 2025, MinGW GCC 15 | 106 of the tests with Ninja, one healthy library with Makefiles |
+| Windows Server 2025, Visual Studio 2026 (MSVC 19.52) | The tests with Ninja, 33 of them also with Visual Studio's own project files |
+| Windows Server 2025, MinGW GCC 15 | 148 of the tests with Ninja, one healthy library with Makefiles |
 
 The GitHub Action was run on `ubuntu-24.04`, `macos-15` and `windows-2025`, on a healthy library and on one without its header. The repository [rsConsumer-example](https://github.com/Revengesuzuki/rsConsumer-example) does the same from outside, with the lines from above.
 
