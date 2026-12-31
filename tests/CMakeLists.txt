@@ -34,6 +34,18 @@ if(APPLE)
     healthy_plugin_bundle healthy_application healthy_application_with_plugins application_with_plugins_header_missing
     healthy_text_stub text_stub_too_late healthy_dylib_by_hand dylib_misspelled)
 endif()
+find_program(pkg_config NAMES pkg-config pkgconf)
+if(pkg_config AND NOT MSVC)
+  list(APPEND some_systems
+    pc_healthy pc_healthy_alone pc_healthy_shared pc_and_previous pc_none pc_not_installed
+    pc_wrong_folder pc_double_path pc_not_filled_in pc_copied pc_target_name pc_semicolons pc_unused_variable
+    pc_undefined_variable pc_no_cflags pc_inner_folder pc_other_name pc_no_library_folder pc_no_libs
+    pc_library_not_installed pc_undefined_symbols pc_private_library pc_macro pc_macro_alone pc_header_not_alone
+    pc_requires_missing pc_requires_own pc_no_name pc_version pc_fixed_prefix pc_fixed_prefix_allowed
+    pc_header_only pc_one_of_two pc_two pc_only_and_headers pc_c_library pc_c_library_private pc_odd_option pc_version_with_letter)
+else()
+  message(STATUS "The tests of --pkg-config are left out")
+endif()
 if(CMAKE_GENERATOR MATCHES "Visual Studio")
   list(APPEND some_systems healthy_platform)
 endif()

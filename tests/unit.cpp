@@ -7,6 +7,7 @@
 #include "cmake_files.h"
 #include "commands.h"
 #include "includes.h"
+#include "pkgconfig.h"
 #include "run.h"
 
 static int failures = 0;
@@ -234,6 +235,23 @@ int main() {
   CHECK(private_header("foo/_impl/x.h"));
   CHECK(!private_header("foo/details.h"));
   CHECK(third_party("_deps/eigen-src/Eigen/Core"));
+
+  const PcFile pc = parse_pc("# a comment\r\nprefix=/usr\r\nlibdir = ${prefix}/lib # more\nx=${late}\nlate=1\nLibs: -L${libdir} \\\n -ltoy\nVersion : 1.2\nCFLAGS: -I${pcfiledir}/x -DA=$${b}\n");
+  CHECK(pc.variables.at("prefix") == "/usr" && pc.variables.at("libdir") == "${prefix}/lib");
+  CHECK(pc.fields.at("libs") == "-L${libdir}   -ltoy" && pc.fields.at("version") == "1.2" && pc.fields.count("cflags"));
+  CHECK(pc.undefined == std::vector<std::string>{"late"});
+  CHECK(parse_pc("").fields.empty() && parse_pc("\\").fields.empty() && parse_pc("=\n:\n${\n").fields.empty());
+  const PcFlags f = read_pc_flags("-I/a\\ b -isystem /c -L /d -L/e -ltoy -l part -pthread /f/libx.a -framework Cocoa\n");
+  CHECK((f.include_dirs == std::vector<std::string>{"/a b", "/c"} && f.library_dirs == std::vector<std::string>{"/d", "/e"}));
+  CHECK((f.libraries == std::vector<std::string>{"toy", "part"} && f.all.size() == 13));
+  CHECK(read_pc_flags("-l").libraries.empty() && read_pc_flags("-I").include_dirs.empty() && read_pc_flags("\n").all.empty());
+  CHECK((read_pc_flags("pkgconf: warning: -x\n/usr/bin/pkgconf:6: Warning: y\n-la\n").all == std::vector<std::string>{"-la"}));
+  for (const char* bad : {"-o /x", "-I/a -fplugin=/x.so", "-Wl,-Map=/x", "-Wl,-z,now,-o,/x", "-Wl,--plugin,/x.so", "@/x", "-MF /x", "-Xlinker -o", "-B/x", "-specs=/x"}) CHECK(!unsafe_option(read_pc_flags(bad)).empty());
+  for (const char* good : {"-I/a -DX=1 -pthread -L/b -lb", "-Wl,-rpath,/x -Wl,-z,now -Wl,--as-needed -Wl,-framework,Cocoa", "-framework Cocoa -std=c++20 -fopenmp -mavx2", "-Wl,-Bsymbolic -Wl,--no-undefined -include /x.h"}) CHECK(unsafe_option(read_pc_flags(good)).empty());
+  CHECK(contains(left_unfilled("version", "@V@"), "@V@") && contains(left_unfilled("libs", "-la;-lb"), "semicolons"));
+  CHECK(contains(left_unfilled("libs", "-lA::b"), "target") && contains(left_unfilled("libs", "-l/usr/lib/liba.so"), "full path"));
+  CHECK(contains(left_unfilled("libs", "-L/x -l"), "without a name") && contains(left_unfilled("cflags", "$<1:x>"), "generator"));
+  CHECK(left_unfilled("libs", "-Wl,-rpath,@loader_path/../lib -ltoy").empty() && left_unfilled("description", "a@b.org; c@d.org a::b").empty());
 
 #ifndef _WIN32
   CHECK(run({"sh", "-c", "echo out; echo err >&2; exit 3"}, "/", 10).code == 3);

@@ -2000,6 +2000,88 @@ std::map<std::string, Case> cases() {
   // A folder that only has the installed files, see run_case().
   c["previous_installed"] = {compared(release("1.3.0", major, {{"include/toy/part.h", ""}, {"include/toy/toy.h", "#pragma once\nint toy();\n"}}), first), 1, {}, {}, {}, {}};
   }
+
+  // With pkg-config. toy.pc is made from toy.pc.in.
+  {
+  const std::vector<std::string> only{"--pkg-config-only"};
+  const std::string install_pc = "include(GNUInstallDirs)\nconfigure_file(toy.pc.in toy.pc @ONLY)\ninstall(FILES ${CMAKE_BINARY_DIR}/toy.pc DESTINATION lib/pkgconfig)\n";
+  const std::string top = "prefix=@CMAKE_INSTALL_PREFIX@\nlibdir=${prefix}/lib\nincludedir=${prefix}/include\nName: toy\nDescription: a toy\n";
+  const std::string good = top + "Version: @PROJECT_VERSION@\nCflags: -I${includedir}\nLibs: -L${libdir} -ltoy\n";
+  const std::string plain_install = "install(TARGETS toy EXPORT toyTargets LIBRARY DESTINATION lib ARCHIVE DESTINATION lib RUNTIME DESTINATION bin)\n";
+  const std::string library = replace_all(kStatic, "install(TARGETS toy EXPORT toyTargets)\n", plain_install);
+  auto with = [&](const std::string& text, const Files& changes = {}, const std::string& make = {}) {
+    Files f = toy_with({{"CMakeLists.txt", kHead + (make.empty() ? library : make) + kInstall + kInstallConfig + install_pc}, {"toy.pc.in", text}});
+    for (const auto& [name, t] : changes) f[name] = t;
+    return f;
+  };
+  // Without a CMake package.
+  auto bare = [&](Files f) {
+    f["CMakeLists.txt"] = replace_all(replace_all(replace_all(f["CMakeLists.txt"], kInstallConfig, ""), "install(EXPORT toyTargets NAMESPACE toy:: DESTINATION lib/cmake/toy)\n", ""), " EXPORT toyTargets", "");
+    return f;
+  };
+  const std::string shared = replace_all(library, " STATIC ", " SHARED ");
+
+  c["pc_healthy"] = {with(good), 0, {"== installed build ==", "== used with pkg-config ==", "built a consumer for toy.pc", "Nothing found in 1 .pc file."}, {"Findings", "Notes", "Not checked"}, {"--pkg-config"}, {}};
+  c["pc_healthy_alone"] = {bare(with(good)), 0, {"Nothing found in 1 .pc file."}, {"Findings", "Notes", "Not checked", "installed build"}, only, {}};
+  c["pc_healthy_shared"] = {with(good, {}, shared), 0, {"Nothing found in 1 .pc file."}, {"Findings", "Notes", "Not checked"}, only, {}};
+  c["pc_and_previous"] = {with(good, {{"../before/CMakeLists.txt", with(good)["CMakeLists.txt"]}, {"../before/toy.pc.in", good}, {"../before/toyConfig.cmake", kConfig}, {"../before/toy.cpp", toy()["toy.cpp"]},
+                                      {"../before/include/toy/toy.h", toy()["include/toy/toy.h"]}, {"../before/include/toy/part.h", "#pragma once\n"}}), 0,
+                          {"== used with pkg-config ==", "== compared with the previous version =="}, {"Findings"}, {"--pkg-config", "--previous", "@SOURCE@/../before"}, {}};
+  c["pc_none"] = {toy(), 2, {"the library installs no .pc file"}, {"Findings"}, only, {}};
+  Files forgotten = with(good);
+  forgotten["CMakeLists.txt"] = replace_all(forgotten["CMakeLists.txt"], install_pc, "");
+  c["pc_not_installed"] = {forgotten, 2, {"the library installs no .pc file. <source>/toy.pc.in was not installed"}, {}, only, {}};
+  Files moved = with(good);
+  moved["CMakeLists.txt"] = replace_all(moved["CMakeLists.txt"], "lib/pkgconfig", "lib/cmake/toy");
+  c["pc_wrong_folder"] = {moved, 1, {"[pc-wrong-folder] toy.pc", "<prefix>/lib/cmake/toy/toy.pc"}, {}, only, {}};
+  c["pc_double_path"] = {with("prefix=@CMAKE_INSTALL_PREFIX@\nlibdir=${prefix}/@CMAKE_INSTALL_FULL_LIBDIR@\nincludedir=${prefix}/@CMAKE_INSTALL_FULL_INCLUDEDIR@\nName: toy\nDescription: a toy\nVersion: 1.0\nCflags: -I${includedir}\nLibs: -L${libdir} -ltoy\n"), 1,
+                         {"[pc-wrong-path] toy.pc", "> -I<prefix>", "The library is in <prefix>/lib.", "2 findings."}, {"Notes"}, only, {}};
+  c["pc_not_filled_in"] = {with(top + "Version: @toy_VERSION_STRING@\nCflags: -I${includedir}\nLibs: -L${libdir} -ltoy @TOY_LIBS_@\n"), 1, {"[pc-version] toy.pc", "has no version"}, {}, only, {}};
+  Files copied = with(good);
+  copied["CMakeLists.txt"] = replace_all(copied["CMakeLists.txt"], "toy.pc @ONLY", "toy.pc COPYONLY");
+  c["pc_copied"] = {copied, 1, {"[pc-not-filled-in] toy.pc", "has @PROJECT_VERSION@ that nothing has filled in in Version.", "in the variable prefix."}, {"[pc-wrong-path]"}, only, {}};
+  c["pc_target_name"] = {with(good + "Requires: Threads::Threads\n"), 1, {"the name of a CMake target in Requires"}, {}, only, {}};
+  c["pc_semicolons"] = {with(top + "Version: 1.0\nCflags: -I${includedir}\nLibs: -L${libdir} -ltoy;-lm\n"), 1, {"a CMake list with semicolons in Libs"}, {}, only, {}};
+  c["pc_unused_variable"] = {with("odd=@CMAKE_INSTALL_PREFIX@;$<1:x>\n" + good), 0, {"Notes", "in the variable odd, which none of its fields needs"}, {"Findings"}, only, {}};
+  c["pc_undefined_variable"] = {with(replace_all(good, "libdir=${prefix}/lib", "libdir=${exec_prefix}/lib")), 1, {"uses ${exec_prefix}, and no line before that sets it"}, {}, only, {}};
+  c["pc_no_cflags"] = {with(replace_all(good, "Cflags: -I${includedir}\n", "")), 1, {"[pc-header] toy.pc", "gives no folder for headers", "none of the 2 headers"}, {}, only, {}};
+  c["pc_inner_folder"] = {with(replace_all(good, "Cflags: -I${includedir}", "Cflags: -I${includedir}/toy"), {{"include/toy/toy.h", "#pragma once\n#include <toy/part.h>\nint toy();\n"}}), 1, {"[pc-header] #include <toy.h>", "With the CMake target toy::toy it does, with -I<prefix>/include. Cflags lacks that."}, {}, only, {}};
+  c["pc_other_name"] = {with(good, {}, library + "set_target_properties(toy PROPERTIES OUTPUT_NAME toy-1)\n"), 1, {"[pc-library-not-found] -ltoy", "the installed file is <prefix>/lib/libtoy-1.a"}, {}, only, {}};
+  c["pc_no_library_folder"] = {with(replace_all(good, "-L${libdir} ", "")), 1, {"[pc-library-not-found] -ltoy", "gives no -L for that folder"}, {}, only, {}};
+  c["pc_no_libs"] = {with(replace_all(good, "Libs: -L${libdir} -ltoy\n", "")), 1, {"[pc-library-not-found] toy.pc", "does not name the installed library"}, {}, only, {}};
+  const std::string part = "add_library(part STATIC part.cpp)\n" + library + "target_link_libraries(toy PRIVATE part)\n";
+  const Files uses_part{{"part.cpp", "int part() { return 1; }\n"}, {"toy.cpp", "int part();\nint toy() { return part(); }\n"}};
+  c["pc_library_not_installed"] = {bare(with(good + "Libs.private: -lpart\n", uses_part, part)), 1, {"[pc-library-not-found] -lpart", "Your build makes that library, and it was not installed"}, {}, only, {}};
+  c["pc_undefined_symbols"] = {with(good, uses_part, part + "install(TARGETS part EXPORT toyTargets ARCHIVE DESTINATION lib)\n"), 1, {"[pc-undefined-symbols] toy.pc", "lacks part", "libpart.a would give that."}, {}, only, {}};
+  c["pc_private_library"] = {with(good + "Libs.private: -lpart\n", uses_part, part + "install(TARGETS part EXPORT toyTargets ARCHIVE DESTINATION lib)\n"), 0, {"Notes", "[pc-needs-static] toy.pc"}, {"Findings"}, only, {}};
+  c["pc_macro"] = {with(good, {{"include/toy/part.h", "#pragma once\n#ifndef TOY_STATIC\nint no = TOY_API;\n#endif\n"}}, library + "target_compile_definitions(toy PUBLIC TOY_STATIC)\n"), 1, {"[pc-header] #include <toy/part.h> and 1 more", "with -DTOY_STATIC. Cflags lacks that."}, {}, only, {}};
+  c["pc_macro_alone"] = {bare(with(good, {{"include/toy/part.h", "#pragma once\n#ifndef TOY_STATIC\nint no = TOY_API;\n#endif\n"}}, library + "target_compile_definitions(toy PUBLIC TOY_STATIC)\n")), 1, {"In your own build it does, with -DTOY_STATIC"}, {}, only, {}};
+  c["pc_header_not_alone"] = {with(good, {{"include/toy/part.h", "#pragma once\ninline Later later;\n"}, {"include/toy/toy.h", "#pragma once\nint toy();\n"}}), 0, {"Nothing found"}, {"Findings", "[pc-header]"}, only, {}};
+  c["pc_requires_missing"] = {with(good + "Requires: rs_no_such_module\n"), 2, {"[dependency-not-here] pkg-config --cflags --libs toy", "rs_no_such_module", "No .pc file could be tried"}, {"Findings"}, only, {}};
+  c["pc_requires_own"] = {with(good + "Requires: toy-part\n", {{"toy-part.pc.in", "Name: x\n"}}), 1, {"[pc-broken]", "asks for toy-part. <source>/toy-part.pc.in was not installed."}, {}, only, {}};
+  c["pc_no_name"] = {with(replace_all(good, "Name: toy\n", "")), 1, {"[pc-broken]"}, {}, only, {}};
+  c["pc_version"] = {with(replace_all(good, "@PROJECT_VERSION@", "0.9")), 0, {"[pc-version] toy.pc", "says version 0.9, and project() in the CMakeLists.txt says 1.0"}, {"Findings"}, only, {}};
+  c["pc_version_with_letter"] = {with(replace_all(good, "@PROJECT_VERSION@", "v@PROJECT_VERSION@")), 1, {"[pc-version] toy.pc", "says version v1.0, and for pkg-config that is lower than 0"}, {}, only, {}};
+  c["pc_fixed_prefix"] = {with(replace_all(good, "-L${libdir} -ltoy", "@CMAKE_INSTALL_PREFIX@/lib/libtoy.a")), 0, {"[pc-fixed-prefix] toy.pc"}, {"Findings"}, only, {}};
+  c["pc_fixed_prefix_allowed"] = c["pc_fixed_prefix"];
+  c["pc_fixed_prefix_allowed"].expect = {"Nothing found"};
+  c["pc_fixed_prefix_allowed"].reject = {"Notes"};
+  c["pc_fixed_prefix_allowed"].args.push_back("--allow-fixed-prefix");
+  c["pc_header_only"] = {with(replace_all(good, "Libs: -L${libdir} -ltoy\n", ""), {}, "add_library(toy INTERFACE)\ntarget_include_directories(toy INTERFACE $<INSTALL_INTERFACE:include>)\ninstall(TARGETS toy EXPORT toyTargets)\n"), 0, {"Nothing found"}, {"Findings", "Notes", "Not checked"}, only, {}};
+  Files two = with(good);
+  two["CMakeLists.txt"] += "file(WRITE ${CMAKE_BINARY_DIR}/other.pc \"Name: other\\nDescription: other\\nVersion: 1\\nLibs: -lnothere_rs\\n\")\ninstall(FILES ${CMAKE_BINARY_DIR}/other.pc DESTINATION lib/pkgconfig)\n";
+  c["pc_one_of_two"] = {two, 0, {"Nothing found in 1 .pc file."}, {"other"}, {"--pkg-config-only", "--package", "toy"}, {}};
+  c["pc_two"] = {two, 0, {"built a consumer for toy.pc", "[dependency-not-here] -lnothere_rs"}, {"Findings"}, only, {}};
+  c["pc_only_and_headers"] = {with(good), 2, {"--pkg-config-only leaves that out"}, {}, {"--pkg-config-only", "--headers"}, {}};
+  c["pc_odd_option"] = {with(replace_all(good, "-I${includedir}", "-I${includedir} -o @CMAKE_SOURCE_DIR@/../../out.txt")), 2, {"[pc-odd-option] toy.pc", "gives consumers the option -o"}, {"Findings"}, only, [](const fs::path& s) { return !fs::exists(s / "../out.txt") && !fs::exists(s / "../../out.txt"); }};
+  c["pc_c_library"] = {{{"CMakeLists.txt", "cmake_minimum_required(VERSION 3.20)\nproject(toy VERSION 1.0 LANGUAGES C)\nadd_library(toy STATIC toy.c)\ntarget_include_directories(toy PRIVATE include)\ninstall(TARGETS toy ARCHIVE DESTINATION lib)\ninstall(DIRECTORY include/ DESTINATION include)\n" + install_pc},
+                         {"toy.pc.in", good}, {"toy.c", "#include <toy.h>\n#include <math.h>\ndouble toy(double x) { return cos(x) * pow(x, x); }\n"}, {"include/toy.h", "#pragma once\ndouble toy(double x);\n"}, {"toy.cpp", "\n"}}, 1,
+                        {"[pc-undefined-symbols] toy.pc", "A C program that uses it lacks cos", "-lm would give that."}, {}, only, {}};
+  c["pc_c_library_private"] = c["pc_c_library"];
+  c["pc_c_library_private"].files["toy.pc.in"] += "Libs.private: -lm\n";
+  c["pc_c_library_private"].exit_code = 0;
+  c["pc_c_library_private"].expect = {"[pc-needs-static] toy.pc"};
+  }
   return c;
 }
 
