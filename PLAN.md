@@ -305,6 +305,56 @@ The Windows tests have two jobs now, `windows-cl` and `windows-other`, and each 
 
 The runs on Windows and macOS, on 27 December, showed one mistake in the code and two in the tests. Visual Studio's linker writes `EXT_LIBRARY-NOTFOUND.lib`, and the rule for `-NOTFOUND` did not know that ending. GCC 15 takes C23, where `bool` needs no header, so that test has `wchar_t` now. And Apple's compiler had turned a `std::string` of a test into a number, so nothing was missing in the C program. After that all three jobs passed. The last change, in that one test, was run on macOS and Linux only.
 
+## State on 27 December 2026, version 0.3.16
+
+Written and tested on Linux in the branch `next-0.3.16`.
+
+Done: 112 small packages for the three subjects that 0.3.15 had left open. 46 for programs and plugins that need libraries or take plugins, 34 for version files that CMake's own function has not written, and 32 for languages and policies. The expected answer was written down before each first run. 0.3.16 gives another answer than 0.3.15 for 30 of them. 19 of these had a mistake that a consumer runs into, and 0.3.15 ended with "Nothing found". 5 more had no result at all.
+
+- Programs and plugins: nobody links to them, so the linker never looks at what they need. Now the program reads that from the ELF files itself, on Linux, and searches where the system would: the RPATH, the folders of the system, and `lib` in the prefix, because a system that has the prefix in its search path finds that one.
+- Nothing is said if a library is in another folder and an installed file mentions `LD_LIBRARY_PATH`. The same goes for a plugin if a program or library of the package finds the library before.
+- A program with `ENABLE_EXPORTS` is a target if it gives an include folder or if headers are installed. The first try took each of them, and then a program that has it only for backtraces got `no-headers`.
+- Version files: the package is asked for the version that it names. If that is still `@PROJECT_VERSION@`, or none at all, it is the version of the CMake project. A version that is no number, such as `1.2-beta`, is not asked for.
+- Version files with the text of CMake's own function are not asked, to save time. Somebody who has edited such a file gets no finding.
+- Languages: a config file that enables a language without a compiler here was a false alarm. A package that needs C from a project with only C++ gets a note. If the library is a C library, it gets none.
+- Policies: no mistake found. `cmake_minimum_required()`, unknown policies and a `PUSH` without `POP` are all reported already.
+- Not noticed: a config file that changes `CMAKE_CXX_STANDARD` or `CMAKE_CXX_FLAGS` of its consumers.
+
+In 7 packages my expectation was wrong, or the package was not what I meant, and I corrected that. Among them are two languages without a compiler, where the answer is exit code 2 and not 0, because nothing could be tried.
+
+They were run with GCC 13, GCC 14 and Clang, as Release and Debug builds, with Makefiles, Ninja and Ninja Multi-Config, and with CMake 3.20, 3.28 and 4.5. The answers differ for four of them, because of the CMake version that the package asks for or because Clang has no OpenMP here. All tests passed on Linux with GCC 13, GCC 14 and Clang, and those about C also with `-std=gnu23`. For Windows the sources were only compiled, with a MinGW cross compiler.
+
+It was not released by itself. Everything is in 0.3.17.
+
+## State on 31 December 2026, version 0.3.17
+
+Released, together with everything from 0.3.16.
+
+Done: 52 small packages, 38 for packages that change settings of their consumers and 14 for version files at another place. The expected answer was written down before each first run. 0.3.16 gives another answer for 30 of them.
+
+- The project that enables only C++ now has settings too: C++23, and a folder of its own in `CMAKE_MODULE_PATH` and `CMAKE_PREFIX_PATH`. If the config file fails there, it is tried again without the settings, so a package that refuses C++23 gets no note.
+- `changes-consumer` is a note. The package works, and some do this on purpose.
+- Settings that the package puts back, or sets only if the project has not, are not reported. The same goes for a package that it looks for: the name of the setting has to be in one of its own CMake files.
+- A version file that was not installed counts even if it was only meant for the build folder, because `find_package(toy 1.0)` fails with the installed package.
+- The first try looked only at C++ and only in the folder of the config file. It missed `CMAKE_C_FLAGS`, a CMake file in another folder, a config file that asks for C++20 because that was the standard of the small project, and a version file that lies in the source folder.
+- Not noticed: a config file that sets C++23, and variables with names of the package or short names such as `VERSION`.
+
+After that, 47 more packages: 10 with two config files that load each other, 5 for a second `find_package`, 11 for functions, and 21 that turn the new rules round to find false alarms. The answers were written down before here too.
+
+- Two config files: no mistake found.
+- A second `find_package` fails if the config file makes its targets without asking whether they are there. The files that CMake exports do ask. This was a finding first. Then 25 of the tests failed, because their packages, most of them written as good examples, had the same mistake. So it has to be common, and a project that asks only once never sees it. It is a note now.
+- Functions are read and not called. The first try had four false alarms: a file that is `OPTIONAL`, a file that the function writes, a function that sets `CMAKE_CURRENT_LIST_DIR` itself, and a target of a package that the function looks for. All are gone.
+- Not noticed: a function that calls another one of the package with wrong arguments, and variables that are not visible where the function is called.
+- `function-broken` is a finding, because whoever calls the function gets an error. Nobody has measured how many real packages have it. If the sample is made, this is what to look at first.
+
+All tests passed on Linux: 366 with GCC 13, 368 with GCC 14, which also builds modules, and 364 with Clang. Those about C passed with `-std=gnu23` too, and the new ones with CMake 3.20 and 4.5. On macOS all tests passed too. On Windows the first run showed four that failed with Visual Studio's compiler, all with a program that takes plugins, and the examples were wrong: one exported a function that its header declares without `dllexport`, and one exported nothing, so there was no `.lib` file. In the second case `package-broken` was right. The MinGW tests, 66 of them, passed the first time, with the last change of 0.3.15 among them.
+
+Before the release the new code was gone through once more, with 15 packages. Two showed a false alarm of `function-broken`: a file that another function of the package writes, and a target in an `if` that asks for an option. Now only what a function does without a condition counts, except for the folder of the caller.
+
+The new code that reads ELF files got 3000 damaged files, built with the address and undefined behaviour sanitizers. No error.
+
+Not done: a trial of the new findings on real packages. It would be the sample under another name, and that waits for the owner.
+
 ## What 1.0.0 needs
 
 1.0.0 promises that the exit codes, the names of the findings, the inputs and outputs of the action and `format` 1 of the JSON file stay as they are.
@@ -328,7 +378,7 @@ As a small step before it, all 110 packages made for 0.3.12 were checked once mo
 
 Without the sample, the last release on 23 January is a 0.x version, and the README goes on saying that the newer versions were tried on no real library.
 
-Next: the sample, if the owner allows it. Until 20 January also more small packages, for places where few have been tried: libraries that install plugins or programs which need their own libraries, version files that are not written by CMake's own function, and packages that enable languages or set policies for their consumers. A run on Windows and macOS only before a release. From 21 January only checks and bug fixes.
+Next: the sample, if the owner allows it. Until 20 January also more small packages, for places where few have been tried: programs and plugins on macOS and Windows, and libraries that are built with a toolchain file or a preset. A run on Windows and macOS only before a release. From 21 January only checks and bug fixes.
 
 ## Build and layout
 

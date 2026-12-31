@@ -184,7 +184,9 @@ std::vector<PackageConfig> package_configs(const fs::path& prefix) {
     std::string f = p.filename().generic_string();
     for (std::string_view tail : {"-config.cmake", "Config.cmake"})
       if (f.size() > tail.size() && f.ends_with(tail)) {
-        out.push_back({f.substr(0, f.size() - tail.size()), p});
+        // toyVersionConfig.cmake is a version file with the words in the wrong order.
+        if (!lower(f).ends_with("version" + lower(tail)) || !has_word(cmake_code(read_file(p)), "PACKAGE_VERSION_COMPATIBLE"))
+          out.push_back({f.substr(0, f.size() - tail.size()), p});
         break;
       }
   }

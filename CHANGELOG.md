@@ -1,5 +1,39 @@
 # Changes
 
+## 0.3.17
+
+This version was tried on small packages written for that purpose, and on no real library. How often the new findings of 0.3.16 and 0.3.17 are wrong on real packages has not been measured.
+
+New:
+
+- The note `changes-consumer` if `find_package()` changes settings of the project that calls it: compiler flags, the C++ standard, the build type, folders for output, or definitions and options for every target. Also if `CMAKE_MODULE_PATH` or `CMAKE_PREFIX_PATH` loses what the project had in it.
+- The note `second-find-package` if `find_package(toy)` fails the second time in the same project, for example because the config file calls `add_library(toy::toy IMPORTED)` without `if(NOT TARGET toy::toy)`.
+- `function-broken` if a function or macro of the package names a file of yours that was not installed or a target that the package does not have. Also if it uses `CMAKE_CURRENT_LIST_DIR`, which is the folder of the caller there.
+
+Problems that were missed:
+
+- `version-refused` for a version file that was installed in another folder than the config file, or not at all.
+
+## 0.3.16
+
+Not released by itself. Its changes are in 0.3.17.
+
+New:
+
+- `version-refused` if `find_package(toy 1.2.3)` fails, although 1.2.3 is the version of the package. Only version files that CMake's own function has not written are asked. A file with a name that CMake ignores, such as `toyVersion.cmake`, is reported in the same way.
+- `library-not-found` and `fixed-prefix` for installed programs and plugins on Linux, if the system would not find a library of yours that they need.
+- A program with `ENABLE_EXPORTS` that installs headers is a target now. A small plugin is linked to it, and its headers are checked. Before, that was `no-targets` and exit code 2 if the package had nothing else.
+- The note `needs-language` for a package that works only if the project enables C, or that gives its consumers a C file to compile.
+
+False alarms that are gone:
+
+- `package-broken` if a config file enables a language for which there is no compiler on this machine. It is `dependency-not-here`.
+- `config-not-found` for a version file called `toyVersionConfig.cmake`. It is `version-refused`.
+
+Problems that were missed:
+
+- `target-broken` for an imported plugin whose file is not there.
+
 ## 0.3.15
 
 New:

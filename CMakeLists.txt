@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(rsConsumer VERSION 0.3.15 LANGUAGES CXX)
+project(rsConsumer VERSION 0.3.17 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -28,6 +28,7 @@ add_library(rsconsumer_core STATIC
   src/commands.cpp
   src/compiler.cpp
   src/consumer.cpp
+  src/elf_files.cpp
   src/forgotten.cpp
   src/header_files.cpp
   src/includes.cpp

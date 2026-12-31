@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <array>
 #include <set>
 
 #include "author.h"
@@ -15,6 +16,7 @@ struct ProbedTarget {
   std::vector<std::string> languages;  // that the linker has to know about, as CMake exports them
   std::vector<std::string> files;  // the library, one for each configuration
   std::vector<std::string> link_items;  // links without generator expressions, if a file is among them
+  bool takes_plugins = false;  // a program with ENABLE_EXPORTS, others can link to it
   std::vector<std::string> named_files;  // libraries of the prefix that links names by path, or with -L and -l
 };
 
@@ -22,6 +24,7 @@ struct Probe {
   RunResult run;
   bool found = false;       // the package was loaded from our prefix
   fs::path config;          // the file CMake took, below the prefix
+  std::string version;      // what its version file says, or "unknown"
   std::vector<ProbedTarget> targets;
   // Foo_INCLUDE_DIRS and the like, for old style packages, and their folders.
   std::vector<std::pair<std::string, std::vector<std::string>>> include_variables;
@@ -31,6 +34,15 @@ struct Probe {
 struct TargetBuild {
   RunResult run;
   std::vector<std::string> compile_command;  // empty if configure failed
+};
+
+// A project that has more of its own than the small ones.
+struct OtherProject {
+  RunResult run;
+  // Targets that give a C file to their consumers, and that file.
+  std::vector<std::pair<std::string, std::string>> sources;
+  // Settings of the project that find_package has changed: name, before and after.
+  std::vector<std::array<std::string, 3>> changes;
 };
 
 struct LookupBuild {
@@ -47,6 +59,11 @@ class ConsumerLab {
   // find_package only. With hint, Foo_DIR points straight at the config file.
   // With search, find_package looks there and not in the prefix.
   Probe probe(const PackageConfig& pkg, const std::vector<std::string>& names, bool hint, const fs::path& search = {});
+
+  // find_package in a project that enables only C++, unless with_c is true. With
+  // settings it also asks for a C++ standard and has folders of its own. With twice
+  // it ends with a second find_package.
+  OtherProject other_project(const PackageConfig& pkg, const std::vector<std::string>& targets, bool hint, bool with_c, bool settings, bool twice);
 
   // The commands CMake ran while it loaded the package: file and line.
   std::set<std::pair<std::string, int>> executed(const PackageConfig& pkg, bool hint);
