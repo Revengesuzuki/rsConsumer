@@ -31,6 +31,18 @@ static void long_output() {
   CHECK(contains(out, "\n[...]\n"));
 }
 
+// CMake would never run this, but the reader sees it.
+static void doubled_variable() {
+  const fs::path build = make_temp_folder(fs::temp_directory_path());
+  std::string text = "set(a 0123456789)\n";
+  for (int i = 0; i < 100; ++i) text += "set(a \"${a}${a}\")\n";
+  write_file(build / "cmake_install.cmake", text + "file(INSTALL DESTINATION \"${CMAKE_INSTALL_PREFIX}/lib\" TYPE FILE FILES x)\n");
+  CHECK(outside_destinations(build, "/prefix").empty());
+  write_file(build / "cmake_install.cmake", text + "file(INSTALL DESTINATION \"${CMAKE_INSTALL_PREFIX}/${a}\" TYPE FILE FILES x)\n");
+  CHECK(outside_destinations(build, "/prefix").size() == 1);
+  remove_folder(build);
+}
+
 int main() {
   using V = std::vector<std::string>;
 
@@ -242,6 +254,7 @@ int main() {
   CHECK(remove_folder(here) && !fs::exists(here));
 #endif
   long_output();
+  doubled_variable();
   CHECK(run({"no-such-program-here"}, fs::current_path(), 10).code == 127);
   CHECK(trim(run({"cmake", "-E", "echo", "a b", "c\"d\\"}, fs::current_path(), 20).output) == "a b c\"d\\");
   CHECK(run({"cmake", "-E", "false"}, fs::current_path(), 20).code == 1);
