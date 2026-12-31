@@ -13,7 +13,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   list(APPEND some_systems wrong_config_name)
 endif()
 if(NOT WIN32)
-  list(APPEND some_systems closed_pipe source_with_a_pipe healthy_makefiles prefix_by_link)
+  list(APPEND some_systems closed_pipe source_with_a_pipe package_registry healthy_makefiles prefix_by_link)
 endif()
 find_program(ninja ninja)
 if(ninja)
@@ -77,7 +77,7 @@ if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.28 AND ninja AND
   list(APPEND some_systems healthy_module_file_set module_file_set_needs_missing_header)
 endif()
 foreach(name IN ITEMS ${some_systems}
-    programs_in_current_folder link_to_a_folder_of_the_user
+    programs_in_current_folder odd_text_configure odd_text_package link_to_a_folder_of_the_user
     healthy healthy_static_dependency healthy_header_only healthy_components
     healthy_overwrites_dir healthy_install_code healthy_unreached_umbrella
     healthy_destdir healthy_separate_option healthy_debug healthy_no_build_type healthy_own_build_type
