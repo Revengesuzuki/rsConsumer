@@ -28,6 +28,12 @@ size_t utf8_length(std::string_view s, size_t i);
 // Every byte that is not part of a valid character becomes a question mark.
 std::string valid_utf8(std::string_view s);
 
+// Text of a library as it can be printed. GitHub would take a line for a command
+// if it starts with two colons, after blanks of any kind, or has ##[ in it. A
+// carriage return starts a new line there too, and a terminal obeys other
+// control characters.
+std::string printable(std::string_view s);
+
 // Visual Studio's compiler writes paths in the code page of the system, where a
 // letter such as U+011F turns into "g" or "?". True if written can be exact with
 // other characters in place of those outside of ASCII.

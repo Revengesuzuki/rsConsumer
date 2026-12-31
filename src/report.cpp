@@ -123,8 +123,7 @@ const char* level_name(Level l) {
 }
 
 std::string annotation(std::string s) {
-  s = replace_all(std::move(s), "%", "%25");
-  s = replace_all(std::move(s), "\r", "%0D");
+  s = replace_all(printable(s), "%", "%25");
   return replace_all(std::move(s), "\n", "%0A");
 }
 

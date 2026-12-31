@@ -96,7 +96,43 @@ std::string build_type(const Options& opt) {
   return type;
 }
 
-Workspace::Workspace(const Options& opt) : opt_(opt) {
+// The folders where CMake keeps the package registry of the user. On Windows it
+// is in the registry of the system, and nothing is looked at here.
+static std::vector<fs::path> registry_folders() {
+  std::vector<fs::path> found;
+#ifndef _WIN32
+  const fs::path home = get_env("HOME");
+  std::error_code ec;
+  if (!home.is_absolute()) return found;
+  for (const fs::path& p : {home / ".cmake", home / ".cmake/packages"})
+    if (fs::is_directory(p, ec)) found.push_back(p);
+  for (const auto& e : fs::directory_iterator(home / ".cmake/packages", ec))
+    if (!e.is_symlink(ec) && e.is_directory(ec)) found.push_back(e.path());
+#endif
+  return found;
+}
+
+// A project can ask CMake to write its build folder down in the home folder of
+// the user. That folder is gone soon, so the entry goes too. Entries for other
+// folders stay.
+void Workspace::forget_registration() const {
+  const auto folders = registry_folders();
+  std::error_code ec;
+  for (size_t i = 2; i < folders.size(); ++i) {
+    std::vector<fs::path> ours;
+    for (const auto& e : fs::directory_iterator(folders[i], ec)) {
+      if (e.is_symlink(ec) || !e.is_regular_file(ec) || e.file_size(ec) > 10000) continue;
+      const auto lines = split_lines(read_file(e.path()));
+      if (!lines.empty() && fs::path(lines[0]).is_absolute() && is_inside(lines[0], root_)) ours.push_back(e.path());
+    }
+    for (const auto& p : ours) fs::remove(p, ec);
+  }
+  // Only what is empty and was not there before. remove() keeps the others.
+  for (auto p = folders.rbegin(); p != folders.rend(); ++p)
+    if (std::find(had_registry_.begin(), had_registry_.end(), *p) == had_registry_.end()) fs::remove(*p, ec);
+}
+
+Workspace::Workspace(const Options& opt) : opt_(opt), had_registry_(registry_folders()) {
   fs::path tmp = real_path(fs::temp_directory_path());
   if (!opt.source.empty() && is_inside(tmp, real_path(opt.source)))
     throw CheckStopped("the temporary folder " + tmp.generic_string() +
@@ -131,6 +167,7 @@ Workspace::~Workspace() {
     std::cerr << "rsconsumer: kept " << root_.generic_string() << "\n";
     return;
   }
+  if (own_) forget_registration();
   if (!remove_folder(root_)) std::cerr << "rsconsumer: could not remove " << root_.generic_string() << "\n";
 }
 

@@ -170,12 +170,14 @@ int main(int argc, char** argv) {
     Output output;
     Options opt = parse(args, output);
     auto reports = check(opt);
+    std::ostringstream text;
     for (const auto& r : reports) {
       if (!r.stopped.empty() && r.build.empty())
-        std::cerr << "rsconsumer: " << r.stopped << "\n";
+        std::cerr << printable("rsconsumer: " + r.stopped + "\n");
       else
-        print_report(std::cout, r);
+        print_report(text, r);
     }
+    std::cout << printable(text.str());
     std::cout.flush();
     if (interrupted()) return 130;
     if (output.annotations) print_annotations(std::cout, reports);
@@ -186,7 +188,7 @@ int main(int argc, char** argv) {
     }
     return exit_code(reports);
   } catch (const std::exception& e) {
-    std::cerr << "rsconsumer: " << e.what() << "\n";
+    std::cerr << printable("rsconsumer: " + std::string(e.what()) + "\n");
     return interrupted() ? 130 : 2;
   }
 }
