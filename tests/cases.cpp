@@ -1257,12 +1257,14 @@ std::map<std::string, Case> cases() {
   // The program that loads the plugin has loaded the library before it.
   c["healthy_plugin_of_a_program"] = {needs_helper(tool_with_helper + plugin + in_folder + rpath("tool", "$ORIGIN/../lib/toy")), 0, {"Nothing found in 1 target."}, {"Notes", "Not checked"}, {}, {}};
 
-  // A program that takes plugins: they link to it and include its headers.
+  // A program that takes plugins: they link to it and include its headers. Visual
+  // Studio's linker makes no .lib file for a program that exports nothing.
+  const std::string exported = "#ifdef _WIN32\n__declspec(dllexport) int toy_exported() { return 2; }\n#endif\n";
   auto host = [&](const std::string& code) {
     return toy_with({{"CMakeLists.txt", kHead + "add_executable(toy toy.cpp)\nset_target_properties(toy PROPERTIES ENABLE_EXPORTS ON)\n" +
                                             replace_all(replace_all(kStatic, "add_library(toy STATIC toy.cpp)\n", ""), "install(TARGETS toy EXPORT toyTargets)",
                                                         "install(TARGETS toy EXPORT toyTargets RUNTIME DESTINATION bin ARCHIVE DESTINATION lib)") + code + kInstall + kInstallConfig},
-                     {"toy.cpp", "#include <toy/toy.h>\n#ifdef _WIN32\n__declspec(dllexport)\n#endif\nint toy() { return 1; }\nint main() { return 0; }\n"}});
+                     {"toy.cpp", "#include <toy/toy.h>\n" + exported + "int toy() { return 1; }\nint main() { return 0; }\n"}});
   };
   c["healthy_program_with_plugins"] = {host(""), 0, {"built a consumer for toy::toy", "Nothing found in 1 target."}, {"Notes", "Not checked"}, {}, {}};
   c["program_with_plugins_forgets"] = {host("find_package(Threads REQUIRED)\ntarget_link_libraries(toy PUBLIC Threads::Threads)\n"), 1,
@@ -1273,7 +1275,7 @@ std::map<std::string, Case> cases() {
   // Only for the names in a backtrace, so nobody links to it.
   c["program_with_exports_only"] = {toy_with({{"CMakeLists.txt", kHead + "add_executable(toy toy.cpp)\nset_target_properties(toy PROPERTIES ENABLE_EXPORTS ON)\n"
                                                 "install(TARGETS toy EXPORT toyTargets RUNTIME DESTINATION bin ARCHIVE DESTINATION lib)\n" + replace_all(kInstall, "install(DIRECTORY include/ DESTINATION include)\n", "") + kInstallConfig},
-                                              {"toy.cpp", "#include \"include/toy/toy.h\"\nint toy() { return 0; }\nint main() { return toy(); }\n"}}),
+                                              {"toy.cpp", "#include \"include/toy/toy.h\"\n" + exported + "int toy() { return 0; }\nint main() { return toy(); }\n"}}),
                                     2, {"[no-targets] package toy"}, {"Findings"}, {}, {}};
   c["plugin_not_there"] = {toy_with({{"toyConfig.cmake", kConfig + "add_library(toy::plug MODULE IMPORTED)\nset_target_properties(toy::plug PROPERTIES IMPORTED_LOCATION \"${CMAKE_CURRENT_LIST_DIR}/plug.so\")\n"}}), 1,
                            {"[target-broken] target toy::plug", "is a plugin, and its file is not there", "1 finding."}, {}, {}, {}};
