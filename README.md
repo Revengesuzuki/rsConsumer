@@ -1,6 +1,6 @@
 <picture><source media="(prefers-color-scheme: light)" srcset="docs/images/art/banner-light.webp"><img width="100%" src="docs/images/art/banner-dark.webp" alt="rsConsumer. A tin labelled lib. Its ring pull has broken off."></picture>
 
-rsConsumer is for authors of C++ libraries that install a CMake package. It installs your library in a temporary folder, plays the part of the first person who calls `find_package`, and shows what goes wrong for them. It can do the same for people who add your source with `FetchContent` or `add_subdirectory`, and show what the users of your last release would lose with the next one. You do not have to change the library or write a test project.
+rsConsumer is for authors of C++ libraries that install a CMake package. It installs your library in a temporary folder, plays the part of the first person who calls `find_package`, and shows what goes wrong for them. It can do the same for people who find it with pkg-config or add your source with `FetchContent` or `add_subdirectory`, and show what the users of your last release would lose with the next one. You do not have to change the library or write a test project.
 
 Try it on Linux or macOS, with the path of your library at the end:
 
@@ -41,7 +41,7 @@ The library compiled and installed without a warning, and rsConsumer exits with 
 
 Your source folder is only read. But the CMake files and install scripts of the library run on your machine with your rights, as in any build. Check only code that you would build anyway.
 
-rsConsumer itself starts `cmake` and your compiler, from the full paths in your `PATH` and never from the folder of the library. It installs nothing on your system and opens no network connection. It does not stop the library from doing so, for example with `FetchContent`. Visual Studio's own programs keep a cache in `AppData\Local\Microsoft`, here as in every build with them.
+rsConsumer itself starts `cmake`, your compiler and with `--pkg-config` that program, from the full paths in your `PATH` and never from the folder of the library. It installs nothing on your system and opens no network connection. It does not stop the library from doing so, for example with `FetchContent`. Visual Studio's own programs keep a cache in `AppData\Local\Microsoft`, here as in every build with them.
 
 Everything is written to a folder called `rsconsumer-` and some letters in the folder for temporary files. It is removed at the end, also after Ctrl-C. With `--previous` there are two. If the program is killed by force, that folder stays and you can delete it. If the library enters its build folder in CMake's package registry, the entry is removed too, but not on Windows.
 
@@ -106,6 +106,35 @@ Findings
 
 `--subproject-only` leaves out the installed library, for example if yours has no install rules. The libraries that are tried are those with an alias and those that `install(TARGETS)` names. If there are none, it is every library outside of folders such as `tests` and `third_party`.
 
+### When others use pkg-config
+
+Makefiles, Autotools and Meson ask pkg-config for your library. They read `toy.pc` and never see the CMake package, so a mistake there does not show up in any CMake test. To try that file too, add `--pkg-config`:
+
+```sh
+rsconsumer check path/to/library --pkg-config
+```
+
+pkg-config is asked for the flags of every installed `.pc` file. With these flags, up to 25 of its headers are compiled and a program is linked to the library, with every object of a static one. For a file that puts `${prefix}/` before a full path, and forgets a library, this comes out:
+
+```console
+== used with pkg-config ==
+NO consumer builds for toy.pc
+
+Findings
+  [pc-wrong-path] toy.pc
+      names a folder for headers that is not there. No header of the library is found.
+      > -I<prefix><prefix>/include
+  [pc-undefined-symbols] toy.pc
+      A program that uses it lacks zlibCompileFlags, also with --static. With the CMake target toy::toy it builds, and that links to ZLIB::ZLIB.
+[...]
+```
+
+If a header fails, the same is tried with the flags of the CMake target for that library, or with those of your own build. It is a finding only if it works there.
+
+`--pkg-config-only` leaves out the CMake package, for a library that has none. You need pkg-config or pkgconf, and GCC or Clang. If the variable `PKG_CONFIG` names a program, that one is used. Dependencies are looked for in `PKG_CONFIG_PATH` and `CMAKE_PREFIX_PATH`.
+
+With only a static library, a consumer may need `pkg-config --static`. That is how pkg-config is meant to work, so it is a note. It is a finding if the program does not link with `--static` either.
+
 ### Before a new release
 
 Give it the version that people have now, and it shows what breaks for them:
@@ -145,7 +174,7 @@ Functions and classes are not compared. If a header is still there and compiles 
 
 ```yaml
 - uses: actions/checkout@v5
-- uses: Revengesuzuki/rsConsumer@v2.0.0
+- uses: Revengesuzuki/rsConsumer@v3.0.0
   with:
     cmake-args: |
       -DTOY_INSTALL=ON
@@ -161,7 +190,7 @@ To compare with the last release, check it out into a folder of its own. Give it
   with:
     ref: v1.4.0
     path: previous
-- uses: Revengesuzuki/rsConsumer@v2.0.0
+- uses: Revengesuzuki/rsConsumer@v3.0.0
   with:
     options: |
       --previous
@@ -204,6 +233,19 @@ With `--subproject` there are these too, and `headers-unreachable` can mean the 
 | `subproject-target` | A library does not build there, or is not there at all |
 | `subproject-header` | A header compiles in your own build, but not for a project that links to the library |
 | `subproject-build` | Something else that is built there by default fails, such as an example |
+
+With `--pkg-config` there are these:
+
+| | |
+|---|---|
+| `pc-broken` | pkg-config refuses the file, or it asks for another file of yours that is not there or has a different name |
+| `pc-wrong-folder` | The file is installed where pkg-config does not look |
+| `pc-not-filled-in` | `@NAME@`, a generator expression, a list with semicolons or the name of a CMake target is left in the text, or a variable is used that no line sets |
+| `pc-version` | The version is missing, or starts with a letter as in `v1.2.3`. Then pkg-config refuses every request such as `toy >= 1.0` |
+| `pc-wrong-path` | A folder behind `-I` or `-L` is not there, for example `${prefix}//usr/lib` |
+| `pc-header` | A header does not compile with these flags, or no flag leads to the headers |
+| `pc-library-not-found` | A library behind `-l` has another name, is in another folder or was not installed, or the installed one is not named |
+| `pc-undefined-symbols` | A program that uses the static library does not link. The output names the library that would help, if one is found |
 
 With `--previous` there are these, for what worked with the previous version:
 
@@ -258,6 +300,9 @@ These names appear only under "Notes" or "Not checked". Some of the names above 
 | `accepts-old-version` | The version file accepts requests for the previous version after such a step, although something is lost |
 | `new-dependency` | The package looks for another package, and did not before |
 | `newer-standard` | A target asks its consumers for a newer C++ standard than before |
+| `pc-needs-static` | Only a static library is installed, and a program links only with `pkg-config --static` |
+| `pc-fixed-prefix` | The `.pc` file gives the old folder after the library was moved, also with `pkg-config --define-prefix`. Not with `--allow-fixed-prefix` |
+| `pc-version` | The `.pc` file and `project()` have different versions |
 | `writes-to-consumer` | The library writes a file to the source folder of the project that adds it |
 
 | Not checked | |
@@ -268,6 +313,7 @@ These names appear only under "Notes" or "Not checked". Some of the names above 
 | `dependency-not-here`, `external-header` | A package or header of somebody else, or a compiler for a language that the package enables, is not on this machine, or only a target that was not tried may lead to that header |
 | `config-file` | A helper of another package, or one of two versions |
 | `headers` | No installed header could be tried |
+| `pc-odd-option` | The `.pc` file gives consumers an option such as `-o` or `-fplugin`, which can write files or start programs. rsConsumer does not pass it on |
 | `previous-version` | A package or target that did not work with the previous version either |
 
 ## JSON
@@ -276,11 +322,11 @@ These names appear only under "Notes" or "Not checked". Some of the names above 
 |---|---|
 | `rsconsumer`, `format` | Version of the program, and of this layout, now 1. A new field does not change `format` |
 | `exit_code` | As above |
-| `builds` | One entry, or more with `--shared-and-static`, `--previous` and `--subproject`. The rest of the table is about an entry |
-| `build` | `default`, `static` or `shared`. With `--previous` or `--subproject` it is `installed` in place of `default`, and there is one more entry for each, `comparison` and `subproject` |
+| `builds` | One entry, or more with `--shared-and-static`, `--pkg-config`, `--previous` and `--subproject`. The rest of the table is about an entry |
+| `build` | `default`, `static` or `shared`. With `--pkg-config`, `--previous` or `--subproject` it is `installed` in place of `default`, and there is one more entry for each, `pkg-config`, `comparison` and `subproject` |
 | `versions` | With `--previous`, a text such as `toy: 1.4.0 before, 1.5.0 now` for each package. Else empty |
 | `no_result_because` | The reason if the check stopped, else `null` |
-| `usable_targets`, `unusable_targets` | Targets for which a consumer builds or does not. A package that does not load is in the second list |
+| `usable_targets`, `unusable_targets` | Targets for which a consumer builds or does not. A package that does not load is in the second list. With `--pkg-config` these are the `.pc` files |
 | `headers_followed` | Number of installed headers whose `#include` lines were followed |
 | `results` | A list. `level` is `finding`, `note` or `not-checked`, `kind` is the name in brackets in the normal output, and `subject`, `message` and `evidence` hold its text |
 
@@ -302,7 +348,7 @@ The others did not configure, build or install here, ran out of time, or needed 
 
 The first five samples showed four false alarms, and in two more projects a wrong finding stood next to real ones. The rules were changed each time and the table is from after that. The last two samples showed none. The table was made with version 0.3.0, always with a Release build.
 
-Version 0.3.1 fixes false alarms that the samples could not show, for example with `-DCMAKE_BUILD_TYPE=Debug`. It was compared with 0.3.0 on 36 well-known libraries. The output was the same for 34 of them. In the other two, a note about a header that has an installed namesake is gone. Ten of these libraries were also checked as Debug builds: 0.3.0 had wrong findings for all ten, 0.3.1 has one finding, and that one is real. Version 0.3.2 gave the same output as 0.3.1 in all 46 of these runs. Versions 0.3.3 to 2.0.0 were tried on about 2100 small packages written for that purpose, and on no real library. So nobody has measured how often the findings of `--previous`, `--subproject`, `version-refused`, `function-broken`, `needs-language`, `changes-consumer` and `second-find-package`, and the checks of programs and plugins, are wrong on real packages. Still, expect an occasional false alarm on a project with an unusual layout.
+Version 0.3.1 fixes false alarms that the samples could not show, for example with `-DCMAKE_BUILD_TYPE=Debug`. It was compared with 0.3.0 on 36 well-known libraries. The output was the same for 34 of them. In the other two, a note about a header that has an installed namesake is gone. Ten of these libraries were also checked as Debug builds: 0.3.0 had wrong findings for all ten, 0.3.1 has one finding, and that one is real. Version 0.3.2 gave the same output as 0.3.1 in all 46 of these runs. Versions 0.3.3 to 3.0.0 were tried on about 2200 small packages written for that purpose, and on no real library. So nobody has measured how often the findings of `--pkg-config`, `--previous`, `--subproject`, `version-refused`, `function-broken`, `needs-language`, `changes-consumer` and `second-find-package`, and the checks of programs and plugins, are wrong on real packages. Still, expect an occasional false alarm on a project with an unusual layout.
 
 ### Systems
 
@@ -352,6 +398,8 @@ I found no tool that adds the source of a library to another project and says wh
 
 CMake's own [VERIFY_INTERFACE_HEADER_SETS](https://cmake.org/cmake/help/latest/prop_tgt/VERIFY_INTERFACE_HEADER_SETS.html) compiles each header in your header sets alone. It works in the build folder and looks at no installed file.
 
+For files of pkg-config there is `pccritic`, which comes with pkgconf 3. It reads the text and gives it a grade. Its manual says nothing about building a program. I found no tool that does that with the installed files of a library.
+
 ## Limits
 
 <picture><source media="(prefers-color-scheme: light)" srcset="docs/images/art/limits-light.webp"><img align="right" width="110" src="docs/images/art/limits-dark.webp" alt=""></picture>
@@ -365,6 +413,7 @@ CMake's own [VERIFY_INTERFACE_HEADER_SETS](https://cmake.org/cmake/help/latest/p
 - A header is fine here if one of the targets makes it work. If two targets share an include folder, and only one of them passes a dependency on that both need, the mistake in the other is not noticed.
 - The headers inside of a macOS framework are not followed, so a header that is missing there is not noticed.
 - Nothing is run. A library that builds and links but behaves differently for consumers looks fine here. That goes for installed programs and plugins too, and for functions and macros of the package. rsConsumer only reads them, and sees a file or target of yours that they name and that is not there.
+- `--pkg-config` does not work with Visual Studio's compiler, with `PKG_CONFIG_SYSROOT_DIR`, or for a second build with `--shared-and-static`: it uses the options after `--` as they are. What a shared library needs is left to the check of the CMake package. If several `.pc` files are installed and no CMake target has the same library, a header that fails is left out, because nothing says whose it is. If a header needs a newer C++ standard, that is a note.
 - `--previous` compiles at most 25 headers of a target to see if they still work, those near the top first. It looks for the files of all of them. A CMake file that consumers `include()` themselves is not compared.
 - Library files that a target names are not looked at with Visual Studio, or if they are named only in `INTERFACE_LINK_OPTIONS`. With `--prefix` the name of the file has to contain the name of the package.
 - The small projects are written in C++, and for a C library one of them in C. Headers of a C library that are no C++ are compiled as C. CMake tells Visual Studio's compiler that the headers of an installed package are external, and then it accepts a few mistakes, such as a missing type in some places. Consumers get no error there, and rsConsumer does not report one. Fortran module files are not checked.

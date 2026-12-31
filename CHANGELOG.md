@@ -1,5 +1,22 @@
 # Changes
 
+## 3.0.0
+
+This is not the code that was out as 3.0.0 for a few hours in December 2026. That one is 0.3.19.
+
+New: `--pkg-config` tries your library for people who find it with pkg-config, as Makefiles, Autotools and Meson do. rsConsumer asks pkg-config for the flags of every installed `.pc` file, compiles the headers with them and links a program to the library.
+
+- Findings: `pc-broken`, `pc-wrong-folder`, `pc-not-filled-in`, `pc-version`, `pc-wrong-path`, `pc-header`, `pc-library-not-found`, `pc-undefined-symbols`. A header that fails is a finding only if it works with the CMake target or in your own build.
+- Notes: `pc-needs-static`, `pc-fixed-prefix`, `pc-version`. Under "Not checked": `pc-odd-option`.
+- `--pkg-config-only` leaves out the CMake package, for libraries that have none.
+- In the JSON there is one more entry in `builds`, with `pkg-config` as its `build`.
+
+Without the new options, the check and the exit codes are those of 2.0.0.
+
+It needs pkg-config or pkgconf, and GCC or Clang. It does not work with Visual Studio's compiler.
+
+What was not tried: real libraries. The new findings were tested on small packages written for that purpose.
+
 ## 2.0.0
 
 New: `--previous DIR` compares your library with an older version, for example the last release, and shows what its users would lose. rsConsumer installs both and does with the new one what a consumer could do with the old one. Only what worked before is a finding.
