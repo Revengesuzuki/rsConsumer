@@ -405,6 +405,10 @@ The tools for the audit are in `tests/audit`. `strange.py` and `damaged.cpp` cov
 
 A random sample of real projects was planned for 1.0.0. The owner has not allowed it, so it is left out, and README.md says that nothing since 0.3.2 was tried on real libraries.
 
+### 3.0.1
+
+The action built rsConsumer in the folder of its caller. With a file or a link called `cmake` there, the build stopped. On Linux the test for that failed with the action of 3.0.0 and passes now. macOS and Windows were tried only with the corrected action. The runs were "tests" number 25 and "Windows and macOS" number 37, both green. The program starts `cmake` by its full path and in its own temporary folder, and a test for that was already there, so nothing in `src` has changed.
+
 ## Build and layout
 
 C++20 and CMake, no third-party libraries. Separate files for running processes, reading exported CMake files, generating consumers, scanning paths and headers, and printing results. A composite GitHub Action builds the tool and runs `check`. License GPL-3.0-or-later, with a NOTICE file that keeps the Revengesuzuki name.
