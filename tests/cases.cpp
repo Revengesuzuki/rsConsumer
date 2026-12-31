@@ -1858,7 +1858,7 @@ std::map<std::string, Case> cases() {
   c["subproject_part_without_headers"] = {
       toy_with({{"CMakeLists.txt", kHead + kStatic + alias + "add_library(part STATIC part.cpp)\ntarget_include_directories(part PRIVATE include)\nadd_library(toy::part ALIAS part)\n"}, {"part.cpp", "#include <toy/toy.h>\nint part() { return 2; }\n"}}), 0,
       {"Nothing found in 2 targets."}, {"Findings", "Notes"}, only_that, {}};
-  c["subproject_other_name"] = {toy_with(sub_lib("", kStatic)), 0, {"[other-name] toy::toy", "built a consumer for toy\n"}, {"Findings"}, also, {}};
+  c["subproject_other_name"] = {toy_with(sub_lib("", kStatic)), 0, {"[other-name] toy::toy", "has only toy. "}, {"Findings"}, also, {}};
   Files tested = toy_with(sub_lib("", kStatic + alias + "add_executable(toy_test test.cpp)\ntarget_link_libraries(toy_test PRIVATE toy)\n"));
   tested["test.cpp"] = "int main() {}\n";
   c["subproject_builds_tests"] = {tested, 0, {"[builds-extras] toy_test", "is built in every project"}, {"Findings"}, also, {}};
@@ -1871,7 +1871,7 @@ std::map<std::string, Case> cases() {
       toy_with(sub_lib("set(CMAKE_BUILD_TYPE Debug CACHE STRING \"\" FORCE)\n", kStatic + alias)), 0, {"after: Debug"}, {"Findings"}, only_that, {}};
   c["subproject_common_name"] = {toy_with(sub_lib("", kStatic + alias + "add_custom_target(uninstall)\n")), 0, {"[common-target-name] uninstall"}, {"Findings"}, also, {}};
   Files no_install = toy_with({{"CMakeLists.txt", kHead + "add_library(toy INTERFACE)\ntarget_include_directories(toy INTERFACE include)\n"}, {"toyConfig.cmake", ""}});
-  c["subproject_only"] = {no_install, 0, {kOther, "built a consumer for toy\n", "Nothing found in 1 target."}, {"installed build"}, only_that, {}};
+  c["subproject_only"] = {no_install, 0, {kOther, "built a consumer for toy", "Nothing found in 1 target."}, {"installed build"}, only_that, {}};
   c["subproject_top_level_target"] = {
       toy_with(sub_lib("", kStatic + "if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)\n  " + alias + "endif()\n")), 1,
       {"[subproject-target] toy::toy", "is not there"}, {}, also, {}};
@@ -1900,7 +1900,7 @@ std::map<std::string, Case> cases() {
                             {"third_party/other/CMakeLists.txt", "project(other LANGUAGES CXX)\nadd_library(other INTERFACE)\ntarget_include_directories(other INTERFACE .)\n"},
                             {"third_party/other/other.h", "\n"}, {"include/toy/part.h", "#include <other.h>\nstruct Part {};\n"}, {"include/toy/toy.h", "#pragma once\n#include \"part.h\"\nint toy();\n"}});
   c["subproject_bundled"] = {bundled, 0, {"built a consumer for toy::toy", "Nothing found in 1 target."}, {"Findings", "Notes", "for other"}, only_that, {}};
-  c["subproject_shared_and_static"] = {toy_with(sub_lib("", replace_all(kStatic, " STATIC", "") + alias)), 0, {"== static build ==", "== shared build ==", kOther}, {"Findings"}, {as_part, "--shared-and-static"}, {}};
+  c["subproject_shared_and_static"] = {toy_with(sub_lib("set(CMAKE_WINDOWS_EXPORT_ALL_SYMBOLS ON)\n", replace_all(kStatic, " STATIC", "") + alias)), 0, {"== static build ==", "== shared build ==", kOther}, {"Findings"}, {as_part, "--shared-and-static"}, {}};
   c["subproject_with_prefix_option"] = {toy(), 2, {"--package"}, {}, {"--subproject-only", "--package", "toy"}, {}};
 
   return c;
