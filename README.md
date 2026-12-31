@@ -1,6 +1,15 @@
 <picture><source media="(prefers-color-scheme: light)" srcset="docs/images/art/banner-light.webp"><img width="100%" src="docs/images/art/banner-dark.webp" alt="rsConsumer. A tin labelled lib. Its ring pull has broken off."></picture>
 
-Your library builds and installs. Can anyone else use it?
+rsConsumer is for authors of C++ libraries that install a CMake package. It installs your library in a temporary folder, plays the part of the first person who calls `find_package`, and shows what goes wrong for them. You do not have to change the library or write a test project.
+
+Try it on Linux or macOS, with the path of your library at the end:
+
+```sh
+git clone https://github.com/Revengesuzuki/rsConsumer && cmake -S rsConsumer -B rsConsumer/build &&
+  cmake --build rsConsumer/build && rsConsumer/build/rsconsumer check path/to/library
+```
+
+For Windows, and for libraries that need options, see [below](#get-it). This is the output for a library with a mistake:
 
 ```console
 $ rsconsumer check .
@@ -16,9 +25,7 @@ Findings
 1 finding. 1 thing not checked.
 ```
 
-That library compiled and installed without a warning. The first person to write `find_package(toy)` gets the error above, because the author's own build had already found Threads and nobody else's has.
-
-rsConsumer is a command line tool for C++ libraries that install a CMake package. It installs the library in a temporary folder, plays the part of that first person, and exits with 1 if something is wrong. You do not have to change the library or write a test project.
+The library compiled and installed without a warning, and rsConsumer exits with 1. The first person to write `find_package(toy)` gets the error above, because the author's own build had already found Threads and nobody else's has.
 
 <picture><source media="(prefers-color-scheme: light)" srcset="docs/images/art/how-light.webp"><img width="100%" src="docs/images/art/how-dark.webp" alt="Three steps. Your library is installed. A small project tries to use it. You see what the next person would run into."></picture>
 
@@ -38,7 +45,7 @@ Your source folder is only read. Building a project runs whatever its CMake file
 
 <picture><source media="(prefers-color-scheme: light)" srcset="docs/images/art/install-light.webp"><img align="right" width="110" src="docs/images/art/install-dark.webp" alt=""></picture>
 
-You need CMake 3.20 or newer and a C++20 compiler, on Linux, macOS or Windows. The small projects need a C compiler too.
+You need CMake 3.20 or newer and a C++20 compiler, on Linux, macOS or Windows. The small projects need a C compiler too. In the folder of the source, from the [latest release](https://github.com/Revengesuzuki/rsConsumer/releases/latest) or a clone:
 
 ```sh
 cmake -S . -B build

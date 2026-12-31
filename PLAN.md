@@ -415,9 +415,9 @@ Linux comes first. macOS and Windows are listed as supported only after a real r
 
 | Until | Work |
 |---|---|
-| 1 January | Releases of what was waiting |
-| 2 to 4 January | Audits and bug fixes, nothing new |
-| 5 January | 3.0.0 at the latest. It does not wait if the list above is done |
+| 31 December 2026 | 3.0.0. Done, five days before its last date |
+| 4 January 2027 | Bug fixes, nothing new |
+| 5 January | The last README |
 | 7 January, 00:00 | End of the work |
 
 The first version is good enough when it finds the 7 usability and path problems from the trial again, reports no false alarm at exit code 1 on the 60 clean projects, and does the same on the second sample after a hand check.
