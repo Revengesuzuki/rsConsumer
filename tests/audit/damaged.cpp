@@ -13,6 +13,7 @@
 #include "compiler.h"
 #include "elf_files.h"
 #include "header_files.h"
+#include "pkgconfig.h"
 int main(int c, char** v) {
   std::mt19937 r(atoi(v[1]));
   int n = atoi(v[2]);
@@ -51,6 +52,10 @@ int main(int c, char** v) {
         k += cmake_code(m).size();
         k += include_lines(m).size();
         k += shell_split(m).size();
+        const auto pc = parse_pc(m);
+        k += pc.fields.size() + pc.undefined.size() + left_unfilled("libs", m).size();
+        const auto flags = read_pc_flags(m);
+        k += flags.all.size() + flags.libraries.size() + unsafe_option(flags).size();
         k += valid_utf8(m).size();
         k += read_compile_commands(t, "/x", "Release").size();
         k += missing_file(m).name.size();

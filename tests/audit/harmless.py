@@ -37,13 +37,16 @@ install(TARGETS toy EXPORT toyTargets)
 install(DIRECTORY include/ DESTINATION include)
 install(EXPORT toyTargets NAMESPACE toy:: DESTINATION lib/cmake/toy)
 install(FILES toyConfig.cmake DESTINATION lib/cmake/toy)
+configure_file(toy.pc.in toy.pc @ONLY)
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/toy.pc DESTINATION lib/pkgconfig)
 '''
+PC = 'prefix=@CMAKE_INSTALL_PREFIX@\nName: toy\nDescription: toy\nVersion: 1\nCflags: -I${prefix}/include\nLibs: -L${prefix}/lib -ltoy\n'
 
 def make(name, more='', source='int toy() { return 1; }\n'):
     """The project, and a second one with the previous version and one more header."""
     for version, path in (('1.1', os.path.join(projects, name)), ('1.0', os.path.join(projects, name + '-before'))):
         files = {'CMakeLists.txt': CMAKE % version + more, 'toyConfig.cmake': 'include("${CMAKE_CURRENT_LIST_DIR}/toyTargets.cmake")\n',
-                 'toy.cpp': source, 'include/toy/toy.h': '#pragma once\n#include <vector>\nint toy();\n', '.gitignore': 'build\n'}
+                 'toy.pc.in': PC, 'toy.cpp': source, 'include/toy/toy.h': '#pragma once\n#include <vector>\nint toy();\n', '.gitignore': 'build\n'}
         if version == '1.0':
             files['include/toy/old.h'] = '#pragma once\n'
         for file, text in files.items():
@@ -91,6 +94,7 @@ make('writes', 'file(WRITE ${CMAKE_SOURCE_DIR}/made.txt x)\nfile(REMOVE ${CMAKE_
 if not windows:  # there it is in the registry of the system, see README.md
     make('registry', 'set(CMAKE_EXPORT_PACKAGE_REGISTRY ON)\nset(CMAKE_EXPORT_NO_PACKAGE_REGISTRY OFF CACHE BOOL "" FORCE)\ncmake_policy(SET CMP0090 OLD)\n'
          'export(TARGETS toy FILE t.cmake)\nexport(PACKAGE toy)\n')
+make('odd_flags', 'file(APPEND ${CMAKE_CURRENT_BINARY_DIR}/toy.pc "Libs.private: -Wl,-Map=${CMAKE_SOURCE_DIR}/map.txt -o ${CMAKE_SOURCE_DIR}/out.txt -L${CMAKE_SOURCE_DIR}\\n")\n')
 make('top_folder', 'file(READ ${CMAKE_SOURCE_DIR}/toy.cpp text)\n')
 wait = 'COMMAND ${CMAKE_COMMAND} -E sleep 2'
 make('slow', f'execute_process({wait})\nadd_custom_target(s ALL {wait})\nadd_dependencies(toy s)\n')
@@ -137,12 +141,14 @@ def run(name, options, stop=None, after=0.0):
 
 for name in sorted(os.listdir(projects)):
     if not name.endswith('-before') and name != 'slow':
-        run(name, ['--previous', '@', '--subproject'])
+        run(name, ['--pkg-config', '--previous', '@', '--subproject'])
 run('healthy', ['--previous-only', '--previous', '@'])
 run('healthy', ['--subproject-only'])
+run('healthy', ['--pkg-config-only'])
+run('odd_flags', ['--pkg-config-only'])
 run('healthy', ['--shared-and-static', '--previous', '@'])
 for stop in ([signal.CTRL_BREAK_EVENT] if windows else [signal.SIGINT, signal.SIGTERM, signal.SIGHUP]):
     for after in (0.3, 1.5, 3.5, 6, 9, 12):
-        run('slow', ['--previous-only', '--previous', '@'], stop, after)
+        run('slow', ['--pkg-config-only', '--previous', '@'], stop, after)
 print(runs - bad, 'runs left everything as it was,', bad, 'did not')
 sys.exit(bad > 0 or runs == 0)

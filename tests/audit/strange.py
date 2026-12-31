@@ -58,14 +58,29 @@ mk('selfinc',{'toyConfig.cmake':'include("${CMAKE_CURRENT_LIST_FILE}")\n'})
 mk('killpar',{},'execute_process(COMMAND sh -c "kill -9 $PPID")\n')
 mk('rmtree',{},'install(CODE "file(REMOVE_RECURSE \\"${CMAKE_BINARY_DIR}\\" \\"${CMAKE_SOURCE_DIR}\\")")\n')
 mk('hugecfg',{'toyConfig.cmake':'include("${CMAKE_CURRENT_LIST_DIR}/toyTargets.cmake")\n'+'set(A 1)\n'*300000})
+PC='Name: toy\nDescription: toy\nVersion: 1\n'
+def pc(n,text): mk('pc_'+n,{'toy.pc':text},'install(FILES toy.pc DESTINATION lib/pkgconfig)\n')
+pc('binary',R.randbytes(1000000))
+pc('nulls',PC.encode()+b'\0'*1000000+b'\nLibs: -L/x\n')
+pc('longline',PC+'Libs: '+'-lx '*1000000+'\n')
+pc('longname',PC+'Cflags: -I'+'a'*3000000+'\n')
+pc('manyvars',PC+''.join('a%d=${a%d}\n'%(i+1,i) for i in range(20000)))
+pc('laughs','a0=xxxxxxxx\n'+''.join('a%d=${a%d}${a%d}\n'%(i+1,i,i) for i in range(60))+PC+'Cflags: -D${a60}\n')
+pc('itself','a=${a}\n'+PC+'Requires: toy\nLibs: ${a}\n')
+pc('dollars',PC+'Libs: '+'${'*300000+'\n')
+pc('slashes',PC+'Libs: -L/x \\\n'*50000)
+pc('ctrl',PC+'Libs: -L/x\x01\x1b[31m -l"a b" -l\'\n::error::x\n')
+pc('empty','')
+mk('pc_sparse',{},'install(FILES big.pc DESTINATION lib/pkgconfig)\n')
+with open('pc_sparse/big.pc','wb') as f: f.truncate(3<<30)
 mk('laughs',{},'install(CODE [[if(0)\nset(a xxxxxxxxxxxxxxxx)\n'+'set(a "${a}${a}")\n'*60+'endif()]])\n')
 
 other={'unreadable':2,'emptyconfig':1,'empty':2,'emptycm':2,'bincm':2,'ctrl':1,'selfinc':1,'killpar':2}
 wrong=0
 for d in sorted(os.listdir('.')):
     start=time.time()
-    r=subprocess.run([tool,'check',d,'--quiet'],capture_output=True)
-    want=other.get(d,0)
+    r=subprocess.run([tool,'check',d,'--quiet']+(['--pkg-config-only'] if d.startswith('pc_') else []),capture_output=True)
+    want=other.get(d,1 if d.startswith('pc_') else 0)
     wrong+=r.returncode!=want
     print(f"{d}: {r.returncode}{'' if r.returncode==want else ', expected '+str(want)} after {time.time()-start:.0f} s")
 sys.exit(wrong>0)
