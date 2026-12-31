@@ -21,6 +21,8 @@ struct Options {
   bool allow_fixed_prefix = false;
   bool headers = false;
   bool shared_and_static = false;
+  bool subproject = false;       // also add the source to another project
+  bool installed = true;         // false if only that is wanted
   bool keep = false;
   bool quiet = false;
   int jobs = 0;
@@ -36,6 +38,15 @@ std::string left_out_text(const std::map<std::string, std::vector<std::string>>&
 // The value of -DCMAKE_BUILD_TYPE, or Release. It can be empty.
 std::string build_type(const Options& opt);
 
+// The arguments for CMake that every build of the library gets, without folders.
+std::vector<std::string> library_args(const Options& opt);
+// How many files are compiled at the same time.
+std::string parallel_jobs(const Options& opt);
+// Links stay links, and what is neither a file nor a folder is left out.
+void copy_folder(const fs::path& from, const fs::path& to);
+// A progress message, unless the user wants none.
+void step(const Options& opt, std::string_view what);
+
 // The temporary copy of the author's machine: source, build tree and prefix.
 // The source folder the user gave is only read.
 class Workspace {
@@ -45,6 +56,8 @@ class Workspace {
   Workspace(const Workspace&) = delete;
   Workspace& operator=(const Workspace&) = delete;
 
+  // Only copies the source.
+  void copy_source();
   // Copies, configures once, builds and installs.
   void build_and_install();
 

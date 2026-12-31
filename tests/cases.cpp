@@ -1829,6 +1829,80 @@ std::map<std::string, Case> cases() {
   c["search_refuses_component"] = {without_targets("if(core IN_LIST toy_FIND_COMPONENTS)\n  set(toy_core_FOUND 1)\nendif()\n" + search + standard("HANDLE_COMPONENTS") + set_variables), 2, {"[component-not-found] find_package(toy)", "components gui"}, {"Findings"}, {"--components", "gui"}, {}};
   c["search_result_not_checked"] = {without_targets("find_library(EXT_LIBRARY nosuchlib)\n" + search + "add_library(toy::toy INTERFACE IMPORTED)\nset_target_properties(toy::toy PROPERTIES INTERFACE_LINK_LIBRARIES \"${TOY_LIBRARY};${EXT_LIBRARY}\" "
                                                     "INTERFACE_INCLUDE_DIRECTORIES \"${TOY_INCLUDE_DIR}\")\n"), 2, {"[dependency-not-here] target toy::toy", "find_library() in the package"}, {"Findings"}, {}, {}};
+  // The source as a part of another project.
+  const std::string alias = "add_library(toy::toy ALIAS toy)\n", as_part = "--subproject";
+  auto sub_lib = [&](const std::string& before, const std::string& after) {
+    return Files{{"CMakeLists.txt", kHead + before + after + kInstall + kInstallConfig}};
+  };
+  const std::vector<std::string> also{as_part}, only_that{"--subproject-only"};
+  const std::string kOther = "== subproject build ==";
+
+  c["subproject_healthy"] = {toy_with(sub_lib("", kStatic + alias)), 0, {"== installed build ==", kOther, "built a consumer for toy::toy", "Nothing found in 1 target."},
+                             {"Notes", "Not checked"}, also, {}};
+  c["subproject_source_dir"] = {
+      toy_with(sub_lib("", replace_all(kStatic, "CMAKE_CURRENT_SOURCE_DIR", "CMAKE_SOURCE_DIR") + alias)), 1,
+      {"[subproject-target] toy::toy", "CMakeLists.txt:4 uses CMAKE_SOURCE_DIR", "PROJECT_SOURCE_DIR stays with the library"}, {}, also, {}};
+  c["subproject_module_path"] = {
+      toy_with({{"CMakeLists.txt", kHead + "include(${CMAKE_SOURCE_DIR}/cmake/more.cmake)\n" + kStatic + alias + kInstall + kInstallConfig}, {"cmake/more.cmake", "set(MORE 1)\n"}}), 1,
+      {"[subproject-configure]", "uses CMAKE_SOURCE_DIR", "NO consumer builds for toy::toy"}, {}, also, {}};
+  const std::string installed_only = "add_library(toy STATIC toy.cpp)\ntarget_include_directories(toy PUBLIC $<INSTALL_INTERFACE:include>)\ninstall(TARGETS toy EXPORT toyTargets)\n";
+  c["subproject_include_directories"] = {
+      toy_with(sub_lib("include_directories(include)\n", installed_only + alias)), 1,
+      {"[subproject-header] #include <toy/toy.h>", "works in the library's own build"}, {"[headers-unreachable]"}, also, {}};
+  c["subproject_private_folder"] = {
+      toy_with(sub_lib("", installed_only + "target_include_directories(toy PRIVATE include)\n" + alias)), 1,
+      {"[headers-unreachable] toy::toy", "so <toy/part.h> is not found", "<source>/include"}, {}, also, {}};
+  c["subproject_header_only_forgets"] = {
+      toy_with(sub_lib("", "add_library(toy INTERFACE)\ntarget_include_directories(toy INTERFACE $<INSTALL_INTERFACE:include>)\ninstall(TARGETS toy EXPORT toyTargets)\n" + alias)), 1,
+      {"[headers-unreachable] toy::toy", "INTERFACE"}, {}, also, {}};
+  c["subproject_part_without_headers"] = {
+      toy_with({{"CMakeLists.txt", kHead + kStatic + alias + "add_library(part STATIC part.cpp)\ntarget_include_directories(part PRIVATE include)\nadd_library(toy::part ALIAS part)\n"}, {"part.cpp", "#include <toy/toy.h>\nint part() { return 2; }\n"}}), 0,
+      {"Nothing found in 2 targets."}, {"Findings", "Notes"}, only_that, {}};
+  c["subproject_other_name"] = {toy_with(sub_lib("", kStatic)), 0, {"[other-name] toy::toy", "has only toy. "}, {"Findings"}, also, {}};
+  Files tested = toy_with(sub_lib("", kStatic + alias + "add_executable(toy_test test.cpp)\ntarget_link_libraries(toy_test PRIVATE toy)\n"));
+  tested["test.cpp"] = "int main() {}\n";
+  c["subproject_builds_tests"] = {tested, 0, {"[builds-extras] toy_test", "is built in every project"}, {"Findings"}, also, {}};
+  tested["CMakeLists.txt"] = kHead + kStatic + alias + "if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)\n  add_executable(toy_test test.cpp)\nendif()\n" + kInstall + kInstallConfig;
+  c["subproject_healthy_tests"] = {tested, 0, {kOther}, {"Findings", "Notes"}, also, {}};
+  c["subproject_changes_settings"] = {
+      toy_with(sub_lib("set(CMAKE_CXX_FLAGS \"${CMAKE_CXX_FLAGS} -DTOY_SET=1\" CACHE STRING \"\" FORCE)\nset(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib CACHE PATH \"\")\noption(BUILD_SHARED_LIBS \"\" OFF)\n", kStatic + alias)), 0,
+      {"[changes-consumer] CMAKE_CXX_FLAGS", "-DTOY_SET=1", "[changes-consumer] CMAKE_ARCHIVE_OUTPUT_DIRECTORY", "before: not set"}, {"Findings", "BUILD_SHARED_LIBS"}, also, {}};
+  c["subproject_forces_build_type"] = {
+      toy_with(sub_lib("set(CMAKE_BUILD_TYPE Debug CACHE STRING \"\" FORCE)\n", kStatic + alias)), 0, {"after: Debug"}, {"Findings"}, only_that, {}};
+  c["subproject_common_name"] = {toy_with(sub_lib("", kStatic + alias + "add_custom_target(uninstall)\n")), 0, {"[common-target-name] uninstall"}, {"Findings"}, also, {}};
+  Files no_install = toy_with({{"CMakeLists.txt", kHead + "add_library(toy INTERFACE)\ntarget_include_directories(toy INTERFACE include)\n"}, {"toyConfig.cmake", ""}});
+  c["subproject_only"] = {no_install, 0, {kOther, "built a consumer for toy", "Nothing found in 1 target."}, {"installed build"}, only_that, {}};
+  c["subproject_top_level_target"] = {
+      toy_with(sub_lib("", kStatic + "if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)\n  " + alias + "endif()\n")), 1,
+      {"[subproject-target] toy::toy", "is not there"}, {}, also, {}};
+  Files example = toy_with(sub_lib("", kStatic + alias + "add_executable(show ${CMAKE_CURRENT_SOURCE_DIR}/show.cpp)\ntarget_include_directories(show PRIVATE ${CMAKE_SOURCE_DIR}/more)\n"));
+  example["show.cpp"] = "#include <more.h>\nint main() {}\n";
+  example["more/more.h"] = "\n";
+  c["subproject_program_breaks"] = {example, 1, {"[subproject-build]", "built a consumer for toy::toy", "uses CMAKE_SOURCE_DIR"}, {}, also, {}};
+  c["subproject_standard"] = {
+      toy_with({{"CMakeLists.txt", kHead + "set(CMAKE_CXX_STANDARD 20)\nset(CMAKE_CXX_STANDARD_REQUIRED ON)\n" + kStatic + alias}, {"include/toy/toy.h", "#pragma once\n#include <version>\n#ifndef __cpp_lib_span\n#error C++20 is needed\n#endif\nint toy();\n"}}), 0,
+      {"[needs-author-flags] #include <toy/toy.h>", "cxx_std_20"}, {"Findings"}, only_that, {}};
+  c["subproject_macro"] = {
+      toy_with({{"CMakeLists.txt", kHead + "add_definitions(-DTOY_SIZE=4)\n" + kStatic + alias}, {"include/toy/toy.h", "#pragma once\nstruct Toy { char c[TOY_SIZE]; };\nint toy();\n"}}), 1,
+      {"[subproject-header] #include <toy/toy.h>", "TOY_SIZE"}, {"[needs-author-flags]"}, only_that, {}};
+  c["subproject_does_not_configure"] = {toy_with({{"CMakeLists.txt", kHead + "message(FATAL_ERROR \"no\")\n"}}), 2, {"No result: the library does not configure"}, {}, only_that, {}};
+  c["subproject_does_not_build"] = {toy_with({{"CMakeLists.txt", kHead + kStatic + alias}, {"toy.cpp", "int toy( {\n"}}), 2, {"No result", "own build does not make them either"}, {"Findings"}, only_that, {}};
+  c["subproject_no_library"] = {toy_with({{"CMakeLists.txt", kHead + "add_executable(app toy.cpp)\n"}, {"toy.cpp", "int main() {}\n"}}), 2, {"defines no library"}, {}, only_that, {}};
+  c["subproject_writes"] = {
+      toy_with(sub_lib("file(WRITE ${CMAKE_SOURCE_DIR}/toy_version.h \"#define V 1\\n\")\n", kStatic + alias)), 0, {"[writes-to-consumer] toy_version.h"}, {"Findings"}, also, {}};
+  c["subproject_c_library"] = {
+      Files{{"CMakeLists.txt", "cmake_minimum_required(VERSION 3.20)\nproject(toy LANGUAGES C)\nadd_library(toy STATIC toy.c)\ntarget_include_directories(toy PUBLIC include)\n" + alias},
+            {"toy.c", "#include <toy.h>\nint toy(int new) { return new; }\n"}, {"include/toy.h", "int toy(int new);\n"}, {"toy.cpp", "\n"}},
+      0, {"Nothing found in 1 target."}, {"Notes", "Not checked"}, only_that, {}};
+  // A header that fails in both builds is no difference.
+  c["subproject_header_not_alone"] = {toy_with({{"CMakeLists.txt", kHead + kStatic + alias}, {"include/toy/inside.h", "#error only from toy.h\n"}}), 0, {"Nothing found"}, {"Findings", "Notes"}, only_that, {}};
+  Files bundled = toy_with({{"CMakeLists.txt", kHead + "add_subdirectory(third_party/other)\n" + kStatic + "target_link_libraries(toy PUBLIC other)\n" + alias},
+                            {"third_party/other/CMakeLists.txt", "project(other LANGUAGES CXX)\nadd_library(other INTERFACE)\ntarget_include_directories(other INTERFACE .)\n"},
+                            {"third_party/other/other.h", "\n"}, {"include/toy/part.h", "#include <other.h>\nstruct Part {};\n"}, {"include/toy/toy.h", "#pragma once\n#include \"part.h\"\nint toy();\n"}});
+  c["subproject_bundled"] = {bundled, 0, {"built a consumer for toy::toy", "Nothing found in 1 target."}, {"Findings", "Notes", "for other"}, only_that, {}};
+  c["subproject_shared_and_static"] = {toy_with(sub_lib("set(CMAKE_WINDOWS_EXPORT_ALL_SYMBOLS ON)\n", replace_all(kStatic, " STATIC", "") + alias)), 0, {"== static build ==", "== shared build ==", kOther}, {"Findings"}, {as_part, "--shared-and-static"}, {}};
+  c["subproject_with_prefix_option"] = {toy(), 2, {"--package"}, {}, {"--subproject-only", "--package", "toy"}, {}};
+
   return c;
 }
 

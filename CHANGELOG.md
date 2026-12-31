@@ -1,5 +1,17 @@
 # Changes
 
+## 1.0.0
+
+New: `--subproject` tries your library for people who add its source with `FetchContent` or `add_subdirectory`, and not with `find_package`. rsConsumer copies the source into another project, links to each library there and includes the headers. If something fails, it is tried in your library's own build, and only what works there is a finding.
+
+- Findings: `subproject-configure`, `subproject-target`, `subproject-header`, `subproject-build`, and `headers-unreachable` for the source. If the reason may be `CMAKE_SOURCE_DIR` or `CMAKE_BINARY_DIR`, the output names the lines that use them.
+- Notes: `other-name`, `builds-extras`, `common-target-name`, `writes-to-consumer`, and `changes-consumer` for the source.
+- `--subproject-only` leaves out the installed library, for libraries without install rules.
+
+Without the new options, the check and the exit codes are those of 0.3.19. If a library installs no files, the message now names `--subproject-only`.
+
+What was not tried: real libraries. The new findings were tested on small packages written for that purpose.
+
 ## 0.3.19
 
 Please update if you use the GitHub Action. What is checked and reported is the same as in 0.3.18.

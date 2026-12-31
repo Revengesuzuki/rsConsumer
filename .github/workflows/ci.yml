@@ -31,6 +31,7 @@ jobs:
           path: tests/example
           options: |
             --shared-and-static
+            --subproject
       - name: The action on a library without its header
         run: |
           cp -r tests/example broken

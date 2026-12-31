@@ -19,6 +19,9 @@ options:
   --package NAME        check only this package (can be repeated)
   --components A,B      components to ask for in find_package
   --shared-and-static   check two builds, BUILD_SHARED_LIBS off and on
+  --subproject          also add the source to another project, as
+                        add_subdirectory and FetchContent do
+  --subproject-only     only that, for a library that installs nothing
   --json FILE           also write the result as JSON (can be repeated)
   --annotations         also print GitHub Actions annotations
   --headers             also compile every public header alone (noisy)
@@ -98,6 +101,9 @@ Options parse(const std::vector<std::string>& args, Output& output) {
       o.components = shell_split(replace_all(value(), ",", " "));
     } else if (a == "--shared-and-static") {
       o.shared_and_static = true;
+    } else if (a == "--subproject" || a == "--subproject-only") {
+      o.subproject = true;
+      if (a == "--subproject-only") o.installed = false;
     } else if (a == "--json") {
       output.json.push_back(fs::absolute(value()).generic_string());
     } else if (a == "--annotations") {
@@ -134,6 +140,9 @@ Options parse(const std::vector<std::string>& args, Output& output) {
   for (const auto& a : o.cmake_args)
     for (std::string_view no : {"-S", "-B", "-G", "--preset", "--install-prefix", "-DCMAKE_INSTALL_PREFIX", "-DCMAKE_STAGING_PREFIX"})
       if (a.starts_with(no)) bad_usage(a + " cannot be passed on, rsconsumer chooses the folders and -G goes before --");
+  if (o.subproject && !o.prefix.empty()) bad_usage("--subproject needs the source");
+  if (!o.installed && (o.shared_and_static || o.headers || o.allow_fixed_prefix || !o.packages.empty() || !o.components.empty()))
+    bad_usage("--shared-and-static, --headers, --allow-fixed-prefix, --package and --components are about the installed library, --subproject-only does not install it");
   if (o.shared_and_static) {
     if (!o.prefix.empty()) bad_usage("--shared-and-static needs the source");
     for (const auto& a : o.cmake_args)

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(rsConsumer VERSION 0.3.19 LANGUAGES CXX)
+project(rsConsumer VERSION 1.0.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -38,6 +38,7 @@ add_library(rsconsumer_core STATIC
   src/includes.cpp
   src/process_${process_kind}.cpp
   src/report.cpp
+  src/subproject.cpp
   src/text.cpp)
 target_include_directories(rsconsumer_core PUBLIC src)
 find_package(Threads REQUIRED)

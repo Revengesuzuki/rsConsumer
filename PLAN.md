@@ -423,6 +423,46 @@ The tests passed on Linux, 378 with GCC 13, also with the sanitizers, and 376 wi
 
 Not tried: the comparison of files on macOS and Windows.
 
+## 1.0.0: the source as a part of another project
+
+31 December 2026. The feature is `--subproject`.
+
+Why this one:
+
+- Everything up to 0.3.19 is about `find_package`. Whoever uses `FetchContent` or `add_subdirectory` gets the same `CMakeLists.txt` in another place, and other mistakes show. The CMake forum and the issue trackers of libraries have years of reports about one of them, `CMAKE_SOURCE_DIR` in a library.
+- I looked for a tool that does this and found none. There are templates and hand-written test projects. At least two well-known C libraries keep such a project for `find_package`, `add_subdirectory` and `FetchContent`. Authors who write their own do not need this one.
+- The other two ideas are weaker as a first feature. For a comparison with the previous release there are maintained tools for the API and ABI, so only the package itself would be left. For pkg-config, `pkg-config --validate` reads the file, and nothing found builds a program with it. Both are looked at again before 2.0.0.
+
+The search was a handful of web searches on 31 December 2026, not a survey.
+
+Decisions:
+
+- It is an option. Some libraries are not meant to be added as source, and a new finding would stop builds that are green today.
+- The same small consumers are put into the library's own build with `CMAKE_PROJECT_INCLUDE` and `cmake_language(DEFER)`. A failure is a finding only if they work there. So a header that is not meant to be included alone gives no false alarm, and a mistake that shows in both places is not noticed.
+- The own build is compiled only if something fails, so a healthy library is built once.
+- `add_subdirectory` stands for `FetchContent` too, which calls it. Nothing has to be downloaded.
+- A header that needs a newer C++ standard is a note, as with the installed package.
+- Tests and examples in the build of the other project are a note, and settings of the whole project too. They work.
+
+32 small packages with the answers written down before the first run, `d01` to `d32` in `packages.py`. One showed a false alarm, `headers-unreachable` for a library that changes the build type with `FORCE`. It is fixed and has a test. Before that, the 76 older packages showed that a header-only library without a folder in `$<BUILD_INTERFACE:...>` was not noticed.
+
+The audit, with the code of 1.0.0 after that correction:
+
+- Tests on Linux: 405 with GCC 13, 407 with GCC 14, 403 with Clang 18, and 405 with the address and undefined behaviour sanitizers. The new ones also with CMake 3.20 and 4.1.
+- Windows and macOS: in run 40, three new tests failed on Windows. The tests were wrong, the program was not: two expected a line end of Linux, and one built a DLL that exports nothing. They are corrected, and run 41 is green on all of them.
+- `packages.py`: 22 more packages, `e01` to `e22`, half of them healthy, and the 108 older ones. No mistake in the program. The expectation for `e19` was wrong: CMake finds an imported target of the library's folder for its consumers too.
+- `strange.py` with an account that is not root: all 28 as expected, and once more with `--subproject-only`: no crash and nothing left behind. Only the header of random bytes took long, 149 seconds, because the compiler does.
+- `damaged.cpp` with seed 1012027: 24000 damaged files, no error.
+- The commands of README.md, in an empty folder.
+- What stays on a machine, on Linux: 21 runs with eight projects, with the new options, and with Ctrl-C, SIGTERM and SIGHUP at four moments. The project, `.git`, the home folder, the folder for temporary files and a folder that links lead to were the same before and after, and no process stayed. One of the projects deletes `${CMAKE_SOURCE_DIR}/.git`, and only the copy was touched. The program and what it starts opened no socket.
+- Text that looks like a command to GitHub, and quotes and `$(...)` in the inputs of the action, started nothing.
+
+Not tried: real libraries, and the comparison of files on macOS and Windows.
+
+## Next
+
+2.0.0 needs a large feature of its own. Two candidates, neither of them chosen: a comparison with the previous release that shows what a consumer of the old package loses (targets, headers, components, accepted versions), and programs that find the library with pkg-config. For the first, look at what the maintained ABI and API tools already say about a package. If neither holds up, choose something else. 3.0.0 comes after that.
+
 ## Build and layout
 
 C++20 and CMake, no third-party libraries. Separate files for running processes, reading exported CMake files, generating consumers, scanning paths and headers, and printing results. A composite GitHub Action builds the tool and runs `check`. License GPL-3.0-or-later, with a NOTICE file that keeps the Revengesuzuki name.
@@ -433,8 +473,8 @@ Linux comes first. macOS and Windows are listed as supported only after a real r
 
 | Until | Work |
 |---|---|
-| 31 December 2026 | 0.3.19 |
-| 7 January 2027, 00:00 | 1.0.0, 2.0.0 and 3.0.0, one after the other, as far as each passes its tests. No test is left out for the date |
+| 31 December 2026 | 0.3.19 and 1.0.0 |
+| 7 January 2027, 00:00 | 2.0.0 and 3.0.0, one after the other, as far as each passes its tests. No test is left out for the date |
 
 The first version is good enough when it finds the 7 usability and path problems from the trial again, reports no false alarm at exit code 1 on the 60 clean projects, and does the same on the second sample after a hand check.
 
