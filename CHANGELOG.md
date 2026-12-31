@@ -1,5 +1,27 @@
 # Changes
 
+## 0.3.18
+
+Three of these mistakes could change or delete files of the user, or run a program from the library that is checked. Please update.
+
+Safety:
+
+- On Windows, a `cmake.exe` in the folder where rsConsumer was started ran instead of the real one. That folder is often the library that is checked. Programs are now taken only from the full paths in `PATH`, on every system.
+- The MinGW build deleted files outside of its temporary folder if the build of the library had made a junction to them there. Links and junctions are removed now, and what they lead to is left alone.
+- On Linux and macOS, a file of the user that a link in the temporary folder led to could get write permission. That happened if the folder also had a subfolder without write permission.
+- The MinGW build no longer needs `libstdc++-6.dll`, which Windows would also take from the current folder.
+- A program that writes output without end, and files of several gigabytes in the installed package, no longer use up the memory.
+
+False alarms that are gone:
+
+- `headers-unreachable` on macOS for a framework that installs headers in `include` too. The headers inside of a framework are listed under "Not checked".
+
+Changed:
+
+- A source folder with a socket or a pipe gives a result, for example while Git watches the files. Before, it could not be copied. The same goes for a folder without write permission.
+- If a file of the source cannot be copied, the message names it.
+- A temporary folder is removed even if the library has made a folder in it that is read-only.
+
 ## 0.3.17
 
 This version was tried on small packages written for that purpose, and on no real library. How often the new findings of 0.3.16 and 0.3.17 are wrong on real packages has not been measured.
