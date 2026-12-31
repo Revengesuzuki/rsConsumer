@@ -393,11 +393,13 @@ An audit that shows a mistake in the program does not count, and the next one st
 | | State |
 |---|---|
 | First audit without a mistake | Done on 31 December 2026 with the code of 0.3.18: 375, 377 and 373 tests on Linux, the run "Windows and macOS" number 35, 375 tests with the sanitizers, 28 strange packages, 28000 damaged files with seed 77, 22 new small packages, and the commands of the README with the files of the release |
-| Second audit in a row without a mistake | Open. The code is the same as in 0.3.18, apart from the number |
+| Second audit in a row without a mistake | Done on 31 December 2026 with the code of 3.0.0, which is that of 0.3.18 with another number: 375, 377 and 373 tests on Linux, the run "Windows and macOS" number 36, 375 tests with the sanitizers, 28 strange packages, 30800 damaged files with seed 311226, 30 new small packages and the 46 already in `packages.py`, and the commands of the README |
 | The tests of `main` green on every system | Done for 0.3.18 |
 | The action tried from another public repository | Done with `v0.3.18` in [rsConsumer-example](https://github.com/Revengesuzuki/rsConsumer-example), on Linux, macOS and Windows, with a healthy library and one that forgets its headers. To do again with `v3.0.0` |
 | No open pull request and no draft | Done, apart from the one for 3.0.0 |
-| README, CHANGELOG and known limits up to date | Written, to be read once more before the release |
+| README, CHANGELOG and known limits up to date | Read once more on 31 December 2026. One limit was added |
+
+Three of the 30 expectations in the second audit were wrong and had to be corrected: `c05`, `c19` and `c25` in `packages.py`. In `c05` a finding came where a note was expected, and in `c25` the finding had another name. In `c19` an installed program has no `INSTALL_RPATH` for a library in `lib`. That gives no finding, because the system looks in `lib` if the prefix is `/usr`, and README.md says so now.
 
 The tools for the audit are in `tests/audit`. `strange.py` and `damaged.cpp` cover 3 and 4. `packages.py` has the small packages of the two rounds so far, and each audit adds new ones.
 

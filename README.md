@@ -196,7 +196,7 @@ Version 0.3.1 fixes false alarms that the samples could not show, for example wi
 
 | System | What was run |
 |---|---|
-| Linux, GCC 13 and Clang 18, CMake 3.20, 3.28 and 4.5 | The tests, and the samples above with GCC 13 and CMake 3.28 or 3.31 |
+| Linux, GCC 13, GCC 14 and Clang 18, CMake 3.20, 3.28 and 4.5 | The tests, and the samples above with GCC 13 and CMake 3.28 or 3.31 |
 | macOS 15, Apple Clang 17 | The tests |
 | Windows Server 2025, Visual Studio 2026 (MSVC 19.52) | The tests with Ninja, 23 of them also with Visual Studio's own project files |
 | Windows Server 2025, MinGW GCC 15 | 79 of the tests with Ninja, one healthy library with Makefiles |
@@ -244,7 +244,7 @@ CMake's own [VERIFY_INTERFACE_HEADER_SETS](https://cmake.org/cmake/help/latest/p
 - Only the folder you name is copied. A library that needs files from outside of it, for example through a symbolic link, does not build here, and there is no result.
 - No small project imports a C++20 module. CMake compiles the module files of a target that exports them in a `FILE_SET`. Of other installed module files, only the `#include` lines are followed. A module file that was left out of the install is not noticed.
 - The symbols of a static library are checked only if the linker can read all of its objects. It cannot, for example, if Clang built it with link-time optimization and GNU's linker is used. That is reported as not checked.
-- What a shared library needs is checked only on Linux with GNU's linker. The other linkers that were tried, lld and gold, say nothing if a library is missing. Programs and plugins are looked at on Linux with every linker. Nothing is said about them if the library is installed and one of the installed files mentions `LD_LIBRARY_PATH`, or if the option `--package` is used.
+- What a shared library needs is checked only on Linux with GNU's linker. The other linkers that were tried, lld and gold, say nothing if a library is missing. Programs and plugins are looked at on Linux with every linker. A library of yours in `lib` counts as found by them, because the system looks there if the prefix is `/usr`. Nothing is said about them either if the library is installed and one of the installed files mentions `LD_LIBRARY_PATH`, or if the option `--package` is used.
 - If the headers of a dependency are in a folder that the compiler searches by itself, such as `/usr/include`, every consumer here finds them. A dependency that should be `PUBLIC` is then not noticed.
 - A header is fine here if one of the targets makes it work. If two targets share an include folder, and only one of them passes a dependency on that both need, the mistake in the other is not noticed.
 - The headers inside of a macOS framework are not followed, so a header that is missing there is not noticed.
