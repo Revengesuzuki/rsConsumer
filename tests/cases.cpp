@@ -850,6 +850,10 @@ std::map<std::string, Case> cases() {
     const fs::path file = src.parent_path() / "precious/file.txt";
     return read_file(file) == "keep me\n" && (fs::status(file).permissions() & fs::perms::owner_write) == fs::perms::none;
   }};
+  // Git keeps a socket in .git while it watches the files.
+  Files odd_files = toy();
+  odd_files["CMakeLists.txt"] += "if(EXISTS \"${CMAKE_SOURCE_DIR}/.git/pipe\")\n  message(FATAL_ERROR \"copied\")\nendif()\n";
+  c["source_with_a_pipe"] = {odd_files, 0, {"Nothing found in 1 target."}, {}, {}, {}};
   c["closed_pipe"] = {toy(), 0, {}, {}, {}, {}};
 
   c["prefix_with_space"] = {toy(), 0, {"Nothing found"}, {}, {}, {}};
@@ -1326,23 +1330,27 @@ std::map<std::string, Case> cases() {
   c["dll_without_import_library"] = {dll_by_hand(dll_file), 1, {"target toy::toy", "NO consumer builds for toy::toy", "1 finding."}, {}, {}, {}};
   c["dll_import_library_misspelled"] = {dll_by_hand(dll_file + " IMPORTED_IMPLIB \"${root}/lib/toyy.lib\""), 1, {"[library-not-found] target toy::toy", "toyy.lib", "1 finding."}, {}, {}, {}};
   c["dll_not_installed"] = {with_code(replace_all(dll, "install(TARGETS toy EXPORT toyTargets)", "install(TARGETS toy EXPORT toyTargets)\ninstall(CODE \"file(GLOB dll \\\"\\${CMAKE_INSTALL_PREFIX}/bin/*.dll\\\")\\nfile(REMOVE \\${dll})\")"), ""), 1,
-                            {"NO consumer builds for toy::toy", ".dll", "1 finding."}, {}, {}, {}};
+                            {"[package-broken] find_package(toy)", "toy.dll", "1 finding."}, {}, {}, {}};
   c["healthy_window_program"] = {with_code(dll, "add_executable(tool WIN32 window.cpp)\ntarget_link_libraries(tool PRIVATE toy)\ninstall(TARGETS tool EXPORT toyTargets)\n"), 0, {"Nothing found in 1 target."}, {"Notes", "Not checked"}, {}, {}};
   c["healthy_window_program"].files["window.cpp"] = "#include <windows.h>\nint toy();\nint WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) { return toy(); }\n";
 
   // macOS: frameworks, bundles and applications.
   auto framework = [&](const std::string& headers, const std::string& more) {
-    return with_code("add_library(toy SHARED toy.cpp)\ntarget_include_directories(toy PRIVATE include)\nset_target_properties(toy PROPERTIES FRAMEWORK ON PUBLIC_HEADER \"" + headers + "\")\n"
+    return with_code("add_library(toy SHARED toy.cpp " + replace_all(headers, ";", " ") + ")\ntarget_include_directories(toy PRIVATE include)\nset_target_properties(toy PROPERTIES FRAMEWORK ON PUBLIC_HEADER \"" + headers + "\")\n"
                      "install(TARGETS toy EXPORT toyTargets FRAMEWORK DESTINATION Library/Frameworks)\n" + more, "");
   };
   auto only_framework = [&](Files f) {
     f["CMakeLists.txt"] = replace_all(f["CMakeLists.txt"], "install(DIRECTORY include/ DESTINATION include)\n", "");
     return f;
   };
-  c["healthy_framework"] = {only_framework(framework("include/toy/toy.h;include/toy/part.h", "")), 0, {"Nothing found in 1 target."}, {"Findings", "Notes"}, {}, {}};
-  c["healthy_framework_and_headers"] = {framework("include/toy/toy.h;include/toy/part.h", ""), 0, {"Nothing found in 1 target."}, {"Findings"}, {}, {}};
-  c["healthy_framework_headers_only_outside"] = {framework("", "target_include_directories(toy INTERFACE $<INSTALL_INTERFACE:include>)\n"), 0, {"Nothing found in 1 target."}, {"Findings", "Notes"}, {}, {}};
-  c["framework_header_missing"] = {only_framework(framework("include/toy/toy.h", "")), 1, {"[missing-header]", "part.h", "1 finding."}, {}, {}, {}};
+  const std::string both_headers = "include/toy/toy.h;include/toy/part.h";
+  c["healthy_framework"] = {only_framework(framework(both_headers, "")), 0, {"Nothing found in 1 target.", "[headers] <prefix>/Library/Frameworks/toy.framework"}, {"Findings", "Notes"}, {}, {}};
+  c["healthy_framework_and_headers"] = {framework(both_headers, ""), 0, {"Nothing found in 1 target."}, {"Findings", "Notes"}, {}, {}};
+  c["healthy_framework_headers_only_outside"] = {framework("", "target_include_directories(toy INTERFACE $<INSTALL_INTERFACE:include>)\n"), 0, {"Nothing found in 1 target."}, {"Findings", "Notes", "Not checked"}, {}, {}};
+  // PUBLIC_HEADER does nothing for a file that is not a source of the target.
+  Files no_sources = only_framework(framework(both_headers, ""));
+  no_sources["CMakeLists.txt"] = replace_all(no_sources["CMakeLists.txt"], "SHARED toy.cpp include/toy/toy.h include/toy/part.h", "SHARED toy.cpp");
+  c["framework_without_headers"] = {no_sources, 1, {"[no-headers]", "1 finding."}, {}, {}, {}};
   c["healthy_plugin_bundle"] = {with_code(dll, "add_library(plug MODULE plug.cpp)\nset_target_properties(plug PROPERTIES BUNDLE ON)\ninstall(TARGETS plug EXPORT toyTargets LIBRARY DESTINATION lib/toy)\n"),
                                 0, {"built a consumer for toy::toy"}, {"Findings"}, {}, {}};
   c["healthy_application"] = {with_code(kStatic, "add_executable(tool MACOSX_BUNDLE tool.cpp)\ntarget_link_libraries(tool PRIVATE toy)\ninstall(TARGETS tool EXPORT toyTargets BUNDLE DESTINATION .)\n"),
@@ -1353,7 +1361,8 @@ std::map<std::string, Case> cases() {
   application["CMakeLists.txt"] = replace_all(application["CMakeLists.txt"], "install(DIRECTORY include/ DESTINATION include)", "install(FILES include/toy/toy.h DESTINATION include/toy)");
   c["application_with_plugins_header_missing"] = {application, 1, {"[missing-header]", "part.h", "1 finding."}, {}, {}, {}};
   // The linker takes the .tbd file that is beside the library.
-  c["healthy_text_stub"] = {with_code(dll + "set_target_properties(toy PROPERTIES ENABLE_EXPORTS ON)\n", ""), 0, {"Nothing found in 1 target."}, {"Findings", "Notes"}, {}, {}};
+  const std::string with_places = replace_all(dll, "EXPORT toyTargets", "EXPORT toyTargets ARCHIVE DESTINATION lib LIBRARY DESTINATION lib");
+  c["healthy_text_stub"] = {with_code(with_places + "set_target_properties(toy PROPERTIES ENABLE_EXPORTS ON)\n", ""), 0, {"Nothing found in 1 target."}, {"Findings", "Notes"}, {}, {}};
   c["healthy_dylib_by_hand"] = {dll_by_hand("IMPORTED_LOCATION \"${root}/lib/libtoy.dylib\" IMPORTED_SONAME @rpath/libtoy.dylib"), 0, {"Nothing found in 1 target."}, {"Notes", "Not checked"}, {}, {}};
   c["dylib_misspelled"] = {dll_by_hand("IMPORTED_LOCATION \"${root}/lib/libtoyy.dylib\""), 1, {"[library-not-found] target toy::toy", "libtoyy.dylib", "1 finding."}, {}, {}, {}};
 
@@ -1955,7 +1964,15 @@ static int run_case(int argc, char** argv) {
       for (const char* program : {"cmake", "cl", "gcc", "g++", "c++", "ninja"})
         fs::copy_file(fs::path(self), src / (std::string(program) + fs::path(self).extension().string()));
     }
+    if (name == "source_with_a_pipe") {
+      fs::create_directories(src / ".git/locked");
+      if (auto r = run({"mkfifo", (src / ".git/pipe").string()}, dir, 10); !r.ok()) return fail("mkfifo", r.output);
+      fs::create_symlink("nothing", src / ".git/dangling");
+      write_file(src / ".git/locked/file.txt", "text\n");
+      fs::permissions(src / ".git/locked", fs::perms::owner_read | fs::perms::owner_exec);
+    }
     RunResult r = run(args, from, 280);
+    if (name == "source_with_a_pipe") fs::permissions(src / ".git/locked", fs::perms::owner_all);
     if (r.code != c.exit_code) return fail("exit code " + std::to_string(r.code) + ", expected " + std::to_string(c.exit_code), r.output);
     for (const auto& s : c.expect)
       if (!contains(r.output, s)) return fail("not in the output: " + s, r.output);

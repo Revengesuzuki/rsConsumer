@@ -13,7 +13,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   list(APPEND some_systems wrong_config_name)
 endif()
 if(NOT WIN32)
-  list(APPEND some_systems closed_pipe healthy_makefiles prefix_by_link)
+  list(APPEND some_systems closed_pipe source_with_a_pipe healthy_makefiles prefix_by_link)
 endif()
 find_program(ninja ninja)
 if(ninja)
@@ -30,7 +30,7 @@ if(WIN32)
   list(APPEND some_systems healthy_dll_by_hand dll_without_import_library dll_import_library_misspelled dll_not_installed healthy_window_program)
 endif()
 if(APPLE)
-  list(APPEND some_systems healthy_framework healthy_framework_and_headers healthy_framework_headers_only_outside framework_header_missing
+  list(APPEND some_systems healthy_framework healthy_framework_and_headers healthy_framework_headers_only_outside framework_without_headers
     healthy_plugin_bundle healthy_application healthy_application_with_plugins application_with_plugins_header_missing
     healthy_text_stub healthy_dylib_by_hand dylib_misspelled)
 endif()

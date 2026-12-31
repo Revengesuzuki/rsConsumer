@@ -19,6 +19,18 @@ static int failures = 0;
     }                                                                   \
   } while (0)
 
+static void long_output() {
+  std::string out;
+  const std::string part(1 << 20, 'x');
+  add_output(out, "first", 5);
+  for (int i = 0; i < 200; ++i) add_output(out, part.data(), part.size());
+  add_output(out, "last", 4);
+  CHECK(out.size() < (70u << 20));
+  CHECK(out.starts_with("first"));
+  CHECK(out.ends_with("last"));
+  CHECK(contains(out, "\n[...]\n"));
+}
+
 int main() {
   using V = std::vector<std::string>;
 
@@ -217,7 +229,19 @@ int main() {
   // A child that keeps the pipe open must not block the parent.
   CHECK(run({"sh", "-c", "sleep 30 & echo done"}, "/", 10).output == "done\n");
   CHECK(run({"sh", "-c", "head -c 3000000 /dev/zero"}, "/", 20).output.size() == 3000000);
+  // A program in the folder where it would run, with that folder in PATH.
+  const fs::path here = make_temp_folder(fs::temp_directory_path());
+  write_file(here / "rsc-planted", "#!/bin/sh\necho planted\n");
+  fs::permissions(here / "rsc-planted", fs::perms::owner_all);
+  const std::string path = get_env("PATH");
+  set_env("PATH", ".::" + path);
+  CHECK(run({"rsc-planted"}, here, 10).code == 127);
+  set_env("PATH", here.string() + ":" + path);
+  CHECK(run({"rsc-planted"}, "/", 10).output == "planted\n");
+  set_env("PATH", path);
+  CHECK(remove_folder(here) && !fs::exists(here));
 #endif
+  long_output();
   CHECK(run({"no-such-program-here"}, fs::current_path(), 10).code == 127);
   CHECK(trim(run({"cmake", "-E", "echo", "a b", "c\"d\\"}, fs::current_path(), 20).output) == "a b c\"d\\");
   CHECK(run({"cmake", "-E", "false"}, fs::current_path(), 20).code == 1);
