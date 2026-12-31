@@ -178,6 +178,9 @@ class PkgConfig {
 
   void find_program() {
     if (!get_env("PKG_CONFIG_SYSROOT_DIR").empty()) throw CheckStopped("--pkg-config does not work with PKG_CONFIG_SYSROOT_DIR, which puts another folder before every path");
+    // Hardly any library escapes the prefix in its file, and nobody installs there.
+    if (const std::string p = ws_.original_prefix().generic_string(); p.find_first_of(" \t'\"#") != p.npos)
+      throw CheckStopped("files for pkg-config rarely work in a folder such as " + p + ", because of a space or another special character in its path." + (ws_.own_prefix() ? " Set TMPDIR to another place" : ""));
     const std::string named = get_env("PKG_CONFIG");
     for (const std::string& p : named.empty() ? Names{"pkg-config", "pkgconf"} : Names{named}) {
       if (!::run({p, "--version"}, ws_.root(), kProgramTimeout).ok()) continue;
@@ -191,7 +194,8 @@ class PkgConfig {
 
   // lib/pkgconfig, lib/<machine>/pkgconfig and share/pkgconfig
   static bool searched(const fs::path& below_prefix) {
-    const Names parts(below_prefix.begin(), below_prefix.end());
+    Names parts;
+    for (const auto& p : below_prefix) parts.push_back(p.generic_string());
     if (parts.size() < 3 || parts.size() > 4 || parts[parts.size() - 2] != "pkgconfig") return false;
     return parts[0].starts_with("lib") || (parts[0] == "share" && parts.size() == 3);
   }
@@ -291,8 +295,11 @@ class PkgConfig {
     const size_t before = report_.count(Level::Error);
     const bool dirs_there = folders(m, flags);
     headers(m, flags, dirs_there);
+    const size_t unclear = report_.count(Level::Unchecked);
     link(m, flags);
     if (report_.count(Level::Error) > before) return broken(m);
+    // Without every object of the library it may still work.
+    if (report_.count(Level::Unchecked) > unclear && !link_program("c++", {}, flags).ok()) return broken(m);
     report_.usable.push_back(m.name + ".pc");
     working_.push_back(m.name);
   }
@@ -606,8 +613,14 @@ class PkgConfig {
     std::vector<std::pair<std::string, Names>> others;
     if (const auto t = target_for(m, own_libraries(flags)); t && !t->flags.empty()) others.emplace_back("With the CMake target " + t->name + " it does", t->flags);
     // With several files nobody can tell which of them a header belongs to.
-    if (others.empty() && modules_.size() == 1)
+    if (others.empty() && modules_.size() == 1) {
+      // <toy/part.h> in a header, and only the folder include/toy.
+      Names above;
+      for (const auto& i : flags.include_dirs)
+        for (fs::path d = fs::path(i).lexically_normal().parent_path(); d != ws_.prefix() && ws_.in_prefix(d); d = d.parent_path()) add_new(above, "-I" + d.generic_string());
+      if (!above.empty()) others.emplace_back("It does", own + above);
       for (const auto& a : author_flags(lang)) others.emplace_back("In your own build it does", own + a);
+    }
     for (const auto& [who, more] : others) {
       Names some;  // that pkg-config does not give
       for (const auto& f : more)
