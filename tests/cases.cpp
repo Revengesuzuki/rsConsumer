@@ -1347,6 +1347,11 @@ std::map<std::string, Case> cases() {
                                           "function(toy_read)\n  file(READ \"${CMAKE_CURRENT_LIST_DIR}/toy.in\" text)\nendfunction()\ntoy_read()\n"), 0,
                             {"Nothing found in 1 target."}, {"Notes", "Not checked"}, {}, {}};
 
+  c["healthy_function_conditions"] = {with_function(here + "function(toy_prepare)\n  file(WRITE \"${toy_here}/made.in\" text)\nendfunction()\n" +
+                                                    function("toy_prepare()\n  configure_file(\"${toy_here}/made.in\" ${t}.txt)\n  if(TOY_HAS_CORE)\n    target_link_libraries(${t} PRIVATE toy::core)\n  endif()")), 0,
+                                      {"Nothing found in 1 target."}, {"Notes", "Not checked"}, {}, {}};
+  c["healthy_function_conditions"].files["made.in"] = "x\n";
+
   // Packages that enable a language or need one.
   c["language_without_compiler"] = {toy_with({{"toyConfig.cmake", "enable_language(ISPC)\n" + kConfig}}), 2,
                                     {"[dependency-not-here] find_package(toy)", "ISPC"}, {"Findings"}, {}, {}};
