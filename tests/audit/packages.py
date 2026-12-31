@@ -3,8 +3,8 @@
 """Small packages with an expected answer: python3 packages.py FOLDER RSCONSUMER
 
 p(name, exit code, name of a finding or note, ...) writes a package to FOLDER.
-The answers were written down before the first run. Three had to be corrected
-after it: c05, c19 and c25. Needs Linux with GCC 13.
+The answers were written down before the first run. Four had to be corrected
+after it: c05, c19, c25 and e19. Needs Linux with GCC 13.
 """
 import os, subprocess, sys
 
@@ -159,6 +159,30 @@ q('d29',0,'',J+A+'return()\nmessage(FATAL_ERROR gone)\n')
 q('d30',0,'','project(toy C)\nadd_library(toy SHARED toy.c)\ntarget_include_directories(toy PUBLIC include)\n',{'toy.c':'#include <toy/toy.h>\nint toy(void){return 1;}\n','include/toy/toy.h':'#ifndef T\n#define T\nint toy(void);\nstruct s { int class; };\n#endif\n'})
 q('d31',0,'',J+'macro(add_library name)\n  _add_library(${name} ${ARGN})\nendmacro()\n'+A)
 q('d32',1,'subproject-target',J+'link_directories(${CMAKE_SOURCE_DIR}/lib)\nadd_library(toy SHARED toy.cpp)\ntarget_include_directories(toy PUBLIC include)\ntarget_link_libraries(toy PRIVATE m_own)\n',{'lib/libm_own.so':'/* a script for the linker */ INPUT(-lm)\n'})
+
+# A second round, after the mistake that d14 showed.
+q('e01',0,'','cmake_minimum_required(VERSION 3.5...3.28)\n'+J+A)
+q('e02',0,'',J+'set(TOY_ROOT ${CMAKE_CURRENT_LIST_DIR})\nadd_library(toy STATIC)\nadd_library(Toy::Core ALIAS toy)\ntarget_sources(toy PRIVATE ${TOY_ROOT}/toy.cpp)\ntarget_include_directories(toy PUBLIC ${TOY_ROOT}/include)\n')
+q('e03',1,'subproject-target',J+'add_library(toy STATIC ${CMAKE_BINARY_DIR}/t.cpp)\nfile(COPY_FILE toy.cpp ${PROJECT_BINARY_DIR}/t.cpp)\ntarget_include_directories(toy PUBLIC include)\nset_source_files_properties(${CMAKE_BINARY_DIR}/t.cpp PROPERTIES GENERATED 1)\n')
+q('e04',1,'subproject-configure',J+A+'configure_file(${CMAKE_SOURCE_DIR}/v.in v.h)\n',{'v.in':'x\n'})
+q('e05',0,'',J+A+'configure_file(v.in ${CMAKE_BINARY_DIR}/v.h)\n',{'v.in':'x\n'})
+q('e06',1,'subproject-header',J+'add_compile_definitions(TOY_API=)\n'+A,{'include/toy/toy.h':'#pragma once\nTOY_API int toy();\n'})
+q('e07',0,'',J+A+'target_compile_definitions(toy PUBLIC TOY_API=)\n',{'include/toy/toy.h':'#pragma once\nTOY_API int toy();\n'})
+q('e08',1,'subproject-target',J+'if(PROJECT_IS_TOP_LEVEL)\n  set(TOY_BUILD ON)\nendif()\noption(TOY_BUILD "" OFF)\nif(TOY_BUILD)\n'+A+'endif()\n')
+q('e09',0,'',J+'add_library(toy OBJECT toy.cpp)\ntarget_include_directories(toy PUBLIC include)\nadd_library(all_of_toy STATIC $<TARGET_OBJECTS:toy>)\ntarget_link_libraries(all_of_toy PUBLIC toy)\nadd_library(toy::toy ALIAS all_of_toy)\n')
+q('e10',0,'common-target-name',J+A+'add_custom_target(format COMMAND ${CMAKE_COMMAND} -E true)\n')
+q('e11',0,'builds-extras',J+A+'add_executable(bench_toy app.cpp)\n',{'app.cpp':'int main(){}\n'})
+q('e12',0,'',J+'option(TOY_TESTS "" ${PROJECT_IS_TOP_LEVEL})\n'+A+'if(TOY_TESTS)\n  add_executable(toy_tests app.cpp)\nendif()\n',{'app.cpp':'int main(){}\n'})
+q('e13',0,'other-name',J+'add_library(toy STATIC toy.cpp)\ntarget_include_directories(toy PUBLIC $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>)\ninstall(TARGETS toy EXPORT t)\ninstall(EXPORT t NAMESPACE Toy:: DESTINATION lib/cmake/toy)\n')
+q('e14',0,'',J+'add_library(toy STATIC toy.cpp)\nset_target_properties(toy PROPERTIES EXPORT_NAME core)\nadd_library(Toy::core ALIAS toy)\ntarget_include_directories(toy PUBLIC $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>)\ninstall(TARGETS toy EXPORT t)\ninstall(EXPORT t NAMESPACE Toy:: DESTINATION lib/cmake/toy)\n')
+q('e15',1,'headers-unreachable',J+'add_library(toy INTERFACE)\nadd_library(toy::toy ALIAS toy)\n')
+q('e16',1,'subproject-header',J+'include_directories(${PROJECT_SOURCE_DIR}/include)\nadd_library(toy STATIC toy.cpp)\nadd_library(toy::toy ALIAS toy)\n')
+q('e17',0,'',J+'find_package(Threads REQUIRED)\n'+A+'target_link_libraries(toy PUBLIC Threads::Threads)\n')
+q('e18',0,'',J+'add_library(ext INTERFACE IMPORTED)\nset_target_properties(ext PROPERTIES INTERFACE_INCLUDE_DIRECTORIES ${PROJECT_SOURCE_DIR}/ext)\n'+A+'target_link_libraries(toy PRIVATE ext)\n',{'ext/ext.h':'\n','toy.cpp':'#include <ext.h>\nint toy(){return 1;}\n'})
+q('e19',0,'',J+'add_library(ext INTERFACE IMPORTED)\nset_target_properties(ext PROPERTIES INTERFACE_INCLUDE_DIRECTORIES ${PROJECT_SOURCE_DIR}/ext)\n'+A+'target_link_libraries(toy PUBLIC ext)\n',{'ext/ext.h':'\n','include/toy/toy.h':'#pragma once\n#include <ext.h>\nint toy();\n'})
+q('e20',0,'',J+'set(CMAKE_CXX_STANDARD 17)\nset(CMAKE_CXX_EXTENSIONS OFF)\nset(CMAKE_POSITION_INDEPENDENT_CODE ON)\n'+A.replace('STATIC','SHARED'))
+q('e21',0,'changes-consumer',J+'set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib CACHE INTERNAL "")\n'+A)
+q('e22',0,'',J+A+'install(TARGETS toy)\ninstall(CODE "message(FATAL_ERROR never)")\ninclude(CPack)\n')
 
 wrong=0
 for n,(code,kind,args) in P.items():
