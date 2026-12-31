@@ -423,6 +423,29 @@ The tests passed on Linux, 378 with GCC 13, also with the sanitizers, and 376 wi
 
 Not tried: the comparison of files on macOS and Windows.
 
+## 1.0.0: the source as a part of another project
+
+31 December 2026. The feature is `--subproject`.
+
+Why this one:
+
+- Everything up to 0.3.19 is about `find_package`. Whoever uses `FetchContent` or `add_subdirectory` gets the same `CMakeLists.txt` in another place, and other mistakes show. The CMake forum and the issue trackers of libraries have years of reports about one of them, `CMAKE_SOURCE_DIR` in a library.
+- I looked for a tool that does this and found none. There are templates and hand-written test projects. At least two well-known C libraries keep such a project for `find_package`, `add_subdirectory` and `FetchContent`. Authors who write their own do not need this one.
+- The other two ideas are weaker as a first feature. For a comparison with the previous release there are maintained tools for the API and ABI, so only the package itself would be left. For pkg-config, `pkg-config --validate` reads the file, and nothing found builds a program with it. Both are looked at again before 2.0.0.
+
+The search was a handful of web searches on 31 December 2026, not a survey.
+
+Decisions:
+
+- It is an option. Some libraries are not meant to be added as source, and a new finding would stop builds that are green today.
+- The same small consumers are put into the library's own build with `CMAKE_PROJECT_INCLUDE` and `cmake_language(DEFER)`. A failure is a finding only if they work there. So a header that is not meant to be included alone gives no false alarm, and a mistake that shows in both places is not noticed.
+- The own build is compiled only if something fails, so a healthy library is built once.
+- `add_subdirectory` stands for `FetchContent` too, which calls it. Nothing has to be downloaded.
+- A header that needs a newer C++ standard is a note, as with the installed package.
+- Tests and examples in the build of the other project are a note, and settings of the whole project too. They work.
+
+32 small packages with the answers written down before the first run, `d01` to `d32` in `packages.py`. One showed a false alarm, `headers-unreachable` for a library that changes the build type with `FORCE`. It is fixed and has a test. Before that, the 76 older packages showed that a header-only library without a folder in `$<BUILD_INTERFACE:...>` was not noticed.
+
 ## Build and layout
 
 C++20 and CMake, no third-party libraries. Separate files for running processes, reading exported CMake files, generating consumers, scanning paths and headers, and printing results. A composite GitHub Action builds the tool and runs `check`. License GPL-3.0-or-later, with a NOTICE file that keeps the Revengesuzuki name.

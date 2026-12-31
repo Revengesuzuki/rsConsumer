@@ -1,6 +1,6 @@
 <picture><source media="(prefers-color-scheme: light)" srcset="docs/images/art/banner-light.webp"><img width="100%" src="docs/images/art/banner-dark.webp" alt="rsConsumer. A tin labelled lib. Its ring pull has broken off."></picture>
 
-rsConsumer is for authors of C++ libraries that install a CMake package. It installs your library in a temporary folder, plays the part of the first person who calls `find_package`, and shows what goes wrong for them. You do not have to change the library or write a test project.
+rsConsumer is for authors of C++ libraries that install a CMake package. It installs your library in a temporary folder, plays the part of the first person who calls `find_package`, and shows what goes wrong for them. It can do the same for people who add your source with `FetchContent` or `add_subdirectory`. You do not have to change the library or write a test project.
 
 Try it on Linux or macOS, with the path of your library at the end:
 
@@ -85,6 +85,27 @@ If a package is there in two versions, only the one that `find_package` picks is
 
 To check a static and a shared build in one go, add `--shared-and-static`. It builds the library twice, with `BUILD_SHARED_LIBS` off and on, and reports each build under its own heading.
 
+### When others add your source
+
+Many people never install a library. They write `FetchContent` or `add_subdirectory`, and your `CMakeLists.txt` becomes a part of their project. Then `CMAKE_SOURCE_DIR` is their folder, and your tests may be built with their program. To try that too, add `--subproject`:
+
+```sh
+rsconsumer check path/to/library --subproject
+```
+
+The source is copied into another project, which links to each of your libraries and includes up to 25 headers of each. If something fails, the same is tried in your library's own build. It is a finding only if it works there. For a library with `include(${CMAKE_SOURCE_DIR}/cmake/more.cmake)` this comes out:
+
+```console
+Findings
+  [subproject-configure] add_subdirectory
+      stops with an error, although the library configures on its own.
+      > CMake Error at library/CMakeLists.txt:3 (include):
+[...]
+      > CMakeLists.txt:3 uses CMAKE_SOURCE_DIR, which is a folder of the other project here. PROJECT_SOURCE_DIR stays with the library.
+```
+
+`--subproject-only` leaves out the installed library, for example if yours has no install rules. The libraries that are tried are those with an alias and those that `install(TARGETS)` names. If there are none, it is every library outside of folders such as `tests` and `third_party`.
+
 `--json result.json` also writes the result as JSON, see [below](#json). A file that is already there is replaced.
 
 ## In GitHub Actions
@@ -93,7 +114,7 @@ To check a static and a shared build in one go, add `--shared-and-static`. It bu
 
 ```yaml
 - uses: actions/checkout@v5
-- uses: Revengesuzuki/rsConsumer@v0.3.19
+- uses: Revengesuzuki/rsConsumer@v1.0.0
   with:
     cmake-args: |
       -DTOY_INSTALL=ON
@@ -129,6 +150,15 @@ These make the exit code 1:
 | `leaked-path` | An installed CMake or pkg-config file uses the path of your source or build folder, or an `#include` line does |
 | `fixed-prefix`, `needs-author-tree` | It works or finds its files only at the old path, or only beside your source and build folders |
 
+With `--subproject` there are these too, and `headers-unreachable` can mean the source:
+
+| | |
+|---|---|
+| `subproject-configure` | CMake stops with an error if another project adds the source |
+| `subproject-target` | A library does not build there, or is not there at all |
+| `subproject-header` | A header compiles in your own build, but not for a project that links to the library |
+| `subproject-build` | Something else that is built there by default fails, such as an example |
+
 Use `--allow-fixed-prefix` if your package is not meant to be moved.
 
 If a target fails only because it links to a broken one, the finding is about the broken one and names the other.
@@ -157,7 +187,11 @@ These names appear only under "Notes" or "Not checked". Some of the names above 
 | `same-build` | `BUILD_SHARED_LIBS` made no difference |
 | `needs-language` | The package works only if the project enables C, and not with `project(app LANGUAGES CXX)` |
 | `second-find-package` | `find_package(toy)` works once and fails the second time in the same project. That happens if two parts of a project, or a project and another library, ask for the package |
-| `changes-consumer` | `find_package(toy)` changes settings of the whole project, such as `CMAKE_CXX_FLAGS` or `CMAKE_CXX_STANDARD`, or replaces `CMAKE_MODULE_PATH` |
+| `changes-consumer` | `find_package(toy)`, or the source with `--subproject`, changes settings of the whole project, such as `CMAKE_CXX_FLAGS` or `CMAKE_CXX_STANDARD`, or replaces `CMAKE_MODULE_PATH` |
+| `other-name` | The target is `toy::toy` after `find_package`, and only `toy` in a project that adds the source |
+| `builds-extras` | Tests or examples are built in every project that adds the source |
+| `common-target-name` | A target with a name such as `uninstall` or `docs`. Two of them in one project are an error in CMake |
+| `writes-to-consumer` | The library writes a file to the source folder of the project that adds it |
 
 | Not checked | |
 |---|---|
@@ -174,8 +208,8 @@ These names appear only under "Notes" or "Not checked". Some of the names above 
 |---|---|
 | `rsconsumer`, `format` | Version of the program, and of this layout, now 1. A new field does not change `format` |
 | `exit_code` | As above |
-| `builds` | One entry, or two with `--shared-and-static`. The rest of the table is about an entry |
-| `build` | `default`, `static` or `shared` |
+| `builds` | One entry, or more with `--shared-and-static` and `--subproject`. The rest of the table is about an entry |
+| `build` | `default`, `static` or `shared`. With `--subproject` it is `installed` in place of `default`, and there is one more entry, `subproject` |
 | `no_result_because` | The reason if the check stopped, else `null` |
 | `usable_targets`, `unusable_targets` | Targets for which a consumer builds or does not. A package that does not load is in the second list |
 | `headers_followed` | Number of installed headers whose `#include` lines were followed |
@@ -199,7 +233,7 @@ The others did not configure, build or install here, ran out of time, or needed 
 
 The first five samples showed four false alarms, and in two more projects a wrong finding stood next to real ones. The rules were changed each time and the table is from after that. The last two samples showed none. The table was made with version 0.3.0, always with a Release build.
 
-Version 0.3.1 fixes false alarms that the samples could not show, for example with `-DCMAKE_BUILD_TYPE=Debug`. It was compared with 0.3.0 on 36 well-known libraries. The output was the same for 34 of them. In the other two, a note about a header that has an installed namesake is gone. Ten of these libraries were also checked as Debug builds: 0.3.0 had wrong findings for all ten, 0.3.1 has one finding, and that one is real. Version 0.3.2 gave the same output as 0.3.1 in all 46 of these runs. Versions 0.3.3 to 0.3.19 were tried on about 2000 small packages written for that purpose, and on no real library. So nobody has measured how often `version-refused`, `function-broken`, `needs-language`, `changes-consumer` and `second-find-package`, and the checks of programs and plugins, are wrong on real packages. Still, expect an occasional false alarm on a project with an unusual layout.
+Version 0.3.1 fixes false alarms that the samples could not show, for example with `-DCMAKE_BUILD_TYPE=Debug`. It was compared with 0.3.0 on 36 well-known libraries. The output was the same for 34 of them. In the other two, a note about a header that has an installed namesake is gone. Ten of these libraries were also checked as Debug builds: 0.3.0 had wrong findings for all ten, 0.3.1 has one finding, and that one is real. Version 0.3.2 gave the same output as 0.3.1 in all 46 of these runs. Versions 0.3.3 to 1.0.0 were tried on about 2000 small packages written for that purpose, and on no real library. So nobody has measured how often the findings of `--subproject`, `version-refused`, `function-broken`, `needs-language`, `changes-consumer` and `second-find-package`, and the checks of programs and plugins, are wrong on real packages. Still, expect an occasional false alarm on a project with an unusual layout.
 
 ### Systems
 
@@ -243,6 +277,8 @@ Dropping a compile feature or a macro from the package was tried 43 times and ne
 
 If you can add a check to your own CMake files, look at KDE's [ECMInstalledLibraryCheck](https://api.kde.org/ecm/module/ECMInstalledLibraryCheck.html) first. You list the public headers, and it builds a consumer with one source file for each. It can also test version macros and compile definitions, which rsConsumer does not. Its manual says nothing about moving the installed files, so it can miss a path that still exists on your machine.
 
+I found no tool that adds the source of a library to another project and says what breaks. Some libraries have a test project of their own for it, and if yours does, you need `--subproject` less.
+
 CMake's own [VERIFY_INTERFACE_HEADER_SETS](https://cmake.org/cmake/help/latest/prop_tgt/VERIFY_INTERFACE_HEADER_SETS.html) compiles each header in your header sets alone. It works in the build folder and looks at no installed file.
 
 ## Limits
@@ -263,6 +299,7 @@ CMake's own [VERIFY_INTERFACE_HEADER_SETS](https://cmake.org/cmake/help/latest/p
 - The dependencies of your library have to be installed. A dependency that is missing on this machine, or here only in a wrong version, is reported as not checked.
 - CMake cannot work in a folder with one of the characters `[ ] ; " $ \ | < >` in its path. If the temporary folder or the folder after `--prefix` is one, there is no result.
 - The install step is refused if one of CMake's install rules writes outside the temporary folder. Custom install scripts are not inspected, and neither is what a project installs while it is built, as `ExternalProject` does.
+- `--subproject` adds the source once, with your default for `BUILD_SHARED_LIBS` and with `BUILD_TESTING` off. The other project enables C and C++ and uses `add_subdirectory`, which `FetchContent_MakeAvailable` calls too, so nothing is downloaded. Two versions of your library in one project, install rules that end up in the other project, and warnings from your headers are not looked at. A header that fails in your own build too is left out without a message, unless all of them fail. A macro that only your `target_compile_definitions(... PRIVATE)` sets is therefore not noticed there. The check of the installed library notices it.
 - If a project of yours builds the library with `ExternalProject`, the flags and include folders of that build are read too. They are not with `BUILD_IN_SOURCE`, or if CMake did not make the build. Then a macro or a dependency that the library forgets to pass on is not noticed.
 
 ## License
