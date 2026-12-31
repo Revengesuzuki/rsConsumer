@@ -1,5 +1,22 @@
 # Changes
 
+## 2.0.0
+
+New: `--previous DIR` compares your library with an older version, for example the last release, and shows what its users would lose. rsConsumer installs both and does with the new one what a consumer could do with the old one. Only what worked before is a finding.
+
+- Findings: `lost-package`, `package-breaks`, `lost-version`, `lost-target`, `target-breaks`, `lost-header`, `header-breaks`, `lost-component`, `lost-variable`, `lost-function`, `lost-pc-file`.
+- After a new major version, or a new minor one for 0.x, these are notes and the exit code stays 0.
+- Notes: `new-major-version`, `accepts-old-version`, `new-dependency`, `newer-standard`.
+- `DIR` is the source of the older version, or a folder where it is installed. It may be inside the folder of your library, as in a workflow with two checkouts.
+- `--previous-only` leaves out the other checks.
+- The JSON has a new field, `versions`. It is empty without `--previous`.
+
+Without `--previous`, the check and the exit codes are those of 1.0.0.
+
+Functions and classes are not compared. The README names tools for that.
+
+What was not tried: real libraries. The new findings were tested on small packages written for that purpose.
+
 ## 1.0.0
 
 New: `--subproject` tries your library for people who add its source with `FetchContent` or `add_subdirectory`, and not with `find_package`. rsConsumer copies the source into another project, links to each library there and includes the headers. If something fails, it is tried in your library's own build, and only what works there is a finding.
