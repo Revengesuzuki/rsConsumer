@@ -7,16 +7,37 @@
 
 namespace {
 
-// Reads little-endian numbers. What lies behind the end of the file is 0.
-struct Bytes {
-  std::string data;
-  std::uint64_t number(std::uint64_t at, int size) const {
+// Reads little-endian numbers. What lies behind the end of the file is 0. Files
+// with debug information can be large, so only the parts that are asked for are read.
+class Bytes {
+ public:
+  explicit Bytes(const fs::path& p) : in_(p, std::ios::binary) {}
+  std::uint64_t number(std::uint64_t at, int size) {
     std::uint64_t n = 0;
-    if (at > data.size() || data.size() - at < static_cast<size_t>(size)) return 0;
-    for (int i = size; i-- > 0;) n = n << 8 | static_cast<unsigned char>(data[at + i]);
+    for (int i = size; i-- > 0;) n = n << 8 | static_cast<unsigned char>(byte(at + static_cast<std::uint64_t>(i)));
     return n;
   }
-  std::string text(std::uint64_t at) const { return at < data.size() ? data.c_str() + at : std::string(); }
+  std::string text(std::uint64_t at) {
+    std::string out;
+    for (char c; out.size() < 65536 && (c = byte(at + out.size())) != 0;) out += c;
+    return out;
+  }
+
+ private:
+  char byte(std::uint64_t at) {
+    if (at / kPart != part_) {
+      part_ = at / kPart;
+      data_.assign(kPart, '\0');
+      in_.clear();
+      // More than any file has, and seekg takes a signed number.
+      if (at < std::uint64_t(1) << 60 && in_.seekg(static_cast<std::streamoff>(part_ * kPart))) in_.read(data_.data(), kPart);
+    }
+    return data_[at % kPart];
+  }
+  static constexpr std::uint64_t kPart = 16384;
+  std::ifstream in_;
+  std::string data_;
+  std::uint64_t part_ = ~std::uint64_t(0);
 };
 
 }  // namespace
@@ -25,7 +46,7 @@ std::optional<ElfFile> read_elf(const fs::path& p) {
   char start[6] = {};
   std::ifstream(p, std::ios::binary).read(start, sizeof start);
   if (std::string_view(start, 4) != "\x7f" "ELF" || start[5] != 1) return {};
-  const Bytes file{read_file(p)};
+  Bytes file(p);
   const bool wide = start[4] == 2;
   const int word = wide ? 8 : 4;
   const auto type = file.number(16, 2);
@@ -50,7 +71,7 @@ std::optional<ElfFile> read_elf(const fs::path& p) {
 
   std::uint64_t strings = 0;
   std::vector<std::uint64_t> needed, rpath, runpath;
-  for (std::uint64_t at = dynamic.offset; at + 2 * word <= dynamic.offset + dynamic.size && at < file.data.size(); at += 2 * word) {
+  for (std::uint64_t at = dynamic.offset; at - dynamic.offset < std::min<std::uint64_t>(dynamic.size, 1 << 20); at += 2 * static_cast<std::uint64_t>(word)) {
     const auto tag = file.number(at, word), value = file.number(at + word, word);
     if (tag == 0) break;
     if (tag == 1) needed.push_back(value);

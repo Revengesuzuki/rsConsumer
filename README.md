@@ -32,7 +32,7 @@ rsConsumer is a command line tool for C++ libraries that install a CMake package
 6. Every object of a static library is linked, which shows symbols that a forgotten private dependency should define. That includes library files that a target only names, by path or with `-L` and `-l`. On Linux every shared library is linked too, so that the linker looks for the libraries it needs. A C library is linked to a C program too, because C++ programs get libm by themselves. Nobody links to an installed program or plugin, so on Linux rsConsumer reads which libraries they need and looks for them where the system does.
 7. The headers users start from, at most 25 of them, are compiled with a consumer's flags. If one fails and your own `-D` or `-std` flags fix it, your package forgot to pass them on. The headers of a C library are compiled as C too.
 
-Your source folder is only read. Building a project runs whatever its CMake files and install scripts contain, so check only code you would build anyway.
+Your source folder is only read. Building a project runs whatever its CMake files and install scripts contain, so check only code you would build anyway. `cmake` is taken from the full paths in your `PATH` and never from the folder of the library.
 
 ## Get it
 
@@ -53,6 +53,8 @@ Options for the library go after `--`:
 ```sh
 rsconsumer check path/to/library -- -DTOY_INSTALL=ON -DCMAKE_PREFIX_PATH=/opt/deps
 ```
+
+`--preset` cannot be passed on, because a preset also chooses the build folder. Give its `cacheVariables` and its `toolchainFile` as `-D` options.
 
 The small projects get the same compiler, toolchain, system, build type and places to look for dependencies, but not the options of the library. An option that your toolchain file mentions, such as the name of a board, reaches them too. A relative place in `CMAKE_PREFIX_PATH` or a `*_DIR` starts in the folder of the library, as in CMake. With `--prefix` it starts in the current folder. If the library installs a dependency too, the small projects get that copy, and not the one that a `*_DIR` or `*_ROOT` in the options, the toolchain file or the environment names.
 
@@ -80,7 +82,7 @@ To check a static and a shared build in one go, add `--shared-and-static`. It bu
 
 ```yaml
 - uses: actions/checkout@v5
-- uses: Revengesuzuki/rsConsumer@v0.3.17
+- uses: Revengesuzuki/rsConsumer@v0.3.18
   with:
     cmake-args: |
       -DTOY_INSTALL=ON
@@ -186,7 +188,7 @@ The others did not configure, build or install here, ran out of time, or needed 
 
 The first five samples showed four false alarms, and in two more projects a wrong finding stood next to real ones. The rules were changed each time and the table is from after that. The last two samples showed none. The table was made with version 0.3.0, always with a Release build.
 
-Version 0.3.1 fixes false alarms that the samples could not show, for example with `-DCMAKE_BUILD_TYPE=Debug`. It was compared with 0.3.0 on 36 well-known libraries. The output was the same for 34 of them. In the other two, a note about a header that has an installed namesake is gone. Ten of these libraries were also checked as Debug builds: 0.3.0 had wrong findings for all ten, 0.3.1 has one finding, and that one is real. Version 0.3.2 gave the same output as 0.3.1 in all 46 of these runs. Versions 0.3.3 to 0.3.17 were tried on about 2000 small packages written for that purpose, and on no real library. So nobody has measured how often `version-refused`, `function-broken`, `needs-language`, `changes-consumer` and `second-find-package`, and the checks of programs and plugins, are wrong on real packages. Still, expect an occasional false alarm on a project with an unusual layout.
+Version 0.3.1 fixes false alarms that the samples could not show, for example with `-DCMAKE_BUILD_TYPE=Debug`. It was compared with 0.3.0 on 36 well-known libraries. The output was the same for 34 of them. In the other two, a note about a header that has an installed namesake is gone. Ten of these libraries were also checked as Debug builds: 0.3.0 had wrong findings for all ten, 0.3.1 has one finding, and that one is real. Version 0.3.2 gave the same output as 0.3.1 in all 46 of these runs. Versions 0.3.3 to 0.3.18 were tried on about 2000 small packages written for that purpose, and on no real library. So nobody has measured how often `version-refused`, `function-broken`, `needs-language`, `changes-consumer` and `second-find-package`, and the checks of programs and plugins, are wrong on real packages. Still, expect an occasional false alarm on a project with an unusual layout.
 
 ### Systems
 
@@ -194,8 +196,8 @@ Version 0.3.1 fixes false alarms that the samples could not show, for example wi
 |---|---|
 | Linux, GCC 13 and Clang 18, CMake 3.20, 3.28 and 4.5 | The tests, and the samples above with GCC 13 and CMake 3.28 or 3.31 |
 | macOS 15, Apple Clang 17 | The tests |
-| Windows Server 2025, Visual Studio 2026 (MSVC 19.52) | The tests with Ninja, 20 of them also with Visual Studio's own project files |
-| Windows Server 2025, MinGW GCC 15 | 66 of the tests with Ninja, one healthy library with Makefiles |
+| Windows Server 2025, Visual Studio 2026 (MSVC 19.52) | The tests with Ninja, 23 of them also with Visual Studio's own project files |
+| Windows Server 2025, MinGW GCC 15 | 79 of the tests with Ninja, one healthy library with Makefiles |
 
 The GitHub Action was run on `ubuntu-24.04`, `macos-15` and `windows-2025`, on a healthy library and on one without its header.
 
@@ -243,6 +245,7 @@ CMake's own [VERIFY_INTERFACE_HEADER_SETS](https://cmake.org/cmake/help/latest/p
 - What a shared library needs is checked only on Linux with GNU's linker. The other linkers that were tried, lld and gold, say nothing if a library is missing. Programs and plugins are looked at on Linux with every linker. Nothing is said about them if the library is installed and one of the installed files mentions `LD_LIBRARY_PATH`, or if the option `--package` is used.
 - If the headers of a dependency are in a folder that the compiler searches by itself, such as `/usr/include`, every consumer here finds them. A dependency that should be `PUBLIC` is then not noticed.
 - A header is fine here if one of the targets makes it work. If two targets share an include folder, and only one of them passes a dependency on that both need, the mistake in the other is not noticed.
+- The headers inside of a macOS framework are not followed, so a header that is missing there is not noticed.
 - Nothing is run. A library that builds and links but behaves differently for consumers looks fine here. That goes for installed programs and plugins too, and for functions and macros of the package. rsConsumer only reads them, and sees a file or target of yours that they name and that is not there.
 - Library files that a target names are not looked at with Visual Studio, or if they are named only in `INTERFACE_LINK_OPTIONS`. With `--prefix` the name of the file has to contain the name of the package.
 - The small projects are written in C++, and for a C library one of them in C. Headers of a C library that are no C++ are compiled as C. CMake tells Visual Studio's compiler that the headers of an installed package are external, and then it accepts a few mistakes, such as a missing type in some places. Consumers get no error there, and rsConsumer does not report one. Fortran module files are not checked.

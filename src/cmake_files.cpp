@@ -205,7 +205,10 @@ std::vector<std::string> outside_destinations(const fs::path& build, const fs::p
     std::map<std::string, std::string> vars{{"CMAKE_INSTALL_PREFIX", prefix.generic_string()}};
     auto expand = [&](std::string s) {
       s = replace_all(std::move(s), "$ENV{DESTDIR}", "");  // run() removes this variable
-      for (const auto& [name, value] : vars) s = replace_all(std::move(s), "${" + name + "}", value);
+      for (const auto& [name, value] : vars)
+        s = replace_all(std::move(s), "${" + name + "}", value);
+      // A variable can double itself again and again. No path is that long.
+      if (s.size() > 10000) s = "$";
       return s;
     };
     for (const auto& c : parse_cmake(read_file(p))) {

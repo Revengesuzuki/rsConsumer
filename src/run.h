@@ -12,6 +12,7 @@ struct RunResult {
 
 // Runs a program without a shell and waits for it. The whole process group is
 // killed when the time limit is reached or the user presses Ctrl-C.
+// A name without a folder is looked for only in the absolute folders of PATH.
 RunResult run(const std::vector<std::string>& args, const fs::path& cwd, int timeout_seconds);
 
 void install_signal_handlers();
@@ -22,6 +23,9 @@ extern const char* const kNullDevice;
 
 // Creates a new folder with a random name below parent.
 fs::path make_temp_folder(const fs::path& parent);
+// Removes the folder, also what is read-only in it. Links are removed and never
+// followed. False if something is left.
+bool remove_folder(const fs::path& folder);
 // The path as CMake and the compiler will print it: absolute, without links.
 // On Windows also without short names such as RUNNER~1.
 fs::path real_path(const fs::path& p);

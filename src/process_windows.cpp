@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "run.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <random>
@@ -44,6 +45,43 @@ std::wstring quoted(const std::wstring& a) {
 
 std::wstring wide(const std::string& s) { return fs::path(s).wstring(); }
 
+// CreateProcess would first look in the folder of rsconsumer and in the current
+// one, which is often the library that is checked.
+std::wstring in_path(const std::wstring& name) {
+  std::wstring path(32768, L'\0');
+  path.resize(GetEnvironmentVariableW(L"PATH", path.data(), static_cast<DWORD>(path.size())));
+  for (size_t from = 0; from < path.size();) {
+    const size_t end = std::min(path.find(L';', from), path.size());
+    std::wstring dir = path.substr(from, end - from);
+    std::erase(dir, L'"');
+    from = end + 1;
+    if (!fs::path(dir).is_absolute()) continue;
+    for (const wchar_t* ending : {L".exe", L".com", L""})
+      if (const fs::path file = fs::path(dir) / (name + ending); (*ending || file.has_extension()) && is_file(file)) return file.wstring();
+  }
+  return {};
+}
+
+// Links and junctions are removed, and what they lead to is left alone.
+// std::filesystem of MinGW does not know them.
+bool remove_entry(const std::wstring& path, DWORD attributes) {
+  if (attributes & FILE_ATTRIBUTE_READONLY) SetFileAttributesW(path.c_str(), attributes & ~static_cast<DWORD>(FILE_ATTRIBUTE_READONLY));
+  if (!(attributes & FILE_ATTRIBUTE_DIRECTORY)) return DeleteFileW(path.c_str());
+  if (!(attributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
+    std::vector<std::pair<std::wstring, DWORD>> entries;
+    WIN32_FIND_DATAW data{};
+    if (const HANDLE find = FindFirstFileW((path + L"\\*").c_str(), &data); find != INVALID_HANDLE_VALUE) {
+      do {
+        const std::wstring name = data.cFileName;
+        if (name != L"." && name != L"..") entries.emplace_back(path + L"\\" + name, data.dwFileAttributes);
+      } while (FindNextFileW(find, &data));
+      FindClose(find);
+    }
+    for (const auto& [entry, kind] : entries) remove_entry(entry, kind);
+  }
+  return RemoveDirectoryW(path.c_str());
+}
+
 struct Handle {
   HANDLE h = nullptr;
   ~Handle() { close(); }
@@ -66,6 +104,19 @@ fs::path make_temp_folder(const fs::path& parent) {
     if (fs::create_directory(p, ec)) return p;
   }
   throw std::runtime_error("cannot create a folder in " + parent.string());
+}
+
+bool remove_folder(const fs::path& folder) {
+  // With this start a path can be longer than 260 characters.
+  std::wstring path = fs::path(folder).make_preferred().wstring();
+  if (!path.starts_with(L"\\\\")) path = L"\\\\?\\" + path;
+  for (int i = 0; i < 20; ++i) {
+    const DWORD attributes = GetFileAttributesW(path.c_str());
+    if (attributes == INVALID_FILE_ATTRIBUTES || remove_entry(path, attributes)) return true;
+    // A virus scanner can hold a new file open for a moment.
+    Sleep(250);
+  }
+  return false;
 }
 
 fs::path real_path(const fs::path& p) {
@@ -102,6 +153,17 @@ RunResult run(const std::vector<std::string>& args, const fs::path& cwd, int tim
   std::wstring line;
   for (const auto& a : args) line += (line.empty() ? L"" : L" ") + quoted(wide(a));
 
+  // A name with a folder is taken as it is.
+  std::wstring program;
+  if (args[0].find_first_of("/\\:") == std::string::npos) {
+    program = in_path(wide(args[0]));
+    if (program.empty()) {
+      result.code = 127;
+      result.output = args[0] + " is not in PATH";
+      return result;
+    }
+  }
+
   SECURITY_ATTRIBUTES inherit{sizeof inherit, nullptr, TRUE};
   Handle read_end, write_end, null, job;
   if (!CreatePipe(&read_end.h, &write_end.h, &inherit, 0)) throw std::runtime_error("CreatePipe failed");
@@ -121,7 +183,7 @@ RunResult run(const std::vector<std::string>& args, const fs::path& cwd, int tim
   start.hStdOutput = write_end.h;
   start.hStdError = write_end.h;
   PROCESS_INFORMATION info{};
-  if (!CreateProcessW(nullptr, line.data(), nullptr, nullptr, TRUE,
+  if (!CreateProcessW(program.empty() ? nullptr : program.c_str(), line.data(), nullptr, nullptr, TRUE,
                       CREATE_SUSPENDED | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW, nullptr, cwd.wstring().c_str(),
                       &start, &info)) {
     result.code = 127;
@@ -136,7 +198,7 @@ RunResult run(const std::vector<std::string>& args, const fs::path& cwd, int tim
   std::thread reader([&] {
     char buf[65536];
     DWORD n = 0;
-    while (ReadFile(read_end.h, buf, sizeof buf, &n, nullptr) && n) result.output.append(buf, n);
+    while (ReadFile(read_end.h, buf, sizeof buf, &n, nullptr) && n) add_output(result.output, buf, n);
   });
   using clock = std::chrono::steady_clock;
   const auto deadline = clock::now() + std::chrono::seconds(timeout_seconds);

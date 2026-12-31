@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(rsConsumer VERSION 0.3.17 LANGUAGES CXX)
+project(rsConsumer VERSION 0.3.18 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -54,6 +54,10 @@ endif()
 add_executable(rsconsumer src/main.cpp)
 target_link_libraries(rsconsumer PRIVATE rsconsumer_core)
 target_compile_options(rsconsumer PRIVATE ${warnings})
+if(MINGW)
+  # Else Windows could take libstdc++-6.dll from the folder where rsconsumer is started.
+  target_link_options(rsconsumer PRIVATE -static)
+endif()
 
 include(GNUInstallDirs)
 install(TARGETS rsconsumer)

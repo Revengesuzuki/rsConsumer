@@ -13,7 +13,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   list(APPEND some_systems wrong_config_name)
 endif()
 if(NOT WIN32)
-  list(APPEND some_systems closed_pipe healthy_makefiles prefix_by_link)
+  list(APPEND some_systems closed_pipe source_with_a_pipe healthy_makefiles prefix_by_link)
 endif()
 find_program(ninja ninja)
 if(ninja)
@@ -25,6 +25,14 @@ if(NOT MSVC)
     c_header_of_cpp_library variables_and_private_library named_library_by_flag healthy_named_libraries named_library_split)
   # Visual Studio's compiler gives no finding for TOY_INT new; in a C header, see PLAN.md.
   list(APPEND some_systems type_forgotten_in_c_header)
+endif()
+if(WIN32)
+  list(APPEND some_systems healthy_dll_by_hand dll_without_import_library dll_import_library_misspelled dll_not_installed healthy_window_program)
+endif()
+if(APPLE)
+  list(APPEND some_systems healthy_framework healthy_framework_and_headers healthy_framework_headers_only_outside framework_without_headers
+    healthy_plugin_bundle healthy_application healthy_application_with_plugins application_with_plugins_header_missing
+    healthy_text_stub text_stub_too_late healthy_dylib_by_hand dylib_misspelled)
 endif()
 if(CMAKE_GENERATOR MATCHES "Visual Studio")
   list(APPEND some_systems healthy_platform)
@@ -69,6 +77,7 @@ if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.28 AND ninja AND
   list(APPEND some_systems healthy_module_file_set module_file_set_needs_missing_header)
 endif()
 foreach(name IN ITEMS ${some_systems}
+    programs_in_current_folder link_to_a_folder_of_the_user
     healthy healthy_static_dependency healthy_header_only healthy_components
     healthy_overwrites_dir healthy_install_code healthy_unreached_umbrella
     healthy_destdir healthy_separate_option healthy_debug healthy_no_build_type healthy_own_build_type
@@ -119,6 +128,7 @@ foreach(name IN ITEMS ${some_systems}
     prefix_one_of_two_packages other_package_forgotten version_file_refuses
     headers_alone_component headers_alone_component_named headers_alone_component_fails
     object_library_lacks toolchain_with_own_root toolchain_replaces_prefix_path toolchain_asks_for_variable
+    healthy_shared healthy_shared_debug healthy_debug_information healthy_plugin_exported healthy_shared_and_program healthy_plugin_by_hand
     healthy_program healthy_program_by_hand program_not_there program_in_old_prefix program_never_included
     healthy_program_with_plugins program_with_plugins_forgets program_with_plugins_header_missing program_with_exports_only plugin_not_there
     healthy_version_file healthy_version_beta version_file_only_the_number version_file_not_filled_in version_file_not_looked_for

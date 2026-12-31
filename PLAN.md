@@ -355,6 +355,24 @@ The new code that reads ELF files got 3000 damaged files, built with the address
 
 Not done: a trial of the new findings on real packages. It would be the sample under another name, and that waits for the owner.
 
+## State on 31 December 2026, after 0.3.17
+
+Done: 15 small packages, 12 for toolchain files and 3 for `CMakePresets.json`. Two of them were built for Windows with a MinGW cross compiler. The expected answer was written down before the first run. No mistake found in the program. `--preset` is refused with a message, and README.md says now what to do instead.
+
+After that, 28 small packages with programs, plugins and libraries in the forms that macOS and Windows have: DLLs with and without an import library, debug names, window programs, frameworks, bundles, applications and text stubs. The expected answers were written down before the first run there. They are tests now.
+
+- Windows: no mistake found in the rules. One expectation was wrong: if the DLL is missing, the package does not load at all, so it is `package-broken`.
+- macOS: a framework that installs its headers a second time in `include` was `headers-unreachable`. That was a false alarm. A framework with `PUBLIC_HEADER` has no headers if they are not sources of the target too, and there `no-headers` was right and the expectation wrong. If a library gets `ENABLE_EXPORTS` only after `install()`, its `.tbd` file stays behind and nobody can link to it, and `target-broken` was right.
+- Not noticed: a header that is missing inside of a framework, and libraries that installed programs need there.
+
+Two tests for safety failed with the code of 0.3.17. On Windows a `cmake.exe` in the current folder was started. The MinGW build deleted a file behind a junction, and on macOS and Linux a file behind a link got write permission. All of this is fixed in 0.3.18.
+
+Also tried on Linux: 29 packages with strange content, such as binary data in headers and CMake files, 200000 brackets, endless output, files of 3 GB, a socket in the source and a header that includes itself. A socket or pipe in the source stopped the check. The files of 3 GB used up the memory, and so did install code that doubles a variable 60 times. All three are fixed. 10500 damaged files for the readers of CMake, ELF, JSON and compiler output, with the address and undefined behaviour sanitizers, showed no error.
+
+24 more small packages, half of them with a mistake, gave the expected answer. Two expectations had to be corrected first: one package had a typing error, and a header that needs C++20 is a note by design.
+
+All tests passed on Linux: 375 with GCC 13, 377 with GCC 14 and 373 with Clang. On Windows and macOS they passed too, after the test for text stubs was corrected.
+
 ## What 1.0.0 needs
 
 1.0.0 promises that the exit codes, the names of the findings, the inputs and outputs of the action and `format` 1 of the JSON file stay as they are.
@@ -378,7 +396,7 @@ As a small step before it, all 110 packages made for 0.3.12 were checked once mo
 
 Without the sample, the last release on 23 January is a 0.x version, and the README goes on saying that the newer versions were tried on no real library.
 
-Next: the sample, if the owner allows it. Until 20 January also more small packages, for places where few have been tried: programs and plugins on macOS and Windows, and libraries that are built with a toolchain file or a preset. A run on Windows and macOS only before a release. From 21 January only checks and bug fixes.
+Next: the sample, if the owner allows it. Until 20 January also more small packages, for places where few have been tried: programs and plugins on macOS and Windows. A run on Windows and macOS only before a release. From 21 January only checks and bug fixes.
 
 ## Build and layout
 
