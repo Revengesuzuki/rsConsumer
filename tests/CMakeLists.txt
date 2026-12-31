@@ -42,7 +42,10 @@ if(pkg_config AND NOT MSVC)
     pc_undefined_variable pc_no_cflags pc_inner_folder pc_other_name pc_no_library_folder pc_no_libs
     pc_library_not_installed pc_undefined_symbols pc_private_library pc_macro pc_macro_alone pc_header_not_alone
     pc_requires_missing pc_requires_own pc_no_name pc_version pc_fixed_prefix pc_fixed_prefix_allowed
-    pc_header_only pc_one_of_two pc_two pc_only_and_headers pc_c_library pc_c_library_private pc_odd_option pc_version_with_letter)
+    pc_header_only pc_one_of_two pc_two pc_only_and_headers pc_odd_option pc_temp_folder_with_space pc_version_with_letter)
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")  # elsewhere every C program gets libm
+    list(APPEND some_systems pc_c_library pc_c_library_private)
+  endif()
 else()
   message(STATUS "The tests of --pkg-config are left out")
 endif()

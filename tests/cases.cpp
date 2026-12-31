@@ -2072,6 +2072,7 @@ std::map<std::string, Case> cases() {
   two["CMakeLists.txt"] += "file(WRITE ${CMAKE_BINARY_DIR}/other.pc \"Name: other\\nDescription: other\\nVersion: 1\\nLibs: -lnothere_rs\\n\")\ninstall(FILES ${CMAKE_BINARY_DIR}/other.pc DESTINATION lib/pkgconfig)\n";
   c["pc_one_of_two"] = {two, 0, {"Nothing found in 1 .pc file."}, {"other"}, {"--pkg-config-only", "--package", "toy"}, {}};
   c["pc_two"] = {two, 0, {"built a consumer for toy.pc", "[dependency-not-here] -lnothere_rs"}, {"Findings"}, only, {}};
+  c["pc_temp_folder_with_space"] = {with(good), 2, {"No result: files for pkg-config rarely work in a folder such as", "Set TMPDIR to another place"}, {"Findings"}, only, {}};
   c["pc_only_and_headers"] = {with(good), 2, {"--pkg-config-only leaves that out"}, {}, {"--pkg-config-only", "--headers"}, {}};
   c["pc_odd_option"] = {with(replace_all(good, "-I${includedir}", "-I${includedir} -o @CMAKE_SOURCE_DIR@/../../out.txt")), 2, {"[pc-odd-option] toy.pc", "gives consumers the option -o"}, {"Findings"}, only, [](const fs::path& s) { return !fs::exists(s / "../out.txt") && !fs::exists(s / "../../out.txt"); }};
   c["pc_c_library"] = {{{"CMakeLists.txt", "cmake_minimum_required(VERSION 3.20)\nproject(toy VERSION 1.0 LANGUAGES C)\nadd_library(toy STATIC toy.c)\ntarget_include_directories(toy PRIVATE include)\ninstall(TARGETS toy ARCHIVE DESTINATION lib)\ninstall(DIRECTORY include/ DESTINATION include)\n" + install_pc},
@@ -2106,7 +2107,7 @@ static int run_case(int argc, char** argv) {
   const Case& c = it->second;
 
   fs::path dir = make_temp_folder(fs::canonical(fs::temp_directory_path()));
-  if (std::string more = name == "prefix_with_space" ? " with space" : name == "library_gone_from_components_folder" ? " components" : name == "odd_temp_folder" ? " [1]" : contains(name, "letters") ? kLetters : ""; !more.empty()) {
+  if (std::string more = name == "prefix_with_space" || name == "pc_temp_folder_with_space" ? " with space" : name == "library_gone_from_components_folder" ? " components" : name == "odd_temp_folder" ? " [1]" : contains(name, "letters") ? kLetters : ""; !more.empty()) {
     fs::rename(dir, dir.string() + more);
     dir += more;
   }
