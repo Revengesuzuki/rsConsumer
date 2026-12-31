@@ -83,6 +83,11 @@ class ConsumerLab {
                                  const std::vector<Whole>& whole = {}, const std::vector<std::string>& extra = {},
                                  const std::string& after_find = {});
 
+  // One program that uses nothing, with the settings of every consumer.
+  TargetBuild empty_program(bool in_c);
+  // What CMake gives the linker for each program, from the options or the toolchain.
+  std::string linker_flags() const;
+
   // The same for one target and a C program. Its linker does not add the C++
   // runtime and libm by itself, unless the target says that C++ is in it.
   TargetBuild build_c(const PackageConfig& pkg, const std::string& target, bool hint, const Whole& whole);

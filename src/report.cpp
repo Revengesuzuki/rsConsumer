@@ -50,6 +50,7 @@ int exit_code(const std::vector<Report>& reports) {
 
 void print_report(std::ostream& out, const Report& r) {
   if (r.build == "comparison") out << "== compared with the previous version ==\n";
+  else if (r.build == "pkg-config") out << "== used with pkg-config ==\n";
   else if (!r.build.empty()) out << "== " << r.build << " build ==\n";
   if (!r.stopped.empty()) {
     out << "No result: " << r.stopped << "\n";
@@ -69,13 +70,13 @@ void print_report(std::ostream& out, const Report& r) {
   switch (r.exit_code()) {
     case 0:
       if (r.compared) out << "No finding. Still there: " << plural(r.usable.size(), "target") << " of the previous version.";
-      else out << "Nothing found in " << plural(r.usable.size(), "target") << ".";
+      else out << "Nothing found in " << plural(r.usable.size(), r.build == "pkg-config" ? ".pc file" : "target") << ".";
       break;
     case 1:
       out << plural(r.count(Level::Error), "finding") << ".";
       break;
     default:
-      out << "No target could be tried, so there is no result.";
+      out << (r.build == "pkg-config" ? "No .pc file" : "No target") << " could be tried, so there is no result.";
   }
   if (size_t n = r.count(Level::Unchecked)) out << " " << plural(n, "thing") << " not checked.";
   out << "\n";

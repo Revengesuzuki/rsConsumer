@@ -23,6 +23,9 @@ options:
   --subproject          also add the source to another project, as
                         add_subdirectory and FetchContent do
   --subproject-only     only that, for a library that installs nothing
+  --pkg-config          also use the installed .pc files, as programs do that
+                        find the library with pkg-config
+  --pkg-config-only     only that, for a library without a CMake package
   --previous DIR        also compare with an older version and show what its
                         consumers lose. DIR has its source, or is the folder
                         above lib and include if it is installed
@@ -110,6 +113,9 @@ Options parse(const std::vector<std::string>& args, Output& output) {
     } else if (a == "--subproject" || a == "--subproject-only") {
       o.subproject = true;
       if (a == "--subproject-only") o.installed = false;
+    } else if (a == "--pkg-config" || a == "--pkg-config-only") {
+      o.pkg_config = true;
+      if (a == "--pkg-config-only") o.installed = false;
     } else if (a == "--previous") {
       o.previous = value();
     } else if (a == "--previous-only") {
@@ -160,9 +166,10 @@ Options parse(const std::vector<std::string>& args, Output& output) {
     if (!is_file(o.previous / "CMakeLists.txt") && package_configs(o.previous).empty())
       bad_usage(o.previous.generic_string() + " has neither a CMakeLists.txt nor an installed CMake package");
   }
-  if (!o.installed && (o.shared_and_static || o.headers || o.allow_fixed_prefix || (o.previous.empty() && (!o.packages.empty() || !o.components.empty()))))
-    bad_usage(previous_only ? "--shared-and-static, --headers and --allow-fixed-prefix are not about the comparison, and --previous-only does nothing else"
-                            : "--shared-and-static, --headers, --allow-fixed-prefix, --package and --components are about the installed library, --subproject-only does not install it");
+  if (!o.installed && (o.shared_and_static || o.headers || (o.allow_fixed_prefix && !o.pkg_config) || (o.previous.empty() && ((!o.packages.empty() && !o.pkg_config) || !o.components.empty()))))
+    bad_usage(previous_only  ? "--shared-and-static, --headers and --allow-fixed-prefix are not about the comparison, and --previous-only does nothing else"
+              : o.pkg_config ? "--shared-and-static, --headers and --components are about the CMake package, and --pkg-config-only leaves that out"
+                             : "--shared-and-static, --headers, --allow-fixed-prefix, --package and --components are about the installed library, --subproject-only does not install it");
   if (o.shared_and_static) {
     if (!o.prefix.empty()) bad_usage("--shared-and-static needs the source");
     for (const auto& a : o.cmake_args)

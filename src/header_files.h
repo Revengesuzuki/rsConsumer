@@ -59,5 +59,9 @@ std::set<fs::path> library_sources(const Workspace& ws, const std::set<std::stri
 // the author's build.
 std::set<std::string> libraries_behind(const Workspace& ws, const std::set<std::string>& names);
 
+// What the programs and libraries of the author's build give the linker: files,
+// and options such as -lz.
+std::vector<std::string> link_fragments(const Workspace& ws);
+
 // Folders the author's own build searched, where they are now.
 std::set<fs::path> author_include_dirs(const Workspace& ws);
