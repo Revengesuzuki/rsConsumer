@@ -1,5 +1,14 @@
 # Changes
 
+## 3.0.0
+
+The number was chosen so that all 20 projects of the owner have the same version. There was no 1.0 or 2.0, and nothing that worked with 0.3.18 has to be changed.
+
+- The exit codes, the names of the findings, the inputs and outputs of the action and `format` 1 of the JSON file stay as they are from now on.
+- The program is the same as 0.3.18. The tools for the audits before a release are in `tests/audit`.
+
+What was tried: the tests on Linux, macOS and Windows, packages with strange content, damaged files and about 2000 small packages written for that purpose. What was not tried: real libraries, since 0.3.2.
+
 ## 0.3.18
 
 Three of these mistakes could change or delete files of the user, or run a program from the library that is checked. Please update.

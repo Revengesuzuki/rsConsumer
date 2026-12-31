@@ -373,44 +373,52 @@ Also tried on Linux: 29 packages with strange content, such as binary data in he
 
 All tests passed on Linux: 375 with GCC 13, 377 with GCC 14 and 373 with Clang. On Windows and macOS they passed too, after the test for text stubs was corrected.
 
-## What 1.0.0 needs
+## What 3.0.0 needs
 
-1.0.0 promises that the exit codes, the names of the findings, the inputs and outputs of the action and `format` 1 of the JSON file stay as they are.
+The version after 0.3.18 is 3.0.0. The number does not stand for a change in the program. The owner has 20 projects and gives them all the same version.
+
+From 3.0.0 on, the exit codes, the names of the findings, the inputs and outputs of the action and `format` 1 of the JSON file stay as they are.
+
+A full audit is all of this, with the code that is going to be released:
+
+1. The tests on Linux with GCC 13, GCC 14 and Clang 18, on macOS, and on Windows with Visual Studio and MinGW.
+2. The tests on Linux once more with the address and undefined behaviour sanitizers.
+3. The packages with strange content: empty, damaged, very large and hostile. No crash, no change to a file outside of the temporary folder, and nothing left there.
+4. Damaged files for the readers of CMake, ELF, JSON and compiler output, with a new seed.
+5. At least 20 new small packages, half of them healthy, with the answers written down before.
+6. The commands of README.md, with the sources of the release in an empty folder.
+
+An audit that shows a mistake in the program does not count, and the next one starts again from zero.
 
 | | State |
 |---|---|
-| Names, exit codes, action and JSON described in the README | Done in 0.3.12. The names of 13 notes and of things not checked, and the input `path`, were missing. The test `names` compares the sources and `action.yml` with the README now |
-| A random sample of real projects with the rules since 0.3.1, half of it as Debug builds, with at most one false alarm in 50 projects | Open. It is not started without the owner's permission. How it will be done is written below |
-| No change to the rules after that sample, except for mistakes that it shows | Open |
-| The tests on Linux, Windows and macOS with the last code | Before each release |
-| `uses: Revengesuzuki/rsConsumer@...` tried from another repository, and a `v1` tag | Only possible when the repository is public. The owner decides that |
+| First audit without a mistake | Done on 31 December 2026 with the code of 0.3.18: 375, 377 and 373 tests on Linux, the run "Windows and macOS" number 35, 375 tests with the sanitizers, 28 strange packages, 28000 damaged files with seed 77, 22 new small packages, and the commands of the README with the files of the release |
+| Second audit in a row without a mistake | Done on 31 December 2026 with the code of 3.0.0, which is that of 0.3.18 with another number: 375, 377 and 373 tests on Linux, the run "Windows and macOS" number 36, 375 tests with the sanitizers, 28 strange packages, 30800 damaged files with seed 311226, 30 new small packages and the 46 already in `packages.py`, and the commands of the README |
+| The tests of `main` green on every system | Done for 0.3.18 |
+| The action tried from another public repository | Done with `v0.3.18` in [rsConsumer-example](https://github.com/Revengesuzuki/rsConsumer-example), on Linux, macOS and Windows, with a healthy library and one that forgets its headers. To do again with `v3.0.0` |
+| No open pull request and no draft | Done, apart from the one for 3.0.0 |
+| README, CHANGELOG and known limits up to date | Read once more on 31 December 2026. One limit was added |
 
-The sample, decided before it is drawn:
+Three of the 30 expectations in the second audit were wrong and had to be corrected: `c05`, `c19` and `c25` in `packages.py`. In `c05` a finding came where a note was expected, and in `c25` the finding had another name. In `c19` an installed program has no `INSTALL_RPATH` for a library in `lib`. That gives no finding, because the system looks in `lib` if the prefix is `/usr`, and README.md says so now.
 
-- Projects are drawn with a written down seed from the two lists of the earlier samples, without the projects that were in one of them, until 100 have given a result. Every second one is built as Debug.
-- The version, compiler, CMake version and options are fixed first, and are the same for all.
-- Every project with exit code 1 is read by hand and tried with a consumer that rsConsumer did not write. A finding is a false alarm if that consumer works and the message is not true. One wrong finding next to real ones counts too.
-- More than two false alarms in the 100 mean that the rules have to change, and then a new sample is needed.
+The tools for the audit are in `tests/audit`. `strange.py` and `damaged.cpp` cover 3 and 4. `packages.py` has the small packages of the two rounds so far, and each audit adds new ones.
 
-As a small step before it, all 110 packages made for 0.3.12 were checked once more as Debug builds. Exit code, names and subjects were the same as with Release for each of them. That does not replace the sample.
-
-Without the sample, the last release on 23 January is a 0.x version, and the README goes on saying that the newer versions were tried on no real library.
-
-Next: the sample, if the owner allows it. Until 20 January also more small packages, for places where few have been tried: programs and plugins on macOS and Windows. A run on Windows and macOS only before a release. From 21 January only checks and bug fixes.
+A random sample of real projects was planned for 1.0.0. The owner has not allowed it, so it is left out, and README.md says that nothing since 0.3.2 was tried on real libraries.
 
 ## Build and layout
 
 C++20 and CMake, no third-party libraries. Separate files for running processes, reading exported CMake files, generating consumers, scanning paths and headers, and printing results. A composite GitHub Action builds the tool and runs `check`. License GPL-3.0-or-later, with a NOTICE file that keeps the Revengesuzuki name.
 
-Linux comes first. macOS and Windows are listed as supported only after a real run there; those CI jobs run by hand or before a release, to save Actions minutes.
+Linux comes first. macOS and Windows are listed as supported only after a real run there; those CI jobs run by hand or before a release.
 
 ## Dates
 
 | Until | Work |
 |---|---|
-| 10 January | Steps 1 to 7 on Linux, tests with small broken libraries, one for each finding, plus healthy ones |
-| 20 January | Action, JSON output, shared and static builds, macOS and Windows runs, more random samples |
-| 21 to 23 January | Audit and bug fixes, last release on the 23rd |
+| 1 January | Releases of what was waiting |
+| 2 to 4 January | Audits and bug fixes, nothing new |
+| 5 January | 3.0.0 at the latest. It does not wait if the list above is done |
+| 7 January, 00:00 | End of the work |
 
 The first version is good enough when it finds the 7 usability and path problems from the trial again, reports no false alarm at exit code 1 on the 60 clean projects, and does the same on the second sample after a hand check.
 
