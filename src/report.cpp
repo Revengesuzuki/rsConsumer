@@ -18,7 +18,7 @@ size_t Report::count(Level level) const {
 int Report::exit_code() const {
   if (!stopped.empty()) return 2;
   if (count(Level::Error)) return 1;
-  return usable.empty() ? 2 : 0;
+  return usable.empty() && !compared ? 2 : 0;
 }
 
 namespace {
@@ -49,11 +49,13 @@ int exit_code(const std::vector<Report>& reports) {
 }
 
 void print_report(std::ostream& out, const Report& r) {
-  if (!r.build.empty()) out << "== " << r.build << " build ==\n";
+  if (r.build == "comparison") out << "== compared with the previous version ==\n";
+  else if (!r.build.empty()) out << "== " << r.build << " build ==\n";
   if (!r.stopped.empty()) {
     out << "No result: " << r.stopped << "\n";
     return;
   }
+  for (const auto& v : r.versions) out << v << "\n";
   for (const auto& t : r.usable) out << "built a consumer for " << t << "\n";
   for (const auto& t : r.unusable) out << "NO consumer builds for " << t << "\n";
   if (r.headers_scanned)
@@ -66,7 +68,8 @@ void print_report(std::ostream& out, const Report& r) {
   out << "\n";
   switch (r.exit_code()) {
     case 0:
-      out << "Nothing found in " << plural(r.usable.size(), "target") << ".";
+      if (r.compared) out << "No finding. Still there: " << plural(r.usable.size(), "target") << " of the previous version.";
+      else out << "Nothing found in " << plural(r.usable.size(), "target") << ".";
       break;
     case 1:
       out << plural(r.count(Level::Error), "finding") << ".";
@@ -136,7 +139,7 @@ void print_json(std::ostream& out, const std::vector<Report>& reports) {
     const Report& r = reports[i];
     out << (i ? "," : "") << "\n    {\n      \"build\": " << json(r.build.empty() ? "default" : r.build)
         << ",\n      \"no_result_because\": " << (r.stopped.empty() ? "null" : json(r.stopped))
-        << ",\n      \"usable_targets\": " << json_list(r.usable) << ",\n      \"unusable_targets\": "
+        << ",\n      \"versions\": " << json_list(r.versions) << ",\n      \"usable_targets\": " << json_list(r.usable) << ",\n      \"unusable_targets\": "
         << json_list(r.unusable) << ",\n      \"headers_followed\": " << r.headers_scanned << ",\n      \"results\": [";
     for (size_t k = 0; k < r.findings.size(); ++k) {
       const Finding& f = r.findings[k];
@@ -151,7 +154,7 @@ void print_json(std::ostream& out, const std::vector<Report>& reports) {
 
 void print_annotations(std::ostream& out, const std::vector<Report>& reports) {
   for (const auto& r : reports) {
-    const std::string where = r.build.empty() ? "" : " (" + r.build + " build)";
+    const std::string where = r.build.empty() ? "" : r.build == "comparison" ? " (previous version)" : " (" + r.build + " build)";
     if (!r.stopped.empty()) out << "::error title=rsConsumer has no result" << where << "::" << annotation(r.stopped) << "\n";
     for (const auto& f : r.findings)
       if (f.level != Level::Unchecked)

@@ -22,7 +22,8 @@ struct Options {
   bool headers = false;
   bool shared_and_static = false;
   bool subproject = false;       // also add the source to another project
-  bool installed = true;         // false if only that is wanted
+  fs::path previous;             // source or install of the version to compare with
+  bool installed = true;         // false if only the last two are wanted
   bool keep = false;
   bool quiet = false;
   int jobs = 0;
@@ -43,7 +44,8 @@ std::vector<std::string> library_args(const Options& opt);
 // How many files are compiled at the same time.
 std::string parallel_jobs(const Options& opt);
 // Links stay links, and what is neither a file nor a folder is left out.
-void copy_folder(const fs::path& from, const fs::path& to);
+// The folder without is left out if it is below.
+void copy_folder(const fs::path& from, const fs::path& to, const fs::path& without = {});
 // A progress message, unless the user wants none.
 void step(const Options& opt, std::string_view what);
 

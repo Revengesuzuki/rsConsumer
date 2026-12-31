@@ -32,3 +32,15 @@ struct NeededLibrary {
   std::string name, by, line;
 };
 std::vector<NeededLibrary> needed_libraries(const std::string& linker_output);
+
+// The first error in a CMake or compiler log, without blank lines.
+std::vector<std::string> error_lines(const Workspace& ws, const RunResult& r, size_t limit = 8);
+
+// Packages CMake says it could not find while loading pkg, or not in the wanted
+// version.
+std::vector<std::string> packages_not_found(const std::string& output, const std::string& pkg);
+
+// The packages that a config file always looks for. Those inside of an if() may
+// belong to something that is off. With gave_up, also those that it looks for
+// with QUIET and gives up without.
+std::vector<std::string> packages_asked_for(const fs::path& config, bool gave_up);

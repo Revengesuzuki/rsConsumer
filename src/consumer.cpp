@@ -51,7 +51,9 @@ static std::string capitals(std::string s) {
 }
 
 fs::path ConsumerLab::new_project(const std::string& cmake, size_t sources) {
-  fs::path dir = ws_.root() / "consumers" / std::to_string(++count_);
+  fs::path dir;
+  do dir = ws_.root() / "consumers" / std::to_string(++count_);
+  while (fs::exists(dir));  // another lab was there before
   write_project(dir, cmake, sources);
   return dir;
 }
@@ -176,8 +178,8 @@ void ConsumerLab::start_from_empty_project(const fs::path& dir) {
     for (auto& a : settings()) args.push_back(std::move(a));
     if (auto r = run(args, empty, kConsumerTimeout); !r.ok())
       throw CheckStopped("an empty project does not configure with these settings, so no consumer can be tried" + ws_.pretty(reason(r)));
-    several_configs_ = several_configs(empty / "build");
   }
+  several_configs_ = several_configs(empty / "build");
   // The paths in the cache can differ in the case of the drive letter, so
   // compare them from the name of the temporary folder on.
   const std::string from = ws_.root().filename().generic_string() + "/consumers/";
@@ -386,6 +388,10 @@ std::string ConsumerLab::traced_targets(const PackageConfig& pkg, bool hint, std
         out += " \"" + c[0].args[0] + "\"";
   return out;
 }
+
+RunResult ConsumerLab::ask(const PackageConfig& pkg, const std::string& more) { return ask_plainly(pkg, find_line(pkg) + more); }
+
+RunResult ConsumerLab::ask_plainly(const PackageConfig& pkg, const std::string& text) { return configure(new_project(text, 0), &pkg, false); }
 
 OtherProject ConsumerLab::other_project(const PackageConfig& pkg, const std::vector<std::string>& targets, bool hint, bool with_c, bool settings, bool twice) {
   const std::string source = std::string(kMark) + "source|", change = std::string(kMark) + "change|";

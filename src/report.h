@@ -23,6 +23,8 @@ struct Finding {
 struct Report {
   std::string build;    // "static" or "shared" when both are tried
   std::string stopped;  // why there is no result
+  bool compared = false;              // something of the previous version was tried
+  std::vector<std::string> versions;  // "toy: 1.2.0 before, 1.3.0 now"
   std::set<std::string> types;        // STATIC_LIBRARY and so on
   std::vector<std::string> usable;    // "Foo::foo (package Foo)"
   std::vector<std::string> unusable;
