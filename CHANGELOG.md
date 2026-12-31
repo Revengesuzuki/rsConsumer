@@ -1,5 +1,15 @@
 # Changes
 
+## 3.0.2
+
+What is checked and reported is the same as in 3.0.0.
+
+- Text that comes from the library, such as an error message or the name of a file, can no longer be taken for a command by GitHub when rsConsumer prints it. Control characters are printed as question marks.
+- If a library enters its build folder in CMake's package registry in your home folder, that entry is removed at the end. Entries for other folders stay. On Windows, where the registry of the system is used, it still stays.
+- With Visual Studio the program needs no DLLs of the compiler any more, which Windows could take from the folder where rsConsumer is started.
+- The action deletes the JSON file of an earlier step before it starts, so that an old result is not taken for a new one.
+- The README says what rsConsumer starts and writes, and what stays if it is killed by force.
+
 ## 3.0.1
 
 Please update if you use the GitHub Action. The program itself is the same as 3.0.0, and nobody who runs it without the action has to do anything.

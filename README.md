@@ -39,7 +39,11 @@ The library compiled and installed without a warning, and rsConsumer exits with 
 6. Every object of a static library is linked, which shows symbols that a forgotten private dependency should define. That includes library files that a target only names, by path or with `-L` and `-l`. On Linux every shared library is linked too, so that the linker looks for the libraries it needs. A C library is linked to a C program too, because C++ programs get libm by themselves. Nobody links to an installed program or plugin, so on Linux rsConsumer reads which libraries they need and looks for them where the system does.
 7. The headers users start from, at most 25 of them, are compiled with a consumer's flags. If one fails and your own `-D` or `-std` flags fix it, your package forgot to pass them on. The headers of a C library are compiled as C too.
 
-Your source folder is only read. Building a project runs whatever its CMake files and install scripts contain, so check only code you would build anyway. `cmake` is taken from the full paths in your `PATH` and never from the folder of the library.
+Your source folder is only read. But the CMake files and install scripts of the library run on your machine with your rights, as in any build. Check only code that you would build anyway.
+
+rsConsumer itself starts `cmake` and your compiler, from the full paths in your `PATH` and never from the folder of the library. It installs nothing on your system and opens no network connection. It does not stop the library from doing so, for example with `FetchContent`.
+
+Everything is written to a folder called `rsconsumer-` and some letters in the folder for temporary files. It is removed at the end, also after Ctrl-C. If the program is killed by force, that folder stays and you can delete it. If the library enters its build folder in CMake's package registry, the entry is removed too, but not on Windows.
 
 ## Get it
 
@@ -81,7 +85,7 @@ If a package is there in two versions, only the one that `find_package` picks is
 
 To check a static and a shared build in one go, add `--shared-and-static`. It builds the library twice, with `BUILD_SHARED_LIBS` off and on, and reports each build under its own heading.
 
-`--json result.json` also writes the result as JSON, see [below](#json).
+`--json result.json` also writes the result as JSON, see [below](#json). A file that is already there is replaced.
 
 ## In GitHub Actions
 
@@ -89,7 +93,7 @@ To check a static and a shared build in one go, add `--shared-and-static`. It bu
 
 ```yaml
 - uses: actions/checkout@v5
-- uses: Revengesuzuki/rsConsumer@v3.0.1
+- uses: Revengesuzuki/rsConsumer@v3.0.2
   with:
     cmake-args: |
       -DTOY_INSTALL=ON
@@ -97,7 +101,7 @@ To check a static and a shared build in one go, add `--shared-and-static`. It bu
       --shared-and-static
 ```
 
-`cmake-args` and `options` take one argument per line. `path` is the folder of the library, if it is not the top of the repository. Findings appear as annotations on the run and fail the job. Set `fail: false` to only show them. The job still fails if there is no result. Install the library's own dependencies in an earlier step. The outputs `exit-code` and `json` are there for later steps.
+`cmake-args` and `options` take one argument per line. `path` is the folder of the library, if it is not the top of the repository. Findings appear as annotations on the run and fail the job. Set `fail: false` to only show them. The job still fails if there is no result. Install the library's own dependencies in an earlier step. The outputs `exit-code` and `json` are there for later steps. The action writes only to the runner's folder for temporary files, and `permissions: contents: read` is enough for it.
 
 <picture><source media="(prefers-color-scheme: light)" srcset="docs/images/art/divider-light.webp"><img width="100%" src="docs/images/art/divider-dark.webp" alt=""></picture>
 
@@ -197,7 +201,7 @@ The others did not configure, build or install here, ran out of time, or needed 
 
 The first five samples showed four false alarms, and in two more projects a wrong finding stood next to real ones. The rules were changed each time and the table is from after that. The last two samples showed none. The table was made with version 0.3.0, always with a Release build.
 
-Version 0.3.1 fixes false alarms that the samples could not show, for example with `-DCMAKE_BUILD_TYPE=Debug`. It was compared with 0.3.0 on 36 well-known libraries. The output was the same for 34 of them. In the other two, a note about a header that has an installed namesake is gone. Ten of these libraries were also checked as Debug builds: 0.3.0 had wrong findings for all ten, 0.3.1 has one finding, and that one is real. Version 0.3.2 gave the same output as 0.3.1 in all 46 of these runs. Versions 0.3.3 to 0.3.18, and 3.0.0 and 3.0.1, which have the same rules, were tried on about 2000 small packages written for that purpose, and on no real library. So nobody has measured how often `version-refused`, `function-broken`, `needs-language`, `changes-consumer` and `second-find-package`, and the checks of programs and plugins, are wrong on real packages. Still, expect an occasional false alarm on a project with an unusual layout.
+Version 0.3.1 fixes false alarms that the samples could not show, for example with `-DCMAKE_BUILD_TYPE=Debug`. It was compared with 0.3.0 on 36 well-known libraries. The output was the same for 34 of them. In the other two, a note about a header that has an installed namesake is gone. Ten of these libraries were also checked as Debug builds: 0.3.0 had wrong findings for all ten, 0.3.1 has one finding, and that one is real. Version 0.3.2 gave the same output as 0.3.1 in all 46 of these runs. Versions 0.3.3 to 0.3.18, and 3.0.0 to 3.0.2, which have the same rules, were tried on about 2000 small packages written for that purpose, and on no real library. So nobody has measured how often `version-refused`, `function-broken`, `needs-language`, `changes-consumer` and `second-find-package`, and the checks of programs and plugins, are wrong on real packages. Still, expect an occasional false alarm on a project with an unusual layout.
 
 ### Systems
 

@@ -409,6 +409,20 @@ A random sample of real projects was planned for 1.0.0. The owner has not allowe
 
 The action built rsConsumer in the folder of its caller. With a file or a link called `cmake` there, the build stopped. On Linux the test for that failed with the action of 3.0.0 and passes now. macOS and Windows were tried only with the corrected action. The runs were "tests" number 25 and "Windows and macOS" number 37, both green. The program starts `cmake` by its full path and in its own temporary folder, and a test for that was already there, so nothing in `src` has changed.
 
+### 3.0.2
+
+A last test on Linux of what the program does to a machine, with an account that is not root. The files, their contents, dates and permissions in the project, the home folder and the folder for temporary files were compared before and after, and the state of Git too.
+
+- Nothing changed for a healthy library, one that does not build, a read-only project, a project with links to folders outside, `--prefix`, and after Ctrl-C, SIGTERM and SIGHUP. After SIGKILL the temporary folder stays.
+- One entry in CMake's package registry stayed if the project asks for it. Fixed, with the test `package_registry`.
+- The program and what it starts opened no socket. It started `cmake`, the compiler with its tools, `make`, `sh` and `uname`.
+- Messages and names of files from the library could look like commands to GitHub. Fixed, with the tests `odd_text_configure` and `odd_text_package`.
+- Quotes and `$(...)` in the inputs of the action started nothing. CMake code without an end and output without an end stopped at the time limit, with less than 140 MB of memory.
+
+The tests passed on Linux, 378 with GCC 13, also with the sanitizers, and 376 with Clang, and in the runs "tests" number 27 and "Windows and macOS" number 38.
+
+Not tried: the comparison of files on macOS and Windows.
+
 ## Build and layout
 
 C++20 and CMake, no third-party libraries. Separate files for running processes, reading exported CMake files, generating consumers, scanning paths and headers, and printing results. A composite GitHub Action builds the tool and runs `check`. License GPL-3.0-or-later, with a NOTICE file that keeps the Revengesuzuki name.
