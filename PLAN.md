@@ -375,7 +375,7 @@ All tests passed on Linux: 375 with GCC 13, 377 with GCC 14 and 373 with Clang. 
 
 ## What 3.0.0 needs
 
-The version after 0.3.18 is 3.0.0. The number does not stand for a change in the program. The owner has 20 projects and gives them all the same version.
+3.0.0 was released on 31 December 2026. It is the version after 0.3.18. The number does not stand for a change in the program. The owner has 20 projects and gives them all the same version.
 
 From 3.0.0 on, the exit codes, the names of the findings, the inputs and outputs of the action and `format` 1 of the JSON file stay as they are.
 
@@ -394,9 +394,9 @@ An audit that shows a mistake in the program does not count, and the next one st
 |---|---|
 | First audit without a mistake | Done on 31 December 2026 with the code of 0.3.18: 375, 377 and 373 tests on Linux, the run "Windows and macOS" number 35, 375 tests with the sanitizers, 28 strange packages, 28000 damaged files with seed 77, 22 new small packages, and the commands of the README with the files of the release |
 | Second audit in a row without a mistake | Done on 31 December 2026 with the code of 3.0.0, which is that of 0.3.18 with another number: 375, 377 and 373 tests on Linux, the run "Windows and macOS" number 36, 375 tests with the sanitizers, 28 strange packages, 30800 damaged files with seed 311226, 30 new small packages and the 46 already in `packages.py`, and the commands of the README |
-| The tests of `main` green on every system | Done for 0.3.18 |
-| The action tried from another public repository | Done with `v0.3.18` in [rsConsumer-example](https://github.com/Revengesuzuki/rsConsumer-example), on Linux, macOS and Windows, with a healthy library and one that forgets its headers. To do again with `v3.0.0` |
-| No open pull request and no draft | Done, apart from the one for 3.0.0 |
+| The tests of `main` green on every system | Done for 3.0.0: Linux in the run "tests" number 24, macOS and Windows in run 36 with the same code |
+| The action tried from another public repository | Done with `v0.3.18` in [rsConsumer-example](https://github.com/Revengesuzuki/rsConsumer-example), on Linux, macOS and Windows, with a healthy library and one that forgets its headers. The same with `v3.0.0` after the release |
+| No open pull request and no draft | Done |
 | README, CHANGELOG and known limits up to date | Read once more on 31 December 2026. One limit was added |
 
 Three of the 30 expectations in the second audit were wrong and had to be corrected: `c05`, `c19` and `c25` in `packages.py`. In `c05` a finding came where a note was expected, and in `c25` the finding had another name. In `c19` an installed program has no `INSTALL_RPATH` for a library in `lib`. That gives no finding, because the system looks in `lib` if the prefix is `/usr`, and README.md says so now.
