@@ -53,12 +53,18 @@ def make(name, more='', source='int toy() { return 1; }\n'):
         write(os.path.join(path, 'local.txt'), 'not in git\n')
     return os.path.join(projects, name)
 
+# Visual Studio's own programs keep a cache there, for example dyntelconfig.json,
+# in every build that uses them. With MinGW the folder is not even made.
+not_ours = os.path.join(home, 'AppData', 'Local', 'Microsoft') if windows else None
+
 def snapshot():
     all_ = {}
     for top in (home, temp, projects, outside):
         for root, dirs, files in os.walk(top):
             for name in dirs + files:
                 path = os.path.join(root, name)
+                if not_ours and ((path + os.sep).startswith(not_ours + os.sep) or not_ours.startswith(path + os.sep)):
+                    continue
                 s = os.lstat(path)
                 if stat.S_ISLNK(s.st_mode):
                     all_[path] = (s.st_mode, os.readlink(path))
