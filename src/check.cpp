@@ -1800,6 +1800,10 @@ class Checker {
       }
     }
     const std::string text_outside = join(outside, " ");
+    std::set<std::string> written;  // by another function, which can come first
+    for (const auto& f : all)
+      for (const auto& c : f.body)
+        if ((c.name == "file" || c.name == "configure_file") && c.args.size() > 1 && c.args[0] != "READ" && c.args[0] != "STRINGS") written.insert(c.args.begin() + 1, c.args.end());
     for (const auto& f : all) {
       std::string guards;  // what the function asks for before it uses it
       for (const auto& c : f.body)
@@ -1810,7 +1814,9 @@ class Checker {
       auto report = [&](const std::string& what, const std::string& message) {
         if (said.insert(what).second) report_.add({Level::Error, "function-broken", "function " + f.name, message, {relative(ws_, f.file)}});
       };
+      int conditions = 0;  // around the command. They can say that something is there.
       for (const auto& c : f.body) {
+        conditions += (c.name == "if") - (c.name == "endif");
         if (c.name == "if" || c.name == "elseif" || c.name == "message") continue;
         const bool reads = reads_files(c);
         bool output = false;  // the names after OUTPUT
@@ -1824,7 +1830,7 @@ class Checker {
             if (rest.empty()) continue;
             if (folder == list_dir && there && !sets_list_dir && !called.count(lower(f.name)))
               report(a, "uses " + a + ". In a function that is the folder of the file that calls it, and " + relative(ws_, file) + " is not found. CMAKE_CURRENT_FUNCTION_LIST_DIR is the folder of the function.");
-            if ((folder == function_dir || folders[f.file].count(folder)) && !there && made_by_author(file.filename().string()) && is_inside(file, ws_.prefix()))
+            if ((folder == function_dir || folders[f.file].count(folder)) && !there && conditions == 0 && !written.count(a) && made_by_author(file.filename().string()) && is_inside(file, ws_.prefix()))
               report(a, "uses " + relative(ws_, file) + ", which the library has but which was not installed.");
           }
           // Only names in the own namespace, and only if nothing makes them from parts.
@@ -1833,7 +1839,7 @@ class Checker {
           if (colons == a.npos || colons == 0 || a.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-.+:") != a.npos) continue;
           const std::string space = a.substr(0, colons + 2);
           const bool own = std::any_of(seen_.begin(), seen_.end(), [&](const auto& t) { return t.name.starts_with(space); });
-          if (own && !loads_more && !has_word(text_outside, a) && !has_word(guards, a) && !contains(text_outside, space + "$") && !made_in(all, a))
+          if (own && conditions == 0 && !loads_more && !has_word(text_outside, a) && !has_word(guards, a) && !contains(text_outside, space + "$") && !made_in(all, a))
             report(a, "uses the target " + a + ", which the package does not have.");
         }
       }
