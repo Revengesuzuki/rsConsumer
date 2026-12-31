@@ -2,6 +2,8 @@
 
 ## 0.3.17
 
+This version was tried on small packages written for that purpose, and on no real library. How often the new findings of 0.3.16 and 0.3.17 are wrong on real packages has not been measured.
+
 New:
 
 - The note `changes-consumer` if `find_package()` changes settings of the project that calls it: compiler flags, the C++ standard, the build type, folders for output, or definitions and options for every target. Also if `CMAKE_MODULE_PATH` or `CMAKE_PREFIX_PATH` loses what the project had in it.
@@ -13,6 +15,8 @@ Problems that were missed:
 - `version-refused` for a version file that was installed in another folder than the config file, or not at all.
 
 ## 0.3.16
+
+Not released by itself. Its changes are in 0.3.17.
 
 New:
 

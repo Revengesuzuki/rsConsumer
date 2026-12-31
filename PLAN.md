@@ -307,7 +307,7 @@ The runs on Windows and macOS, on 27 December, showed one mistake in the code an
 
 ## State on 27 December 2026, version 0.3.16
 
-Written, tested on Linux, and not released. It is in the branch `next-0.3.16`. The run on Windows and macOS that belongs before a release could not be started, because GitHub Actions was not available.
+Written and tested on Linux in the branch `next-0.3.16`.
 
 Done: 112 small packages for the three subjects that 0.3.15 had left open. 46 for programs and plugins that need libraries or take plugins, 34 for version files that CMake's own function has not written, and 32 for languages and policies. The expected answer was written down before each first run. 0.3.16 gives another answer than 0.3.15 for 30 of them. 19 of these had a mistake that a consumer runs into, and 0.3.15 ended with "Nothing found". 5 more had no result at all.
 
@@ -324,11 +324,11 @@ In 7 packages my expectation was wrong, or the package was not what I meant, and
 
 They were run with GCC 13, GCC 14 and Clang, as Release and Debug builds, with Makefiles, Ninja and Ninja Multi-Config, and with CMake 3.20, 3.28 and 4.5. The answers differ for four of them, because of the CMake version that the package asks for or because Clang has no OpenMP here. All tests passed on Linux with GCC 13, GCC 14 and Clang, and those about C also with `-std=gnu23`. For Windows the sources were only compiled, with a MinGW cross compiler.
 
-To do before the release: the workflow "Windows and macOS" with `all`. It also has to show the last change of 0.3.15, in one test, with MinGW. Then the number of MinGW tests in README.md has to be corrected, and the branch can be merged.
+It was not released by itself. Everything is in 0.3.17.
 
 ## State on 31 December 2026, version 0.3.17
 
-Written, tested on Linux, and not released. It is in the branch `next-0.3.17`, which starts at the end of `next-0.3.16`. GitHub Actions is still not available, so what is written above about the release goes for both.
+Released, together with everything from 0.3.16.
 
 Done: 52 small packages, 38 for packages that change settings of their consumers and 14 for version files at another place. The expected answer was written down before each first run. 0.3.16 gives another answer for 30 of them.
 
@@ -347,7 +347,11 @@ After that, 47 more packages: 10 with two config files that load each other, 5 f
 - Not noticed: a function that calls another one of the package with wrong arguments, and variables that are not visible where the function is called.
 - `function-broken` is a finding, because whoever calls the function gets an error. Nobody has measured how many real packages have it. If the sample is made, this is what to look at first.
 
-All tests passed on Linux: 365 with GCC 13, 367 with GCC 14, which also builds modules, and 363 with Clang. Those about C passed with `-std=gnu23` too, and the new ones with CMake 3.20 and 4.5. For Windows the sources were only compiled, with a MinGW cross compiler.
+All tests passed on Linux: 366 with GCC 13, 368 with GCC 14, which also builds modules, and 364 with Clang. Those about C passed with `-std=gnu23` too, and the new ones with CMake 3.20 and 4.5. On macOS all tests passed too. On Windows the first run showed four that failed with Visual Studio's compiler, all with a program that takes plugins, and the examples were wrong: one exported a function that its header declares without `dllexport`, and one exported nothing, so there was no `.lib` file. In the second case `package-broken` was right. The MinGW tests, 66 of them, passed the first time, with the last change of 0.3.15 among them.
+
+Before the release the new code was gone through once more, with 15 packages. Two showed a false alarm of `function-broken`: a file that another function of the package writes, and a target in an `if` that asks for an option. Now only what a function does without a condition counts, except for the folder of the caller.
+
+The new code that reads ELF files got 3000 damaged files, built with the address and undefined behaviour sanitizers. No error.
 
 Not done: a trial of the new findings on real packages. It would be the sample under another name, and that waits for the owner.
 
@@ -374,7 +378,7 @@ As a small step before it, all 110 packages made for 0.3.12 were checked once mo
 
 Without the sample, the last release on 23 January is a 0.x version, and the README goes on saying that the newer versions were tried on no real library.
 
-Next: the sample, if the owner allows it. Before that, the release of 0.3.17 with everything of 0.3.16, as soon as GitHub Actions runs again. Until 20 January also more small packages, for places where few have been tried: programs and plugins on macOS and Windows, and libraries that are built with a toolchain file or a preset. A run on Windows and macOS only before a release. From 21 January only checks and bug fixes.
+Next: the sample, if the owner allows it. Until 20 January also more small packages, for places where few have been tried: programs and plugins on macOS and Windows, and libraries that are built with a toolchain file or a preset. A run on Windows and macOS only before a release. From 21 January only checks and bug fixes.
 
 ## Build and layout
 

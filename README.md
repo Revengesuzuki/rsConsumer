@@ -186,7 +186,7 @@ The others did not configure, build or install here, ran out of time, or needed 
 
 The first five samples showed four false alarms, and in two more projects a wrong finding stood next to real ones. The rules were changed each time and the table is from after that. The last two samples showed none. The table was made with version 0.3.0, always with a Release build.
 
-Version 0.3.1 fixes false alarms that the samples could not show, for example with `-DCMAKE_BUILD_TYPE=Debug`. It was compared with 0.3.0 on 36 well-known libraries. The output was the same for 34 of them. In the other two, a note about a header that has an installed namesake is gone. Ten of these libraries were also checked as Debug builds: 0.3.0 had wrong findings for all ten, 0.3.1 has one finding, and that one is real. Version 0.3.2 gave the same output as 0.3.1 in all 46 of these runs. Versions 0.3.3 to 0.3.17 were tried on about 2000 small packages written for that purpose, and on no real library. Still, expect an occasional false alarm on a project with an unusual layout.
+Version 0.3.1 fixes false alarms that the samples could not show, for example with `-DCMAKE_BUILD_TYPE=Debug`. It was compared with 0.3.0 on 36 well-known libraries. The output was the same for 34 of them. In the other two, a note about a header that has an installed namesake is gone. Ten of these libraries were also checked as Debug builds: 0.3.0 had wrong findings for all ten, 0.3.1 has one finding, and that one is real. Version 0.3.2 gave the same output as 0.3.1 in all 46 of these runs. Versions 0.3.3 to 0.3.17 were tried on about 2000 small packages written for that purpose, and on no real library. So nobody has measured how often `version-refused`, `function-broken`, `needs-language`, `changes-consumer` and `second-find-package`, and the checks of programs and plugins, are wrong on real packages. Still, expect an occasional false alarm on a project with an unusual layout.
 
 ### Systems
 
@@ -194,8 +194,8 @@ Version 0.3.1 fixes false alarms that the samples could not show, for example wi
 |---|---|
 | Linux, GCC 13 and Clang 18, CMake 3.20, 3.28 and 4.5 | The tests, and the samples above with GCC 13 and CMake 3.28 or 3.31 |
 | macOS 15, Apple Clang 17 | The tests |
-| Windows Server 2025, Visual Studio 2026 (MSVC 19.52) | The tests with Ninja, 19 of them also with Visual Studio's own project files |
-| Windows Server 2025, MinGW GCC 15 | 62 of the tests with Ninja, one healthy library with Makefiles |
+| Windows Server 2025, Visual Studio 2026 (MSVC 19.52) | The tests with Ninja, 20 of them also with Visual Studio's own project files |
+| Windows Server 2025, MinGW GCC 15 | 66 of the tests with Ninja, one healthy library with Makefiles |
 
 The GitHub Action was run on `ubuntu-24.04`, `macos-15` and `windows-2025`, on a healthy library and on one without its header.
 
