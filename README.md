@@ -43,7 +43,7 @@ Your source folder is only read. But the CMake files and install scripts of the 
 
 rsConsumer itself starts `cmake`, your compiler and with `--pkg-config` that program, from the full paths in your `PATH` and never from the folder of the library. It installs nothing on your system and opens no network connection. It does not stop the library from doing so, for example with `FetchContent`. Visual Studio's own programs keep a cache in `AppData\Local\Microsoft`, here as in every build with them.
 
-Everything is written to a folder called `rsconsumer-` and some letters in the folder for temporary files. It is removed at the end, also after Ctrl-C. With `--previous` there are two. If the program is killed by force, that folder stays and you can delete it. If the library enters its build folder in CMake's package registry, the entry is removed too, but not on Windows.
+Everything is written to a folder called `rsconsumer-` and some letters in the folder for temporary files. It is removed at the end, also after Ctrl-C. With `--previous` there are two. If the program is killed by force, that folder stays and you can delete it. If the library enters its build folder in CMake's package registry, the entry is removed too. On Windows that is a key of the system's registry, and only entries for that folder are touched.
 
 ## Get it
 
@@ -174,7 +174,7 @@ Functions and classes are not compared. If a header is still there and compiles 
 
 ```yaml
 - uses: actions/checkout@v5
-- uses: Revengesuzuki/rsConsumer@v3.0.1
+- uses: Revengesuzuki/rsConsumer@v3.1.0
   with:
     cmake-args: |
       -DTOY_INSTALL=ON
@@ -190,7 +190,7 @@ To compare with the last release, check it out into a folder of its own. Give it
   with:
     ref: v1.4.0
     path: previous
-- uses: Revengesuzuki/rsConsumer@v3.0.1
+- uses: Revengesuzuki/rsConsumer@v3.1.0
   with:
     options: |
       --previous
@@ -348,7 +348,7 @@ The others did not configure, build or install here, ran out of time, or needed 
 
 The first five samples showed four false alarms, and in two more projects a wrong finding stood next to real ones. The rules were changed each time and the table is from after that. The last two samples showed none. The table was made with version 0.3.0, always with a Release build.
 
-Version 0.3.1 fixes false alarms that the samples could not show, for example with `-DCMAKE_BUILD_TYPE=Debug`. It was compared with 0.3.0 on 36 well-known libraries. The output was the same for 34 of them. In the other two, a note about a header that has an installed namesake is gone. Ten of these libraries were also checked as Debug builds: 0.3.0 had wrong findings for all ten, 0.3.1 has one finding, and that one is real. Version 0.3.2 gave the same output as 0.3.1 in all 46 of these runs. Versions 0.3.3 to 3.0.1 were tried on about 2350 small packages written for that purpose.
+Version 0.3.1 fixes false alarms that the samples could not show, for example with `-DCMAKE_BUILD_TYPE=Debug`. It was compared with 0.3.0 on 36 well-known libraries. The output was the same for 34 of them. In the other two, a note about a header that has an installed namesake is gone. Ten of these libraries were also checked as Debug builds: 0.3.0 had wrong findings for all ten, 0.3.1 has one finding, and that one is real. Version 0.3.2 gave the same output as 0.3.1 in all 46 of these runs. Versions 0.3.3 to 3.1.0 were tried on about 2350 small packages written for that purpose.
 
 `--pkg-config` was also tried on 34 well-known open source libraries with 55 `.pc` files, on Linux with GCC 13. It reported no finding. A separate script linked programs with the flags for 26 of them and agreed, also about the 8 notes on static libraries. Then one known fault was put into each of seven libraries, for example a wrong include folder or a missing `Requires`, and all seven were found. This says little about small or unusual projects, or about macOS and Windows.
 
@@ -409,7 +409,7 @@ For files of pkg-config there is `pccritic`, which comes with pkgconf 3. It read
 <picture><source media="(prefers-color-scheme: light)" srcset="docs/images/art/limits-light.webp"><img align="right" width="110" src="docs/images/art/limits-dark.webp" alt=""></picture>
 
 - Headers are checked with GCC, Clang and Visual Studio's compiler, and with the Makefiles, Ninja, Ninja Multi-Config and Visual Studio generators. `-G` accepts no other generator. NMake and clang-cl have not been tried.
-- Only the folder you name is copied. A library that needs files from outside of it, for example through a symbolic link, does not build here, and there is no result.
+- Only the folder you name is copied. A library that needs files from outside of it does not build here, and there is no result. That goes for a `CMakeLists.txt` in a folder such as `build/cmake`, which reads the files above it, and for a symbolic link. Such a library can be installed first and checked with `--prefix`.
 - No small project imports a C++20 module. CMake compiles the module files of a target that exports them in a `FILE_SET`. Of other installed module files, only the `#include` lines are followed. A module file that was left out of the install is not noticed.
 - The symbols of a static library are checked only if the linker can read all of its objects. It cannot, for example, if Clang built it with link-time optimization and GNU's linker is used. That is reported as not checked.
 - What a shared library needs is checked only on Linux with GNU's linker. The other linkers that were tried, lld and gold, say nothing if a library is missing. Programs and plugins are looked at on Linux with every linker. A library of yours in `lib` counts as found by them, because the system looks there if the prefix is `/usr`. Nothing is said about them either if the library is installed and one of the installed files mentions `LD_LIBRARY_PATH`, or if the option `--package` is used.
@@ -418,13 +418,13 @@ For files of pkg-config there is `pccritic`, which comes with pkgconf 3. It read
 - The headers inside of a macOS framework are not followed, so a header that is missing there is not noticed.
 - Nothing is run. A library that builds and links but behaves differently for consumers looks fine here. That goes for installed programs and plugins too, and for functions and macros of the package. rsConsumer only reads them, and sees a file or target of yours that they name and that is not there.
 - `--pkg-config` does not work with Visual Studio's compiler, with `PKG_CONFIG_SYSROOT_DIR`, if the path of the temporary folder or of `--prefix` has a space in it, or for a second build with `--shared-and-static`: it uses the options after `--` as they are. What a shared library needs is left to the check of the CMake package. If several `.pc` files are installed and no CMake target has the same library, a header that fails is left out, because nothing says whose it is. If a header needs a newer C++ standard, that is a note.
-- `--pkg-config` with `--prefix` misses more, because other packages may be in that folder. If the headers do not have the name of the `.pc` file in their path, none of them is tried and nothing says so, even if `Cflags` names a folder that is not there. A `.pc` file whose `Libs` names no library is not noticed either. Check the source folder to find both.
+- `--pkg-config` with `--prefix` misses more, because other packages may be in that folder. Headers that do not have the name of the `.pc` file in their path are not tried, and that is reported as not checked. A wrong library name is a finding only if the installed library has the name of the `.pc` file. Otherwise it is reported as not checked.
 - `--previous` compiles at most 25 headers of a target to see if they still work, those near the top first. It looks for the files of all of them. A CMake file that consumers `include()` themselves is not compared.
 - Library files that a target names are not looked at with Visual Studio, or if they are named only in `INTERFACE_LINK_OPTIONS`. With `--prefix` the name of the file has to contain the name of the package.
 - The small projects are written in C++, and for a C library one of them in C. Headers of a C library that are no C++ are compiled as C. CMake tells Visual Studio's compiler that the headers of an installed package are external, and then it accepts a few mistakes, such as a missing type in some places. Consumers get no error there, and rsConsumer does not report one. Fortran module files are not checked.
 - The dependencies of your library have to be installed. A dependency that is missing on this machine, or here only in a wrong version, is reported as not checked.
 - CMake cannot work in a folder with one of the characters `[ ] ; " $ \ | < >` in its path. If the temporary folder or the folder after `--prefix` is one, there is no result.
-- Nothing is installed if one of CMake's install rules writes outside of the install prefix, by its `DESTINATION` or its `RENAME`, or if `install(CODE)` or `install(SCRIPT)` changes `CMAKE_INSTALL_PREFIX` or `ENV{DESTDIR}`. There is no result then. What else such a script does is not inspected. It can still write anywhere, also by changing these two through a name that is only known while it runs. Nor is it noticed if a rule installs a folder with a symbolic link and another rule writes through that link, or what a project installs while it is built, as `ExternalProject` does.
+- Nothing is installed if one of CMake's install rules writes outside of the install prefix, by its `DESTINATION`, its `RENAME` or through a symbolic link that is installed too, or if `install(CODE)` or `install(SCRIPT)` changes `CMAKE_INSTALL_PREFIX` or `ENV{DESTDIR}`. There is no result then. What else such a script does is not inspected. It can still write anywhere, also by changing these two through a name that is only known while it runs. What a project installs while it is built, as `ExternalProject` does, is not looked at either.
 - `--subproject` adds the source once, with your default for `BUILD_SHARED_LIBS` and with `BUILD_TESTING` off. The other project enables C and C++ and uses `add_subdirectory`, which `FetchContent_MakeAvailable` calls too, so nothing is downloaded. Two versions of your library in one project, install rules that end up in the other project, and warnings from your headers are not looked at. A header that fails in your own build too is left out without a message, unless all of them fail. A macro that only your `target_compile_definitions(... PRIVATE)` sets is therefore not noticed there. The check of the installed library notices it.
 - If a project of yours builds the library with `ExternalProject`, the flags and include folders of that build are read too. They are not with `BUILD_IN_SOURCE`, or if CMake did not make the build. Then a macro or a dependency that the library forgets to pass on is not noticed.
 

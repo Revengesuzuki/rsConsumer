@@ -1,5 +1,26 @@
 # Changes
 
+## 3.1.0
+
+Only fixes, no new option. What could touch your files comes first:
+
+- An install rule could write out of the temporary folder through a symbolic link that another rule installs. Nothing is installed now in that case, and the exit code is 2.
+- A symbolic link in your source with a full path to another place in your source still led there from the copy. A build that writes through it changed your file. It leads to the copy now.
+- On Windows an entry in CMake's package registry stayed behind if the library makes one with `export(PACKAGE)`. It is removed now, as on the other systems. Other entries are left alone.
+- If rsConsumer was started with stdout closed, its text could end up in a file that it opened.
+- Linker and compiler options in a `.pc` file that write files or start a program were not all known, for example `-Wl,--error-handling-script`. They are not tried now.
+
+With `--pkg-config --prefix`:
+
+- If no header has the name of the `.pc` file in its path, that is under "Not checked". It was "Nothing found".
+- A folder in `Cflags` that is not there is a note then.
+- A `.pc` file that names no library, although one with its name is installed, gets a note.
+- A wrong library name is a finding if the installed library has the name of the `.pc` file.
+
+With `--previous`, a `.pc` file that is gone was a finding after a new major version, if another package of the library could not be compared.
+
+Each fix has a test. What was not tried: the limits in the README.
+
 ## 3.0.1
 
 Fixed: in two cases the library's install step could write outside of the temporary folder, although the README said that such rules are refused. Every version before this one is affected, so please update.
