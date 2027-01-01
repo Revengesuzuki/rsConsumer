@@ -91,7 +91,7 @@ def processes():
 make('healthy')
 make('does_not_build', source='int toy( {\n')
 make('writes', 'file(WRITE ${CMAKE_SOURCE_DIR}/made.txt x)\nfile(REMOVE ${CMAKE_SOURCE_DIR}/local.txt)\nfile(REMOVE_RECURSE ${CMAKE_SOURCE_DIR}/.git)\n')
-if not windows:  # there it is in the registry of the system, see README.md
+if not windows:  # there it is in the registry of the system, which snapshot() does not see
     make('registry', 'set(CMAKE_EXPORT_PACKAGE_REGISTRY ON)\nset(CMAKE_EXPORT_NO_PACKAGE_REGISTRY OFF CACHE BOOL "" FORCE)\ncmake_policy(SET CMP0090 OLD)\n'
          'export(TARGETS toy FILE t.cmake)\nexport(PACKAGE toy)\n')
 make('odd_flags', 'file(APPEND ${CMAKE_CURRENT_BINARY_DIR}/toy.pc "Libs.private: -Wl,-Map=${CMAKE_SOURCE_DIR}/map.txt -o ${CMAKE_SOURCE_DIR}/out.txt -L${CMAKE_SOURCE_DIR}\\n")\n')
@@ -105,6 +105,13 @@ else:
     os.symlink(outside, os.path.join(links, 'include', 'away'))
     os.symlink(os.path.join(outside, 'f.txt'), os.path.join(links, 'f'))
     os.symlink('../..', os.path.join(links, 'up'))
+    # A full path into the source, which the build writes through, and a rule that installs through a link.
+    full = make('full_link', 'file(WRITE ${CMAKE_SOURCE_DIR}/full/made.txt x)\n')
+    for path in (full, full + '-before'):
+        os.symlink(os.path.join(path, 'include'), os.path.join(path, 'full'))
+    tree = os.path.join(make('install_through', 'install(DIRECTORY tree/ DESTINATION share)\ninstall(FILES toy.cpp DESTINATION share/away)\n'), 'tree')
+    os.makedirs(tree)
+    os.symlink(outside, os.path.join(tree, 'away'))
 for path in (make('read_only'), os.path.join(projects, 'read_only-before')):
     for root, dirs, files in os.walk(path):
         for f in files:
