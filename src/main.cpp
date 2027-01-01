@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <charconv>
+#include <fstream>
 #include <iostream>
 #include <sstream>
 
@@ -62,6 +63,20 @@ int number(const std::string& flag, const std::string& s) {
   return n;
 }
 
+// A file of the user that only has the same name is never replaced.
+bool replaceable(const fs::path& file) {
+  std::error_code ec;
+  const auto status = fs::status(file, ec);
+  if (!fs::exists(status)) return true;
+  if (fs::is_directory(status)) return false;
+  if (!fs::is_regular_file(status)) return true;  // such as /dev/stdout
+  constexpr std::string_view start = "{\n  \"rsconsumer\": \"";  // see print_json()
+  std::ifstream in(file, std::ios::binary);
+  std::string text(start.size(), '\0');
+  in.read(text.data(), static_cast<std::streamsize>(text.size()));
+  return text == start || (in.gcount() == 0 && fs::file_size(file, ec) == 0 && !ec);
+}
+
 struct Output {
   std::vector<std::string> json;
   bool annotations = false;
@@ -122,6 +137,7 @@ Options parse(const std::vector<std::string>& args, Output& output) {
       previous_only = true;
     } else if (a == "--json") {
       output.json.push_back(fs::absolute(value()).generic_string());
+      if (!replaceable(output.json.back())) bad_usage(output.json.back() + " is there already and was not written by rsconsumer, so it is not replaced");
     } else if (a == "--annotations") {
       output.annotations = true;
     } else if (a == "--headers") {
@@ -220,7 +236,10 @@ int main(int argc, char** argv) {
     if (!output.json.empty()) {
       std::ostringstream s;
       print_json(s, reports);
-      for (const auto& file : output.json) write_file(file, s.str());
+      for (const auto& file : output.json) {
+        if (!replaceable(file)) throw std::runtime_error(file + " was written by something else in the meantime, so it is not replaced");
+        write_file(file, s.str());
+      }
     }
     return exit_code(reports);
   } catch (const std::exception& e) {

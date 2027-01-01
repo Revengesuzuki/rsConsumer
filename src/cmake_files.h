@@ -46,7 +46,8 @@ struct PackageConfig {
 std::vector<PackageConfig> package_configs(const fs::path& prefix);
 
 // Destinations in the generated cmake_install.cmake scripts that are outside
-// prefix, or that cannot be read without running the script.
+// prefix, or that cannot be read without running the script, and commands that
+// send every rule after them somewhere else.
 std::vector<std::string> outside_destinations(const fs::path& build, const fs::path& prefix);
 
 // The components that cmake --install leaves out, because their install rules say

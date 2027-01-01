@@ -6,6 +6,7 @@
 #include <map>
 #include <set>
 #include <sstream>
+#include <utility>
 
 namespace {
 
@@ -155,6 +156,32 @@ void read_usage(const CMakeCommand& c, const fs::path& prefix, std::vector<Expor
   }
 }
 
+// True if an install script sends the rules after it to another folder. expand
+// fills in the variables that are known.
+template <class Expand>
+bool moves_install(const CMakeCommand& c, const fs::path& prefix, const Expand& expand) {
+  const auto& a = c.args;
+  if (a.empty() || c.name == "if" || c.name == "elseif" || c.name == "while" || c.name == "message" || c.name == "cmake_print_variables") return false;
+  auto same = [&](const std::string& s) { return expand(s + "/") == prefix.generic_string() + "/"; };
+  if (a[0] == "ENV{DESTDIR}") return c.name == "set" && a.size() > 1 && !expand(a[1]).empty();
+  const auto at = std::find(a.begin(), a.end(), "CMAKE_INSTALL_PREFIX");
+  if (at == a.end()) return false;
+  if (c.name == "set") return at == a.begin() && !(a.size() > 1 && same(a[1]));
+  if (c.name == "string") {  // CMake writes this one itself
+    return !(a.size() == 6 && a[0] == "REGEX" && a[1] == "REPLACE" && a[2] == "/$" && a[3].empty() && a[4] == *at && same(a[5]));
+  }
+  if (c.name == "file" && a[0] == "TO_CMAKE_PATH") return !(a.size() == 3 && same(a[1]));
+  if (c.name == "get_filename_component") return at == a.begin() && !(a.size() == 3 && same(a[1]) && (a[2] == "ABSOLUTE" || a[2] == "REALPATH"));
+  if (c.name == "cmake_path") {  // most of them only read it
+    if (a[0] == "CONVERT") return a.back() == *at;
+    const auto out = std::find(a.begin(), a.end(), "OUTPUT_VARIABLE");
+    if (out != a.end()) return out + 1 != a.end() && out[1] == *at;
+    return a.back() == *at || (at == a.begin() + 1 && (a[0] == "SET" || a[0] == "ABSOLUTE_PATH" || a[0] == "RELATIVE_PATH" || a[0].starts_with("APPEND") ||
+                                                       a[0].starts_with("REMOVE") || a[0].starts_with("REPLACE")));
+  }
+  return true;
+}
+
 }  // namespace
 
 std::vector<CMakeCommand> parse_cmake(std::string_view text) { return Reader(text).commands(); }
@@ -200,7 +227,10 @@ std::vector<std::string> outside_destinations(const fs::path& build, const fs::p
   while (!todo.empty()) {
     fs::path p = todo.back();
     todo.pop_back();
-    if (!seen.insert(p).second || !fs::exists(p)) continue;
+    if (!seen.insert(p).second || !is_file(p)) continue;
+    // One of install(SCRIPT), or a file that it includes. What it installs itself
+    // is not looked at, only if it changes the folder for all the others.
+    const bool script = p.filename() != "cmake_install.cmake";
     // Custom install code may build the destination step by step.
     std::map<std::string, std::string> vars{{"CMAKE_INSTALL_PREFIX", prefix.generic_string()}};
     auto expand = [&](std::string s) {
@@ -211,16 +241,29 @@ std::vector<std::string> outside_destinations(const fs::path& build, const fs::p
       if (s.size() > 10000) s = "$";
       return s;
     };
+    vars["CMAKE_CURRENT_LIST_DIR"] = p.parent_path().generic_string();
+    bool unset = false;  // after if(NOT DEFINED CMAKE_INSTALL_PREFIX), which is never so
     for (const auto& c : parse_cmake(read_file(p))) {
+      const bool never = std::exchange(unset, c.name == "if" && c.args == std::vector<std::string>{"NOT", "DEFINED", "CMAKE_INSTALL_PREFIX"});
+      if (!(never && c.name == "set") && moves_install(c, prefix, expand)) bad.push_back(c.name + "(" + join(c.args, " ") + ")");
       if (c.name == "set" && c.args.size() == 2 && c.args[0] != "CMAKE_INSTALL_PREFIX")
         vars[c.args[0]] = expand(c.args[1]);
-      if (c.name == "include" && !c.args.empty() && c.args[0].ends_with("cmake_install.cmake"))
-        todo.emplace_back(c.args[0]);
+      if (c.name == "include" && !c.args.empty())
+        if (const fs::path next = expand(c.args[0]); next.is_absolute()) todo.push_back(next);
+      if (script) continue;
       if (c.name != "file" || c.args.size() < 3 || c.args[0] != "INSTALL") continue;
       auto d = std::find(c.args.begin(), c.args.end(), "DESTINATION");
       if (d == c.args.end() || ++d == c.args.end()) continue;
       std::string dest = expand(*d);
-      if (contains(dest, "$") || !is_inside(dest, prefix)) bad.push_back(*d);
+      if (contains(dest, "$") || !is_inside(dest, prefix)) {
+        bad.push_back(*d);
+        continue;
+      }
+      // CMake puts it after the folder as it is, so it can leave that again.
+      if (auto name = std::find(c.args.begin(), c.args.end(), "RENAME"); name != c.args.end() && ++name != c.args.end()) {
+        const std::string file = expand(*name);
+        if (contains(file, "${") || contains(file, "$ENV{") || !is_inside(dest + "/" + file, prefix)) bad.push_back(*d + "/" + *name);
+      }
     }
   }
   std::sort(bad.begin(), bad.end());
