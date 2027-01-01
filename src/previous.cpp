@@ -104,13 +104,16 @@ class Comparison {
     if (configs.empty()) throw CheckStopped("the previous version installs no CMake package, so there is nothing to compare");
     several_ = configs.size() > 1;
     std::set<std::string> seen;
+    bool breaking = false;
     for (auto c : configs) {
       if (interrupted()) break;
       const auto& wanted = before_.opt.packages;
       if (const auto name = std::find_if(wanted.begin(), wanted.end(), [&](const auto& w) { return lower(w) == lower(c.name); }); name != wanted.end()) c.name = *name;
       else if (!wanted.empty()) continue;
       if (seen.insert(c.name).second) package(c);
+      breaking = breaking || expected_;
     }
+    expected_ = breaking;  // a .pc file belongs to all of them
     if (seen.empty()) throw CheckStopped("the previous version has no package " + join(before_.opt.packages, ", "));
     pc_files();
     return std::move(report_);
@@ -209,7 +212,7 @@ class Comparison {
   }
 
   void gone(const PackageConfig& pkg, const Probe& old, const Probe& now) {
-    const std::string find = "find_package(" + pkg.name + ")", output = replace_all(now.run.output, "\n", " ");
+    const std::string find = "find_package(" + pkg.name + ")";
     const Names missing = packages_not_found(now.run.output, pkg.name);
     const auto configs = package_configs(now_.ws.prefix());
     auto ours = [&](const std::string& name) {

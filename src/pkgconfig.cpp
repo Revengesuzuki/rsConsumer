@@ -648,7 +648,13 @@ class PkgConfig {
 
   void unreachable(const Module& m, const PcFlags& flags, bool dirs_there) {
     const auto all = headers_in({ws_.prefix()}, m);
-    if (all.empty()) return;
+    if (all.empty()) {
+      if (ws_.own_prefix() || flags.libraries.empty()) return;
+      // Nobody can tell whose headers the others in this prefix are.
+      if (!dirs_there) add(Level::Note, "pc-wrong-path", m.name + ".pc", "names a folder for headers that is not there.", missing_dirs(m, "-I"));
+      add(Level::Unchecked, "headers", m.name + ".pc", "no installed header has its name in the path, so none was tried.");
+      return;
+    }
     const bool certain = modules_.size() == 1 && ws_.own_prefix();
     if (!dirs_there) {
       add(Level::Error, "pc-wrong-path", m.name + ".pc", "names a folder for headers that is not there. No header of the library is found.", missing_dirs(m, "-I"));
@@ -760,7 +766,13 @@ class PkgConfig {
     std::map<std::string, fs::path> there;  // the libraries in the prefix
     for (const auto& p : list_files(ws_.prefix()))
       if (const std::string n = name_for_linker(p); !n.empty()) there.emplace(n, p);
-    if (!ws_.own_prefix()) return true;  // the linker may look there anyway
+    if (!ws_.own_prefix()) {  // the linker may look there anyway
+      if (flags.libraries.empty() && own_libraries(flags).empty())
+        for (const auto& [name, file] : there)
+          if (plain_letters(name) == short_word(m.name) && (file.parent_path().parent_path() == ws_.prefix() || file.parent_path() / "pkgconfig" == (ws_.prefix() / m.file).parent_path()))
+            add(Level::Note, "pc-library-not-found", m.name + ".pc", "does not name a library, although one with its name is installed. Consumers who need it lack -l" + name + ".", {pretty(file.generic_string())});
+      return true;
+    }
     for (const auto& l : flags.libraries) {
       if (!library_file(flags.library_dirs, l).empty()) continue;
       if (const auto at = there.find(l); at != there.end()) {
@@ -810,6 +822,11 @@ class PkgConfig {
     const std::string names = join(missing, ", ");
     if (const auto t = target_for(m, own_libraries(flags)))
       return add(Level::Error, "pc-library-not-found", names, "is not found with the flags from " + m.name + ".pc. A program that links to the CMake target " + t->name + " builds here.", error_lines(ws_, r, 4));
+    // Another name for the library of this package.
+    if (!ws_.own_prefix() && own_libraries(flags).empty())
+      for (const auto& p : list_files(ws_.prefix()))
+        if (const std::string n = name_for_linker(p); !n.empty() && plain_letters(n) == short_word(m.name))
+          return add(Level::Error, "pc-library-not-found", names, "is in " + m.name + ".pc and is not found, and the installed file is " + pretty(p.generic_string()) + ".", error_lines(ws_, r, 4));
     // The author's build has found it by a full path.
     for (const auto& f : author_libraries())
       for (const auto& l : missing)
@@ -974,7 +991,8 @@ PcFlags read_pc_flags(const std::string& output) {
 std::string unsafe_option(const PcFlags& flags) {
   for (const auto& f : flags.all) {
     for (std::string_view start : {"-o", "-B", "-M", "-save-temps", "--save-temps", "-dump", "-aux-info", "-fdump", "-fplugin", "-fpass-plugin", "-wrapper", "-specs", "--specs",
-                                   "-fprofile", "-fmodules-cache", "-fmodule-output", "-fcrash", "-Xclang", "-load", "-ld-path", "--ld-path", "-fuse-ld=/", "-T", "--output", "--config", "-fsave", "-ftime-trace", "-foptimization-record", "-cc1", "-Xassembler", "-Wa,", "-ccc", "-fopt-info", "-fcallgraph", "-serialize-diagnostics", "--serialize-diagnostics", "-MJ", "-index-store", "@"})
+                                   "-fprofile", "-fmodules-cache", "-fmodule-output", "-fcrash", "-Xclang", "-load", "-ld-path", "--ld-path", "-fuse-ld=/", "-T", "--output", "--config", "-fsave", "-ftime-trace", "-foptimization-record", "-cc1", "-Xassembler", "-Wa,", "-ccc", "-fopt-info", "-fcallgraph", "-serialize-diagnostics", "--serialize-diagnostics", "-MJ", "-index-store", "@",
+                                   "-Wp,-M", "-Xpreprocessor", "-fdiagnostics-add-output", "-fdiagnostics-set-output", "-fproc-stat-report"})
       if (f.starts_with(start)) return f;
     // For the linker, after -Wl, or as a word of its own behind -Xlinker.
     if (f == "-Xlinker") return f;
@@ -986,7 +1004,8 @@ std::string unsafe_option(const PcFlags& flags) {
         continue;
       }
       const std::string word = part.substr(std::min(part.find_first_not_of('-'), part.size()));
-      for (std::string_view start : {"Map", "map", "o=", "output", "out-implib", "output-def", "dependency", "dependency_info", "plugin", "load", "T", "script", "reproduce", "lto_library", "object_path_lto", "cache_path_lto", "thinlto-cache", "save-temps", "print-map", "trace-file", "order_file", "write"})
+      for (std::string_view start : {"Map", "map", "o=", "output", "out-implib", "output-def", "dependency", "dependency_info", "plugin", "load", "T", "script", "reproduce", "lto_library", "object_path_lto", "cache_path_lto", "thinlto-cache", "save-temps", "print-map", "trace-file", "order_file", "write",
+                                     "error-handling-script", "time-trace", "pdb", "repro", "why-extract", "print-symbol-order", "opt-remarks"})
         if (part.starts_with("-") && word.starts_with(start)) return f;
       if (part == "-o" || (part.starts_with("-o") && !part.starts_with("-order") && !part.starts_with("-oformat") && !part.starts_with("-objc") && !part.starts_with("-ObjC"))) return f;
       if (part.starts_with("@")) return f;

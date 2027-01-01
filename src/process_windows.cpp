@@ -141,6 +141,72 @@ void set_env(const char* name, const std::string& value) {
   SetEnvironmentVariableA(name, value.empty() ? nullptr : value.c_str());
 }
 
+void open_standard_streams() {}  // files do not take their place here
+
+namespace {
+
+// Everything in a key. The values are their names and, for text, what is in them.
+struct KeyContent {
+  std::vector<std::wstring> keys;
+  std::vector<std::pair<std::wstring, std::wstring>> values;
+};
+
+bool read_key(const std::wstring& name, KeyContent& out) {
+  HKEY key = nullptr;
+  if (RegOpenKeyExW(HKEY_CURRENT_USER, name.c_str(), 0, KEY_READ, &key) != ERROR_SUCCESS) return false;
+  std::wstring text(16384, L'\0');
+  for (DWORD i = 0;; ++i) {
+    DWORD size = static_cast<DWORD>(text.size());
+    if (RegEnumKeyExW(key, i, text.data(), &size, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) break;
+    out.keys.push_back(text.substr(0, size));
+  }
+  std::vector<wchar_t> data(32768);
+  for (DWORD i = 0;; ++i) {
+    DWORD size = static_cast<DWORD>(text.size()), type = 0, bytes = static_cast<DWORD>((data.size() - 1) * sizeof(wchar_t));
+    const LSTATUS status = RegEnumValueW(key, i, text.data(), &size, nullptr, &type, reinterpret_cast<BYTE*>(data.data()), &bytes);
+    if (status != ERROR_SUCCESS && status != ERROR_MORE_DATA) break;
+    const bool known = status == ERROR_SUCCESS && type == REG_SZ;
+    if (known) data[bytes / sizeof(wchar_t)] = L'\0';
+    out.values.emplace_back(text.substr(0, size), known ? std::wstring(data.data()) : std::wstring());
+  }
+  RegCloseKey(key);
+  return true;
+}
+
+const std::wstring kPackages = L"Software\\Kitware\\CMake\\Packages";
+
+}  // namespace
+
+std::vector<fs::path> package_registry_keys() {
+  std::vector<fs::path> out;
+  KeyContent content;
+  for (const std::wstring& name : {std::wstring(L"Software\\Kitware"), std::wstring(L"Software\\Kitware\\CMake"), kPackages}) {
+    content = {};
+    if (!read_key(name, content)) return out;
+    out.emplace_back(name);
+  }
+  for (const auto& k : content.keys) out.emplace_back(kPackages + L"\\" + k);
+  return out;
+}
+
+void forget_packages(const fs::path& root, const std::vector<fs::path>& had) {
+  const auto keys = package_registry_keys();
+  const fs::path ours = lower(root.generic_string());
+  for (size_t i = 3; i < keys.size(); ++i) {
+    KeyContent content;
+    HKEY key = nullptr;
+    if (!read_key(keys[i].wstring(), content) || RegOpenKeyExW(HKEY_CURRENT_USER, keys[i].c_str(), 0, KEY_SET_VALUE, &key) != ERROR_SUCCESS) continue;
+    for (const auto& [name, folder] : content.values)
+      if (fs::path(folder).is_absolute() && is_inside(lower(fs::path(folder).generic_string()), ours)) RegDeleteValueW(key, name.c_str());
+    RegCloseKey(key);
+  }
+  for (auto k = keys.rbegin(); k != keys.rend(); ++k) {
+    KeyContent content;
+    if (std::find(had.begin(), had.end(), *k) == had.end() && read_key(k->wstring(), content) && content.keys.empty() && content.values.empty())
+      RegDeleteKeyW(HKEY_CURRENT_USER, k->c_str());
+  }
+}
+
 RunResult run(const std::vector<std::string>& args, const fs::path& cwd, int timeout_seconds) {
   RunResult result;
   if (interrupted()) return result;

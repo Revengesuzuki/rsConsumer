@@ -558,17 +558,23 @@ Two ways out of the temporary folder were found in a review of what the program 
 
 Nine new tests, and a new part of `unit`. Eight of these ten failed with the code of 3.0.0. The other two are about what has to stay possible. The install scripts of 33 well-known libraries were read with the new code, and none is refused. On Linux with GCC 13 all 496 tests pass, and `harmless.py` left everything as it was.
 
+## State on 1 January 2027, version 3.1.0
+
+The owner wants every known mistake fixed at once, no new feature, and no version after 3.2.0. The list had the points for 3.1, the known mistakes in the README and the issues, of which there are none. This is what became of them:
+
+| Point | Result |
+|---|---|
+| Install rule through a symbolic link | Fixed. The links that rules install are known before the install, and every destination is followed through them |
+| `--pkg-config --prefix`, four points | Fixed |
+| Entry in the registry of Windows | Fixed |
+| `CMakeLists.txt` in a folder below the files it needs | Would need an option, so it is a limit in the README |
+| Random small projects, and real libraries on macOS | Not a mistake in the program, and not done |
+
+Found while reading the source for this version, and fixed: full paths in links of the source, closed stdout, options in `.pc` files that write files, and the level of a lost `.pc` file. All files in `src` were read from start to end, except `check.cpp` and `includes.cpp`. Those two went only through clang-tidy and the tests with the sanitizers of GCC. They are read in the second pass.
+
 ## Next
 
-3.1:
-
-- First: a rule that installs a folder with a symbolic link, and another rule whose `DESTINATION` goes through that link, write to where the link points. Tried on Linux, the file was outside of the temporary folder. The links would have to be looked for before the install, or the install done without them.
-- `--pkg-config --prefix`: if no header has the name of the `.pc` file in its path, say under "Not checked" that none was tried. Now the result is "Nothing found".
-- `--pkg-config --prefix`: a folder in `Cflags` that is inside of the prefix and not there is reported only if a header with that name is found. It should be at least a note.
-- `--pkg-config --prefix`: a `.pc` file without a library in `Libs`, although one with its name is installed, is not noticed.
-- `--pkg-config --prefix`: a wrong library name is only "not checked", although the CMake package names the right one.
-- A library whose `CMakeLists.txt` is in a folder below and reads files above it gives no result. An option for the folder to copy would help.
-- A random sample of small projects for `--pkg-config`, and real libraries on macOS.
+One more pass over the source, `check.cpp` and `includes.cpp` first. If it finds mistakes, they are fixed together in 3.2.0. There is no version after that, and none at all if nothing is found.
 
 ## Build and layout
 

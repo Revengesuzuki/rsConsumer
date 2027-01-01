@@ -31,3 +31,14 @@ bool remove_folder(const fs::path& folder);
 fs::path real_path(const fs::path& p);
 // An empty value removes the variable.
 void set_env(const char* name, const std::string& value);
+// Opens those of stdin, stdout and stderr that are closed. Otherwise the next file
+// that is opened takes that place, and gets what was meant for the terminal.
+void open_standard_streams();
+
+#ifdef _WIN32
+// The keys of CMake's package registry below HKEY_CURRENT_USER, those above first.
+std::vector<fs::path> package_registry_keys();
+// Removes the entries for folders inside of root, and keys that are empty and not
+// in had.
+void forget_packages(const fs::path& root, const std::vector<fs::path>& had);
+#endif

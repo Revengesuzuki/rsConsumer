@@ -51,6 +51,11 @@ void set_env(const char* name, const std::string& value) {
     setenv(name, value.c_str(), 1);
 }
 
+void open_standard_streams() {
+  for (int fd = 0; fd < 3; ++fd)
+    if (fcntl(fd, F_GETFD) == -1 && open("/dev/null", O_RDWR) != fd) return;
+}
+
 namespace {
 
 volatile std::sig_atomic_t g_signal = 0;

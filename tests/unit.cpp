@@ -44,6 +44,48 @@ static void doubled_variable() {
   remove_folder(build);
 }
 
+// A link with a full path into the source must not lead back to it from the copy.
+static void copied_links() {
+#ifndef _WIN32
+  const fs::path dir = real_path(make_temp_folder(fs::temp_directory_path())), from = dir / "from", to = dir / "to";
+  write_file(from / "a/f.txt", "x");
+  fs::create_directory_symlink(from / "a", from / "full");
+  fs::create_symlink(from / "a/f.txt", from / "file");
+  fs::create_symlink(from / "not_there_yet", from / "new");
+  fs::create_directory_symlink("a", from / "short");
+  fs::create_directory_symlink(dir, from / "outside");
+  copy_folder(from, to);
+  CHECK(fs::read_symlink(to / "full") == to / "a");
+  CHECK(fs::read_symlink(to / "file") == to / "a/f.txt");
+  CHECK(fs::read_symlink(to / "new") == to / "not_there_yet");
+  CHECK(fs::read_symlink(to / "short") == "a");
+  CHECK(fs::read_symlink(to / "outside") == dir);
+  remove_folder(dir);
+#endif
+}
+
+// Only entries for folders that are ours may go.
+static void windows_registry() {
+#ifdef _WIN32
+  const std::string key = "HKCU\\Software\\Kitware\\CMake\\Packages\\rsconsumer_unit";
+  const fs::path here = fs::temp_directory_path();
+  const auto had = package_registry_keys();
+  auto add = [&](const std::string& name, const std::string& folder) { return run({"reg", "add", key, "/v", name, "/d", folder, "/f"}, here, 60).ok(); };
+  auto there = [&](const std::string& name) { return run({"reg", "query", key, "/v", name}, here, 60).ok(); };
+  CHECK(add("other", "C:/other/build"));
+  CHECK(add("ours", "C:/temp/rsconsumer-1/author/build"));
+  CHECK(add("near", "C:/temp/rsconsumer-12/author/build"));
+  forget_packages("c:/Temp/rsconsumer-1", had);
+  CHECK(!there("ours"));
+  CHECK(there("other"));
+  CHECK(there("near"));
+  forget_packages("C:/other", had);
+  forget_packages("C:/temp/rsconsumer-12", had);
+  CHECK(!run({"reg", "query", key}, here, 60).ok());
+  CHECK(package_registry_keys() == had);
+#endif
+}
+
 static void install_scripts() {
   const fs::path build = make_temp_folder(fs::temp_directory_path());
   auto refused = [&](const std::string& code) {
@@ -282,7 +324,7 @@ int main() {
   CHECK((f.libraries == std::vector<std::string>{"toy", "part"} && f.all.size() == 13));
   CHECK(read_pc_flags("-l").libraries.empty() && read_pc_flags("-I").include_dirs.empty() && read_pc_flags("\n").all.empty());
   CHECK((read_pc_flags("pkgconf: warning: -x\n/usr/bin/pkgconf:6: Warning: y\n-la\n").all == std::vector<std::string>{"-la"}));
-  for (const char* bad : {"-o /x", "-I/a -fplugin=/x.so", "-Wl,-Map=/x", "-Wl,-z,now,-o,/x", "-Wl,--plugin,/x.so", "@/x", "-MF /x", "-Xlinker -o", "-B/x", "-specs=/x"}) CHECK(!unsafe_option(read_pc_flags(bad)).empty());
+  for (const char* bad : {"-o /x", "-I/a -fplugin=/x.so", "-Wl,-Map=/x", "-Wl,-z,now,-o,/x", "-Wl,--plugin,/x.so", "@/x", "-MF /x", "-Xlinker -o", "-B/x", "-specs=/x", "-Wp,-MMD,/x", "-Wl,--error-handling-script=/x", "-fdiagnostics-add-output=sarif:file=/x", "-Wl,--time-trace=/x", "-Wl,--why-extract=/x"}) CHECK(!unsafe_option(read_pc_flags(bad)).empty());
   for (const char* good : {"-I/a -DX=1 -pthread -L/b -lb", "-Wl,-rpath,/x -Wl,-z,now -Wl,--as-needed -Wl,-framework,Cocoa", "-framework Cocoa -std=c++20 -fopenmp -mavx2", "-Wl,-Bsymbolic -Wl,--no-undefined -include /x.h"}) CHECK(unsafe_option(read_pc_flags(good)).empty());
   CHECK(contains(left_unfilled("version", "@V@"), "@V@") && contains(left_unfilled("libs", "-la;-lb"), "semicolons"));
   CHECK(contains(left_unfilled("libs", "-lA::b"), "target") && contains(left_unfilled("libs", "-l/usr/lib/liba.so"), "full path"));
@@ -312,6 +354,8 @@ int main() {
   long_output();
   doubled_variable();
   install_scripts();
+  copied_links();
+  windows_registry();
   CHECK(run({"no-such-program-here"}, fs::current_path(), 10).code == 127);
   CHECK(trim(run({"cmake", "-E", "echo", "a b", "c\"d\\"}, fs::current_path(), 20).output) == "a b c\"d\\");
   CHECK(run({"cmake", "-E", "false"}, fs::current_path(), 20).code == 1);

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(rsConsumer VERSION 3.0.1 LANGUAGES CXX)
+project(rsConsumer VERSION 3.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -45,6 +45,9 @@ add_library(rsconsumer_core STATIC
 target_include_directories(rsconsumer_core PUBLIC src)
 find_package(Threads REQUIRED)
 target_link_libraries(rsconsumer_core PUBLIC Threads::Threads)
+if(WIN32)
+  target_link_libraries(rsconsumer_core PUBLIC advapi32)  # the registry
+endif()
 target_compile_definitions(rsconsumer_core PUBLIC RSCONSUMER_VERSION="${PROJECT_VERSION}")
 target_compile_options(rsconsumer_core PRIVATE ${warnings})
 if(MSVC)
