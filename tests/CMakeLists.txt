@@ -177,6 +177,7 @@ foreach(name IN ITEMS ${some_systems}
     external_project_macro_forgotten external_project_private_dependency
     healthy_c_library c_header_lacks_macro c_header_lacks_include c_part_left_behind hook_in_a_sample healthy_variables
     healthy_variable_for_headers variables_and_missing_header variable_with_bare_name search_for_foreign_library
+    search_for_wrapped_library file_read_first_outside file_read_first_by_name healthy_long_name
     search_misspelled search_for_library_left_behind search_refuses_component search_result_not_checked
     component_left_out component_with_everything_left_out component_with_a_header_left_out
     subproject_healthy subproject_source_dir subproject_module_path subproject_include_directories

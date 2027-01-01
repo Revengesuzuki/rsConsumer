@@ -572,9 +572,22 @@ The owner wants every known mistake fixed at once, no new feature, and no versio
 
 Found while reading the source for this version, and fixed: full paths in links of the source, closed stdout, options in `.pc` files that write files, and the level of a lost `.pc` file. All files in `src` were read from start to end, except `check.cpp` and `includes.cpp`. Those two went only through clang-tidy and the tests with the sanitizers of GCC. They are read in the second pass.
 
+## State on 1 January 2027, version 3.2.0
+
+`check.cpp` and `includes.cpp` were read from start to end, as the last two files. Four mistakes were found and are fixed, each with a test that failed with the code of 3.1.0:
+
+- `forced_file()` made the name of its copy relative to the temporary folder. For a file outside of it that begins with several `../`, and with a deep temporary folder the copy left it.
+- `-include config.h` was taken as it is. The file is now looked for in the build folder and in the include folders. The folder of a subproject, where Makefiles start the compiler, is not searched.
+- `own_file_sought()` took every name with up to two more letters for a misspelled one. Without the name of the package in it, only endings such as `d`, `s` and numbers count now.
+- Calls such as `fs::is_directory(path)` throw if the name is too long. They are replaced in these two files.
+
+The other files were not read again.
+
+On Linux with GCC 13 all 507 tests pass, and `harmless.py` left everything as it was in 33 runs. No real library was tried with this version.
+
 ## Next
 
-One more pass over the source, `check.cpp` and `includes.cpp` first. If it finds mistakes, they are fixed together in 3.2.0. There is no version after that, and none at all if nothing is found.
+Nothing. 3.2.0 is the last planned version.
 
 ## Build and layout
 
