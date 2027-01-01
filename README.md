@@ -363,7 +363,7 @@ Nobody has measured how often the findings of `--previous`, `--subproject`, `ver
 | Windows Server 2025, Visual Studio 2026 (MSVC 19.52) | The tests with Ninja, but not those of `--pkg-config`. 33 of them also with Visual Studio's own project files |
 | Windows Server 2025, MinGW GCC 15 | 189 of the tests with Ninja, one healthy library with Makefiles |
 
-The GitHub Action was run on `ubuntu-24.04`, `macos-15` and `windows-2025`, on a healthy library and on one without its header. The repository [rsConsumer-example](https://github.com/Revengesuzuki/rsConsumer-example) does the same from outside, with the lines from above.
+The GitHub Action was run on `ubuntu-24.04`, `macos-15` and `windows-2025`, on a healthy library and on one without its header. It was also run from a separate repository, with the lines from above.
 
 ### What it misses
 
