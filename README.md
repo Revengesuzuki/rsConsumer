@@ -174,7 +174,7 @@ Functions and classes are not compared. If a header is still there and compiles 
 
 ```yaml
 - uses: actions/checkout@v5
-- uses: Revengesuzuki/rsConsumer@v3.1.0
+- uses: Revengesuzuki/rsConsumer@v3.2.0
   with:
     cmake-args: |
       -DTOY_INSTALL=ON
@@ -190,7 +190,7 @@ To compare with the last release, check it out into a folder of its own. Give it
   with:
     ref: v1.4.0
     path: previous
-- uses: Revengesuzuki/rsConsumer@v3.1.0
+- uses: Revengesuzuki/rsConsumer@v3.2.0
   with:
     options: |
       --previous
@@ -426,6 +426,7 @@ For files of pkg-config there is `pccritic`, which comes with pkgconf 3. It read
 - CMake cannot work in a folder with one of the characters `[ ] ; " $ \ | < >` in its path. If the temporary folder or the folder after `--prefix` is one, there is no result.
 - Nothing is installed if one of CMake's install rules writes outside of the install prefix, by its `DESTINATION`, its `RENAME` or through a symbolic link that is installed too, or if `install(CODE)` or `install(SCRIPT)` changes `CMAKE_INSTALL_PREFIX` or `ENV{DESTDIR}`. There is no result then. What else such a script does is not inspected. It can still write anywhere, also by changing these two through a name that is only known while it runs. What a project installs while it is built, as `ExternalProject` does, is not looked at either.
 - `--subproject` adds the source once, with your default for `BUILD_SHARED_LIBS` and with `BUILD_TESTING` off. The other project enables C and C++ and uses `add_subdirectory`, which `FetchContent_MakeAvailable` calls too, so nothing is downloaded. Two versions of your library in one project, install rules that end up in the other project, and warnings from your headers are not looked at. A header that fails in your own build too is left out without a message, unless all of them fail. A macro that only your `target_compile_definitions(... PRIVATE)` sets is therefore not noticed there. The check of the installed library notices it.
+- A file that `-include` or `/FI` names without its folder is looked for at the top of the build folder and in the include folders of that command. If it is somewhere else, a header that needs it is not reported, unless you use `--headers`.
 - If a project of yours builds the library with `ExternalProject`, the flags and include folders of that build are read too. They are not with `BUILD_IN_SOURCE`, or if CMake did not make the build. Then a macro or a dependency that the library forgets to pass on is not noticed.
 
 ## License

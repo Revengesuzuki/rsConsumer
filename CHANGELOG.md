@@ -1,5 +1,16 @@
 # Changes
 
+## 3.2.0
+
+Only fixes, and the last planned version. The first one is about your files, so please update:
+
+- rsConsumer could write a file outside of its temporary folder. It copies a header that your build puts in front of every source file with `-include` or `/FI`. If your build writes that header outside of its own folders, with the path of the source in it, the copy could end up in a folder above the temporary one. That needs a temporary folder several levels deep, as on macOS. The copy stays inside now.
+- A file that `-include` or `/FI` names without its folder was not found. If the installed headers need it, they were not reported.
+- A config file that looks for a library which is not on this machine got a wrong finding if your own library has the same name and one or two letters more, such as `uv` and `uvw`. That is under "Not checked" now.
+- A path in a package with a name that is too long for the file system stopped rsConsumer without a result.
+
+Each fix has a test. What was not tried: the limits in the README.
+
 ## 3.1.0
 
 Only fixes, no new option. What could touch your files comes first:
