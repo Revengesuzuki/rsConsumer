@@ -934,6 +934,24 @@ std::map<std::string, Case> cases() {
 
   c["prefix_with_space"] = {toy(), 0, {"Nothing found"}, {}, {}, {}};
   // CMake reads [1] as a pattern, and that is not the fault of the package.
+  // A file that the compiler reads first. The build writes the first one to a
+  // folder of the user, and its copy has to stay in the temporary folder.
+  auto read_first = [&](const std::string& folder, const std::string& name) {
+    return toy_with({{"CMakeLists.txt", kHead + "file(WRITE \"" + folder + "/first.h\" \"// ${CMAKE_SOURCE_DIR}\\n#define TOY_INT int\\n\")\n" + kStatic +
+                                            "target_include_directories(toy PRIVATE ${CMAKE_BINARY_DIR}/gen)\nif(MSVC)\n  target_compile_options(toy PRIVATE \"/FI" + name + "\")\nelse()\n"
+                                            "  target_compile_options(toy PRIVATE -include \"" + name + "\")\nendif()\n" + kInstall + kInstallConfig},
+                     {"include/toy/toy.h", "#pragma once\n#include \"part.h\"\nTOY_INT toy();\n"}});
+  };
+  c["file_read_first_outside"] = {read_first("${OUT}", "${OUT}/first.h"), 0, {"[needs-author-flags] #include <toy/toy.h>", "/written/first.h, which the author's build uses"}, {"Findings", "<work>"},
+                                  {"--", "-DOUT=@SOURCE@/../written"}, [](const fs::path& src) {
+    size_t copies = 0;
+    for (const auto& p : list_files(src.parent_path())) copies += p.filename() == "first.h";
+    return copies == 1;
+  }};
+  c["file_read_first_by_name"] = {read_first("${CMAKE_BINARY_DIR}/gen", "first.h"), 0, {"[needs-author-flags] #include <toy/toy.h>", "<build>/gen/first.h"}, {"Findings"}, {}, {}};
+  // No file system takes a name of this length.
+  c["healthy_long_name"] = {toy_with({{"toyConfig.cmake", "set(toy_INCLUDE_DIR \"${CMAKE_CURRENT_LIST_DIR}/" + std::string(300, 'x') + "\")\n" + kConfig}}), 0, {"Nothing found in 1 target."}, {"Findings"}, {}, {}};
+
   c["odd_temp_folder"] = {toy(), 2, {"the temporary folder", "Set TMPDIR"}, {"Findings"}, {}, {}};
   // Letters outside of ASCII.
   c["healthy_letters"] = {toy(), 0, {"Nothing found"}, {"Not checked", "Notes"}, {}, {}};
@@ -1883,6 +1901,9 @@ std::map<std::string, Case> cases() {
   c["variable_with_bare_name"] = {without_targets("set(toy_LIBRARIES toy)\n"), 1, {"[library-not-found] target toy_LIBRARIES"}, {}, {}, {}};
   c["search_for_foreign_library"] = {without_targets("find_library(EXT_LIBRARY nosuchlib)\n" + search + standard("EXT_LIBRARY")), 2,
                                      {"[dependency-not-here] find_package(toy)", "looks for nosuchlib, which CMake does not find"}, {"Findings"}, {}, {}};
+  // toy is a library around another one with a shorter name.
+  c["search_for_wrapped_library"] = {without_targets("find_library(NO_LIBRARY nosuchli)\n" + replace_all(search, "TOY_LIBRARY toy", "TOY_LIBRARY nosuchlibx") + standard("NO_LIBRARY"), "set_target_properties(toy PROPERTIES OUTPUT_NAME nosuchlibx)\n"), 2,
+                                     {"[dependency-not-here] find_package(toy)", "looks for nosuchli, which CMake does not find"}, {"Findings", "The installed library is"}, {}, {}};
   c["search_misspelled"] = {without_targets(replace_all(search, "TOY_LIBRARY toy", "TOY_LIBRARY toyy") + standard("")), 1, {"[package-broken] find_package(toy)", "calls find_library(TOY_LIBRARY) for toyy", "The installed library is <prefix>/lib/"}, {}, {}, {}};
   c["search_for_library_left_behind"] = {without_targets("find_library(EXTRA_LIBRARY extra)\n" + search + standard("EXTRA_LIBRARY"), "add_library(extra STATIC extra.cpp)\n", {{"extra.cpp", "int extra() { return 1; }\n"}}), 1,
                                          {"[package-broken] find_package(toy)", "calls find_library(EXTRA_LIBRARY) for extra", "and it was not installed"}, {}, {}, {}};
@@ -2174,7 +2195,7 @@ static int run_case(int argc, char** argv) {
     fs::rename(dir, dir.string() + more);
     dir += more;
   }
-  const fs::path src = dir / "toy", tmp = dir / "tmp";
+  const fs::path src = dir / "toy", tmp = dir / (name == "file_read_first_outside" ? "tmp/a/b/c" : "tmp");
   fs::create_directories(tmp);
   for (const char* v : {"TMPDIR", "TMP", "TEMP"}) set_env(v, tmp.string());
   // A stray DESTDIR must not redirect the install.
