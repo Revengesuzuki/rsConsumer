@@ -166,7 +166,7 @@ The folder can also be an install of the previous version, the folder above `lib
 
 Functions and classes are not compared. If a header is still there and compiles alone, a function that is gone from it is not noticed. [ABI Compliance Checker](https://lvc.github.io/abi-compliance-checker/) and [libabigail](https://sourceware.org/libabigail/) look at those.
 
-`--json result.json` also writes the result as JSON, see [below](#json). A file that is already there is replaced.
+`--json result.json` also writes the result as JSON, see [below](#json). A file that is already there is replaced only if rsConsumer wrote it, or if it is empty. Otherwise nothing is checked and the exit code is 2.
 
 ## In GitHub Actions
 
@@ -174,7 +174,7 @@ Functions and classes are not compared. If a header is still there and compiles 
 
 ```yaml
 - uses: actions/checkout@v5
-- uses: Revengesuzuki/rsConsumer@v3.0.0
+- uses: Revengesuzuki/rsConsumer@v3.0.1
   with:
     cmake-args: |
       -DTOY_INSTALL=ON
@@ -190,7 +190,7 @@ To compare with the last release, check it out into a folder of its own. Give it
   with:
     ref: v1.4.0
     path: previous
-- uses: Revengesuzuki/rsConsumer@v3.0.0
+- uses: Revengesuzuki/rsConsumer@v3.0.1
   with:
     options: |
       --previous
@@ -348,7 +348,7 @@ The others did not configure, build or install here, ran out of time, or needed 
 
 The first five samples showed four false alarms, and in two more projects a wrong finding stood next to real ones. The rules were changed each time and the table is from after that. The last two samples showed none. The table was made with version 0.3.0, always with a Release build.
 
-Version 0.3.1 fixes false alarms that the samples could not show, for example with `-DCMAKE_BUILD_TYPE=Debug`. It was compared with 0.3.0 on 36 well-known libraries. The output was the same for 34 of them. In the other two, a note about a header that has an installed namesake is gone. Ten of these libraries were also checked as Debug builds: 0.3.0 had wrong findings for all ten, 0.3.1 has one finding, and that one is real. Version 0.3.2 gave the same output as 0.3.1 in all 46 of these runs. Versions 0.3.3 to 3.0.0 were tried on about 2350 small packages written for that purpose.
+Version 0.3.1 fixes false alarms that the samples could not show, for example with `-DCMAKE_BUILD_TYPE=Debug`. It was compared with 0.3.0 on 36 well-known libraries. The output was the same for 34 of them. In the other two, a note about a header that has an installed namesake is gone. Ten of these libraries were also checked as Debug builds: 0.3.0 had wrong findings for all ten, 0.3.1 has one finding, and that one is real. Version 0.3.2 gave the same output as 0.3.1 in all 46 of these runs. Versions 0.3.3 to 3.0.1 were tried on about 2350 small packages written for that purpose.
 
 `--pkg-config` was also tried on 34 well-known open source libraries with 55 `.pc` files, on Linux with GCC 13. It reported no finding. A separate script linked programs with the flags for 26 of them and agreed, also about the 8 notes on static libraries. Then one known fault was put into each of seven libraries, for example a wrong include folder or a missing `Requires`, and all seven were found. This says little about small or unusual projects, or about macOS and Windows.
 
@@ -424,7 +424,7 @@ For files of pkg-config there is `pccritic`, which comes with pkgconf 3. It read
 - The small projects are written in C++, and for a C library one of them in C. Headers of a C library that are no C++ are compiled as C. CMake tells Visual Studio's compiler that the headers of an installed package are external, and then it accepts a few mistakes, such as a missing type in some places. Consumers get no error there, and rsConsumer does not report one. Fortran module files are not checked.
 - The dependencies of your library have to be installed. A dependency that is missing on this machine, or here only in a wrong version, is reported as not checked.
 - CMake cannot work in a folder with one of the characters `[ ] ; " $ \ | < >` in its path. If the temporary folder or the folder after `--prefix` is one, there is no result.
-- The install step is refused if one of CMake's install rules writes outside the temporary folder. Custom install scripts are not inspected, and neither is what a project installs while it is built, as `ExternalProject` does.
+- Nothing is installed if one of CMake's install rules writes outside of the install prefix, by its `DESTINATION` or its `RENAME`, or if `install(CODE)` or `install(SCRIPT)` changes `CMAKE_INSTALL_PREFIX` or `ENV{DESTDIR}`. There is no result then. What else such a script does is not inspected. It can still write anywhere, also by changing these two through a name that is only known while it runs. Nor is it noticed if a rule installs a folder with a symbolic link and another rule writes through that link, or what a project installs while it is built, as `ExternalProject` does.
 - `--subproject` adds the source once, with your default for `BUILD_SHARED_LIBS` and with `BUILD_TESTING` off. The other project enables C and C++ and uses `add_subdirectory`, which `FetchContent_MakeAvailable` calls too, so nothing is downloaded. Two versions of your library in one project, install rules that end up in the other project, and warnings from your headers are not looked at. A header that fails in your own build too is left out without a message, unless all of them fail. A macro that only your `target_compile_definitions(... PRIVATE)` sets is therefore not noticed there. The check of the installed library notices it.
 - If a project of yours builds the library with `ExternalProject`, the flags and include folders of that build are read too. They are not with `BUILD_IN_SOURCE`, or if CMake did not make the build. Then a macro or a dependency that the library forgets to pass on is not noticed.
 
