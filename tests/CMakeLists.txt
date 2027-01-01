@@ -112,7 +112,8 @@ foreach(name IN ITEMS ${some_systems}
     dependency_too_old module_dependency_too_old package_asks_for_newer_version macro_forgotten_in_c
     path_behind_a_hash module_needs_missing_header variable_without_headers variable_with_two_folders
     include_dir_in_variable variable_and_missing_header variable_with_old_prefix
-    external_header adapter_same_name absolute_destination install_option_off no_package broken_build
+    external_header adapter_same_name absolute_destination rename_leaves_prefix code_changes_prefix code_sets_destdir
+    script_changes_prefix script_includes_change healthy_rename_and_scripts install_option_off no_package broken_build
     config_reads_build_folder folder_outside_the_package components_not_given package_without_targets
     target_does_not_build target_only_on_request helper_config_file
     library_gone_from_components_folder component_never_loaded optional_dependency_and_error dependency_not_here_by_hand
@@ -191,7 +192,7 @@ foreach(name IN ITEMS ${some_systems}
     previous_function previous_dependency previous_standard previous_private_target previous_pc_file
     previous_does_not_build previous_did_not_work previous_not_a_folder previous_nothing_there
     previous_only_alone previous_and_subproject previous_relative_dependency previous_variables previous_variables_gone previous_dependency_not_here previous_inside_the_source previous_installed
-    options c_compiler_missing short_timeout unknown_generator keep
+    options json_is_of_the_user json_of_the_user_meanwhile json_of_an_earlier_run c_compiler_missing short_timeout unknown_generator keep
     headers_alone prefix_mode prefix_with_space source_untouched)
   add_test(NAME case.${name} COMMAND cases $<TARGET_FILE:rsconsumer> ${name})
   set_tests_properties(case.${name} PROPERTIES TIMEOUT 300)

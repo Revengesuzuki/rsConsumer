@@ -536,6 +536,32 @@ std::map<std::string, Case> cases() {
                                        "install(FILES toy.cpp DESTINATION ${CMAKE_SOURCE_DIR}/outside)\n"}}),
       2, {"nothing was installed", "<source>/outside"}, {}, {}, {}};
 
+  // Nothing may be written to the folder OUT, and nothing at all installed.
+  {
+  const std::string first = kHead + "file(RELATIVE_PATH up \"${CMAKE_INSTALL_PREFIX}/etc\" \"${OUT}\")\n", rest = kStatic + kInstall + kInstallConfig;
+  const std::vector<std::string> to_out{"--", "-DOUT=@SOURCE@/../escaped"};
+  auto refused = [&](const std::string& rule, const std::string& message, const Files& more = {}) {
+    Files files = toy_with(more);
+    files["CMakeLists.txt"] = first + rule + rest;
+    return Case{files, 2, {"nothing was installed", message}, {"built a consumer"}, to_out, [](const fs::path& src) { return !fs::exists(src.parent_path() / "escaped"); }};
+  };
+  c["rename_leaves_prefix"] = refused("file(MAKE_DIRECTORY \"${CMAKE_INSTALL_PREFIX}/etc\")\ninstall(FILES toy.cpp DESTINATION etc RENAME \"${up}/toy.cpp\")\n", "${CMAKE_INSTALL_PREFIX}/etc/../");
+  c["code_changes_prefix"] = refused("install(CODE \"set(CMAKE_INSTALL_PREFIX \\\"${OUT}\\\")\")\n", "set(CMAKE_INSTALL_PREFIX ");
+  c["code_sets_destdir"] = refused("install(CODE \"set(ENV{DESTDIR} \\\"${OUT}\\\")\")\n", "set(ENV{DESTDIR} ");
+  c["script_changes_prefix"] = refused("install(CODE \"set(OUT \\\"${OUT}\\\")\")\ninstall(SCRIPT more.cmake)\n", "string(APPEND CMAKE_INSTALL_PREFIX ",
+                                       {{"more.cmake", "string(APPEND CMAKE_INSTALL_PREFIX \"/../../../../../..${OUT}\")\n"}});
+  c["script_includes_change"] = refused("install(CODE \"set(OUT \\\"${OUT}\\\")\")\ninstall(SCRIPT more.cmake)\n", "set(ENV{DESTDIR} ",
+                                        {{"more.cmake", "include(\"${CMAKE_CURRENT_LIST_DIR}/inner.cmake\")\n"}, {"inner.cmake", "set(ENV{DESTDIR} \"${OUT}\")\n"}});
+  }
+  // Rules and scripts that stay in the prefix.
+  c["healthy_rename_and_scripts"] = {
+      toy_with({{"CMakeLists.txt", kHead + kStatic + kInstall + "install(FILES Config.in DESTINATION lib/cmake/other RENAME ../toy/toyConfig.cmake)\n"
+                                       "install(CODE \"message(STATUS \\\"to \\$ENV{DESTDIR}\\${CMAKE_INSTALL_PREFIX}\\\")\\nif(NOT DEFINED CMAKE_INSTALL_PREFIX)\\n  set(CMAKE_INSTALL_PREFIX /nowhere)\\nendif()\")\n"
+                                       "install(SCRIPT more.cmake)\n"},
+                {"Config.in", kConfig},
+                {"more.cmake", "get_filename_component(CMAKE_INSTALL_PREFIX \"${CMAKE_INSTALL_PREFIX}\" ABSOLUTE)\nunset(ENV{DESTDIR})\ncmake_path(GET CMAKE_INSTALL_PREFIX FILENAME last)\n"}}),
+      0, {"Nothing found in 1 target."}, {"Findings"}, {}, {}};
+
   c["install_option_off"] = {
       toy_with({{"CMakeLists.txt", kHead + "option(TOY_INSTALL \"\" OFF)\nadd_library(toy STATIC toy.cpp)\n"
                                            "target_include_directories(toy PRIVATE include)\n"
@@ -828,6 +854,16 @@ std::map<std::string, Case> cases() {
                     return contains(json, "\"exit_code\": 1") && contains(json, "\"kind\": \"missing-header\"") &&
                            contains(json, "\"format\": 1") && contains(json, "\"no_result_because\": null");
                   }};
+  Files notes = c["missing_header"].files;
+  notes["../out.json"] = "{\n  \"mine\": 1\n}\n";
+  c["json_is_of_the_user"] = {notes, 2, {"out.json is there already", "not replaced"}, {"== "}, {"--json", "@SOURCE@/../out.json"},
+                              [](const fs::path& src) { return read_file(src.parent_path() / "out.json") == "{\n  \"mine\": 1\n}\n"; }};
+  Files at_the_end = toy_with({{"CMakeLists.txt", kHead + kStatic + kInstall + kInstallConfig + "file(WRITE \"${OUT}\" \"mine\")\n"}});
+  c["json_of_the_user_meanwhile"] = {at_the_end, 2, {"out.json was written by something else"}, {}, {"--json", "@SOURCE@/../out.json", "--", "-DOUT=@SOURCE@/../out.json"},
+                                     [](const fs::path& src) { return read_file(src.parent_path() / "out.json") == "mine"; }};
+  notes["../out.json"] = "{\n  \"rsconsumer\": \"2.0.0\",\n  \"format\": 1\n}\n";
+  c["json_of_an_earlier_run"] = {notes, 1, {"[missing-header]"}, {}, {"--json", "@SOURCE@/../out.json"},
+                                 [](const fs::path& src) { return contains(read_file(src.parent_path() / "out.json"), "\"exit_code\": 1"); }};
   c["short_timeout"] = {toy_with({{"CMakeLists.txt", kHead + kStatic + kInstall + kInstallConfig +
                                                          "add_custom_target(slow ALL COMMAND ${CMAKE_COMMAND} -E sleep 60)\n"}}),
                         2, {"the library does not build: time limit reached"}, {}, {"--timeout", "15"}, {}};
