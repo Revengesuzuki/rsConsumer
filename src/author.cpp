@@ -45,9 +45,22 @@ void step(const Options& opt, std::string_view what) {
   if (!opt.quiet) std::cerr << "rsconsumer: " << what << "\n";
 }
 
+// A full path to a place in the source leads to the same place in the copy. The
+// build could change the files of the user through it.
+static void copy_link(const fs::path& link, const fs::path& to, const fs::path& top, const fs::path& new_top, std::error_code& ec) {
+  const fs::path target = fs::read_symlink(link, ec);
+  if (ec) return;
+  std::error_code no;
+  const fs::path place = target.is_absolute() ? fs::weakly_canonical(target.parent_path(), no) / target.filename() : fs::path();
+  if (no || place.empty() || !is_inside(place, top)) return fs::copy_symlink(link, to, ec);
+  const fs::path moved = (new_top / place.lexically_relative(top)).lexically_normal();
+  if (fs::is_directory(target, no)) fs::create_directory_symlink(moved, to, ec);
+  else fs::create_symlink(moved, to, ec);
+}
+
 // Links stay links. What is neither a file nor a folder is left out, such as the
 // socket that Git keeps in .git while it watches the files.
-void copy_folder(const fs::path& from, const fs::path& to, const fs::path& without) {
+static void copy_below(const fs::path& from, const fs::path& to, const fs::path& without, const fs::path& top, const fs::path& new_top) {
   std::error_code ec;
   auto check = [&](const fs::path& p) {
     if (ec) throw CheckStopped("cannot copy the source, " + p.generic_string() + ": " + ec.message());
@@ -60,15 +73,17 @@ void copy_folder(const fs::path& from, const fs::path& to, const fs::path& witho
     const fs::path& p = it->path();
     if (p == without) continue;
     const auto type = it->symlink_status(ec).type();
-    if (!ec && type == fs::file_type::symlink) fs::copy_symlink(p, to / p.filename(), ec);
+    if (!ec && type == fs::file_type::symlink) copy_link(p, to / p.filename(), top, new_top, ec);
     else if (!ec && type == fs::file_type::regular) fs::copy_file(p, to / p.filename(), ec);
     check(p);
     // Visual Studio's library has a type of its own for the junctions of Windows.
     std::error_code no;
-    if (type == fs::file_type::directory || (type != fs::file_type::symlink && fs::is_directory(p, no))) copy_folder(p, to / p.filename(), without);
+    if (type == fs::file_type::directory || (type != fs::file_type::symlink && fs::is_directory(p, no))) copy_below(p, to / p.filename(), without, top, new_top);
     if (interrupted()) throw CheckStopped("interrupted");
   }
 }
+
+void copy_folder(const fs::path& from, const fs::path& to, const fs::path& without) { copy_below(from, to, without, from, to); }
 
 std::vector<std::string> library_args(const Options& opt) {
   std::vector<std::string> args;
@@ -110,11 +125,13 @@ std::string build_type(const Options& opt) {
   return type;
 }
 
-// The folders where CMake keeps the package registry of the user. On Windows it
-// is in the registry of the system, and nothing is looked at here.
+// The folders where CMake keeps the package registry of the user. On Windows
+// these are keys in the registry of the system.
 static std::vector<fs::path> registry_folders() {
+#ifdef _WIN32
+  return package_registry_keys();
+#else
   std::vector<fs::path> found;
-#ifndef _WIN32
   const fs::path home = get_env("HOME");
   std::error_code ec;
   if (!home.is_absolute()) return found;
@@ -122,14 +139,17 @@ static std::vector<fs::path> registry_folders() {
     if (fs::is_directory(p, ec)) found.push_back(p);
   for (const auto& e : fs::directory_iterator(home / ".cmake/packages", ec))
     if (!e.is_symlink(ec) && e.is_directory(ec)) found.push_back(e.path());
-#endif
   return found;
+#endif
 }
 
 // A project can ask CMake to write its build folder down in the home folder of
 // the user. That folder is gone soon, so the entry goes too. Entries for other
 // folders stay.
 void Workspace::forget_registration() const {
+#ifdef _WIN32
+  forget_packages(root_, had_registry_);
+#else
   const auto folders = registry_folders();
   std::error_code ec;
   for (size_t i = 2; i < folders.size(); ++i) {
@@ -144,6 +164,7 @@ void Workspace::forget_registration() const {
   // Only what is empty and was not there before. remove() keeps the others.
   for (auto p = folders.rbegin(); p != folders.rend(); ++p)
     if (std::find(had_registry_.begin(), had_registry_.end(), *p) == had_registry_.end()) fs::remove(*p, ec);
+#endif
 }
 
 // A second workspace is made beside the first one and not in its tmp folder.

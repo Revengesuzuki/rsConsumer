@@ -220,8 +220,68 @@ std::vector<PackageConfig> package_configs(const fs::path& prefix) {
   return out;
 }
 
+namespace {
+
+// One file(INSTALL) of an install script.
+struct InstallRule {
+  std::string shown, folder;  // the destination as it is written, and the full path
+  std::string rename;
+  bool folders = false;  // install(DIRECTORY)
+  std::vector<fs::path> files;
+};
+
+// Rules that write through a symbolic link that leads out of the prefix. It can be
+// one that another rule installs. What a PATTERN leaves out is not known here.
+std::vector<std::string> through_links(const std::vector<InstallRule>& rules, const fs::path& prefix) {
+  std::map<fs::path, fs::path> links;                    // the link in the prefix, and where it leads
+  std::vector<std::pair<fs::path, std::string>> places;  // folders that rules write to
+  std::error_code ec;
+  auto add_link = [&](const fs::path& place, const fs::path& link) {
+    std::error_code no;
+    const fs::path to = fs::read_symlink(link, no);
+    if (!no) links[place.lexically_normal()] = (place.parent_path() / to).lexically_normal();
+  };
+  auto walk = [&](const fs::path& from, const fs::path& to, const std::string* shown) {
+    for (fs::recursive_directory_iterator it(from, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
+      const fs::path place = to / it->path().lexically_relative(from);
+      std::error_code no;
+      if (it->is_symlink(no)) add_link(place, it->path());
+      else if (shown && it->is_directory(no)) places.emplace_back(place, *shown);
+    }
+  };
+  walk(prefix, prefix, nullptr);
+  for (const auto& r : rules) {
+    places.emplace_back(r.folder, r.shown);
+    for (const auto& f : r.files) {
+      const fs::path place = f.has_filename() ? fs::path(r.folder) / (r.rename.empty() ? f.filename() : fs::path(r.rename)) : fs::path(r.folder);
+      if (f.has_filename() && fs::is_symlink(f, ec)) {
+        add_link(place, f);
+      } else if (r.folders && fs::is_directory(f, ec)) {
+        places.emplace_back(place, r.shown);
+        walk(f.has_filename() ? f : f.parent_path(), place, &r.shown);
+      }
+    }
+  }
+  std::vector<std::string> bad;
+  if (links.empty()) return bad;
+  for (const auto& [place, shown] : places) {
+    fs::path p = place.lexically_normal();
+    for (int i = 0; i < 40 && is_inside(p, prefix); ++i) {
+      // The shortest one is followed first, as the system does.
+      const auto link = std::find_if(links.begin(), links.end(), [&](const auto& l) { return is_inside(p, l.first); });
+      if (link == links.end()) break;
+      p = (link->second / p.lexically_relative(link->first)).lexically_normal();
+    }
+    if (!is_inside(p, prefix)) bad.push_back(shown + " (through a symbolic link to " + p.generic_string() + ")");
+  }
+  return bad;
+}
+
+}  // namespace
+
 std::vector<std::string> outside_destinations(const fs::path& build, const fs::path& prefix) {
   std::vector<std::string> bad;
+  std::vector<InstallRule> rules;
   std::vector<fs::path> todo{build / "cmake_install.cmake"};
   std::set<fs::path> seen;
   while (!todo.empty()) {
@@ -259,13 +319,19 @@ std::vector<std::string> outside_destinations(const fs::path& build, const fs::p
         bad.push_back(*d);
         continue;
       }
+      InstallRule rule{*d, dest, "", std::find(c.args.begin(), c.args.end(), "DIRECTORY") != c.args.end(), {}};
+      for (auto f = std::find(c.args.begin(), c.args.end(), "FILES"); f != c.args.end(); ++f)
+        if (fs::path(*f).is_absolute()) rule.files.emplace_back(*f);
       // CMake puts it after the folder as it is, so it can leave that again.
       if (auto name = std::find(c.args.begin(), c.args.end(), "RENAME"); name != c.args.end() && ++name != c.args.end()) {
         const std::string file = expand(*name);
         if (contains(file, "${") || contains(file, "$ENV{") || !is_inside(dest + "/" + file, prefix)) bad.push_back(*d + "/" + *name);
+        rule.rename = file;
       }
+      rules.push_back(std::move(rule));
     }
   }
+  for (auto& r : through_links(rules, prefix)) bad.push_back(std::move(r));
   std::sort(bad.begin(), bad.end());
   bad.erase(std::unique(bad.begin(), bad.end()), bad.end());
   return bad;

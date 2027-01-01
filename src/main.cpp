@@ -199,6 +199,7 @@ Options parse(const std::vector<std::string>& args, Output& output) {
 }  // namespace
 
 int main(int argc, char** argv) {
+  open_standard_streams();
   std::vector<std::string> args(argv + 1, argv + argc);
   if (args.empty() || args[0] == "--help" || args[0] == "-h") {
     std::cout << kUsage;
