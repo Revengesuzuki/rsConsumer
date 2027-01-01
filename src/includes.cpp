@@ -503,9 +503,27 @@ fs::path forced_file(const Workspace& ws, const std::string& original) {
   if (!mentions_path(text, ws.source().generic_string()) && !mentions_path(text, ws.build().generic_string())) return moved;
   text = replace_all(text, ws.build().generic_string(), ws.build_now().generic_string());
   text = replace_all(text, ws.source().generic_string(), ws.source_now().generic_string());
-  const fs::path below = fs::path(moved).lexically_relative(ws.root());
-  write_file(ws.root() / "tmp/forced" / below, text);
-  return ws.root() / "tmp/forced" / below;
+  // A build can also name a file that it wrote outside of our folder. Its copy
+  // has to stay inside.
+  const fs::path file = fs::path(moved).lexically_normal();
+  const fs::path copy = ws.root() / "tmp/forced" / (is_inside(file, ws.root()) ? file.lexically_relative(ws.root()) : "outside" / file.relative_path());
+  if (!is_inside(copy, ws.root() / "tmp/forced")) return moved;
+  write_file(copy, text);
+  return copy;
+}
+
+// "-include config.h" names a file that the compiler looks for in the folder
+// where it runs and in the include folders.
+std::string full_name(const Workspace& ws, const std::vector<std::string>& command, const std::string& file) {
+  if (fs::path(file).is_absolute()) return file;
+  std::vector<fs::path> folders{ws.build()};
+  for (const auto& d : include_dirs(command)) folders.push_back(d);
+  for (const auto& d : folders) {
+    const std::string name = (d / file).lexically_normal().generic_string();
+    const std::string now = replace_all(replace_all(name, ws.build().generic_string(), ws.build_now().generic_string()), ws.source().generic_string(), ws.source_now().generic_string());
+    if (is_file(now)) return name;
+  }
+  return file;
 }
 
 // What the author's own files are compiled with, most common set first. The
@@ -532,7 +550,7 @@ std::vector<Flags> author_flags(const Workspace& ws, bool more, bool only_c = fa
       if (!more) continue;
       if (msvc) {
         if (c[i].starts_with("/arch:") || c[i].starts_with("-arch:")) flags.insert("/" + c[i].substr(1));
-        if (c[i].starts_with("/FI") && c[i].size() > 3) flags.insert("/FI" + forced_file(ws, replace_all(c[i].substr(3), "\\", "/")).generic_string());
+        if (c[i].starts_with("/FI") && c[i].size() > 3) flags.insert("/FI" + forced_file(ws, full_name(ws, c, replace_all(c[i].substr(3), "\\", "/"))).generic_string());
         continue;
       }
       // Not those that name files of the build or change only the output.
@@ -542,7 +560,7 @@ std::vector<Flags> author_flags(const Workspace& ws, bool more, bool only_c = fa
       if (c[i] != "-include") continue;
       size_t file = i + 1;
       if (file < c.size() && c[file] == "-Xclang") ++file;
-      if (file < c.size()) flags.insert("-include " + forced_file(ws, c[file]).generic_string());
+      if (file < c.size()) flags.insert("-include " + forced_file(ws, full_name(ws, c, c[file])).generic_string());
     }
     ++sets[{flags.begin(), flags.end()}];
   }
@@ -698,7 +716,7 @@ std::vector<Flags> check_author_flags(const Workspace& ws, const CompileCommands
   std::vector<Flags> out;
   for (const auto& [flags, need] : needs) {
     out.push_back(flags);
-    const std::string shown = ws.pretty(replace_all(join(flags, " "), (ws.root() / "tmp/forced").generic_string(), ws.root().generic_string()));
+    const std::string shown = ws.pretty(replace_all(replace_all(join(flags, " "), (ws.root() / "tmp/forced/outside").generic_string(), ""), (ws.root() / "tmp/forced").generic_string(), ws.root().generic_string()));
     Finding f{Level::Error, "needs-author-flags", "#include <" + need.headers.front() + ">", "", {ws.pretty(need.error)}};
     if (flags.size() == 1 && contains(shown, "cmake_pch"))
       f.message = "compiles only after the precompiled header of the author's build. Consumers do not have that.";

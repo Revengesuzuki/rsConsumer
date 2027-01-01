@@ -30,6 +30,12 @@ bool is_thin_archive(const fs::path& p) {
   return std::string_view(start, sizeof start) == "!<thin>\n";
 }
 
+// A package can name anything, also what no file system accepts.
+bool is_folder(const fs::path& p) {
+  std::error_code ec;
+  return fs::is_directory(p, ec);
+}
+
 std::string relative(const Workspace& ws, const fs::path& p) {
   return "<prefix>/" + p.lexically_relative(ws.prefix()).generic_string();
 }
@@ -217,6 +223,16 @@ bool part_of(const std::string& name, const std::string& package) {
   if (name.size() <= package.size() || lower(name.substr(0, package.size())) != lower(package)) return false;
   const char next = name[package.size()];
   return !name_char(next) || next == '_' || (next >= 'A' && next <= 'Z');
+}
+
+// True for toyd, toy-s and toy2 if the name is toy, but not for toyxx. That one
+// can be a library around toy.
+bool same_but_ending(const std::string& a, const std::string& b) {
+  const std::string &longer = a.size() > b.size() ? a : b, &shorter = a.size() > b.size() ? b : a;
+  if (shorter.empty() || longer.size() > shorter.size() + 2 || !longer.starts_with(shorter)) return false;
+  std::string end = longer.substr(shorter.size());
+  std::erase_if(end, [](char c) { return c == '-' || c == '_' || c == '.' || (c >= '0' && c <= '9'); });
+  return end.empty() || end == "d" || end == "s";
 }
 
 // What ${c} has to be to make toy_net out of toy_${c}, or an empty string.
@@ -952,8 +968,8 @@ class Checker {
         const std::string name = c.args[0].substr(c.args[0].find_last_of('/') + 1);
         if (name == targets_file || name + ".cmake" == targets_file || contains(name, "$")) return true;
         const fs::path here = replace_all(c.args[0], "${CMAKE_CURRENT_LIST_DIR}", todo[i].parent_path().generic_string());
-        const fs::path next = fs::is_regular_file(here) ? here.lexically_normal() : pkg.file.parent_path() / name;
-        if (fs::is_regular_file(next) && std::find(todo.begin(), todo.end(), next) == todo.end()) todo.push_back(next);
+        const fs::path next = is_file(here) ? here.lexically_normal() : pkg.file.parent_path() / name;
+        if (is_file(next) && std::find(todo.begin(), todo.end(), next) == todo.end()) todo.push_back(next);
       }
     }
     return false;
@@ -1172,7 +1188,7 @@ class Checker {
           for (const auto& p : list_files(ws_.build_now()))
             if (library(p) && (stem(p) == n || p.filename() == n)) return "The build makes " + p.filename().string() + ", and it was not installed.";
         for (const auto& p : list_files(ws_.prefix()))
-          if (const std::string s = stem(p); library(p) && (letters_only(s) == letters_only(n) || (s.size() > 2 && n.size() + 2 >= s.size() && s.size() + 2 >= n.size() && (n.starts_with(s) || s.starts_with(n)))))
+          if (const std::string s = stem(p); library(p) && (letters_only(s) == letters_only(n) || (s.size() > 2 && (same_but_ending(s, n) || (lower(n).starts_with(lower(package)) && n.size() <= s.size() + 2 && n.starts_with(s))))))
             return "The installed library is " + relative(ws_, p) + ".";
         if (n == package || part_of(n, package)) return "No library of that name was installed.";
       } else if (sought[0] != "find_program") {
@@ -2007,7 +2023,7 @@ class Checker {
     for (const auto& t : others) {
       std::vector<std::string> flags;
       for (const auto& d : t.include_dirs)
-        if (fs::is_directory(d)) flags.push_back((msvc ? "/I" : "-I") + fs::path(d).lexically_normal().generic_string());
+        if (is_folder(d)) flags.push_back((msvc ? "/I" : "-I") + fs::path(d).lexically_normal().generic_string());
       for (const auto& d : t.definitions) flags.push_back((msvc ? "/D" : "-D") + d);
       for (const auto& f : t.features)
         if (const int year = f.starts_with("cxx_std_") ? std::atoi(f.c_str() + 8) : 0; msvc && year >= 17)
@@ -2167,7 +2183,7 @@ class Checker {
   bool use_variables() {
     bool any = false;
     for (const auto& [name, dir] : variables_) {
-      if (!is_inside(dir, ws_.prefix()) || !fs::is_directory(dir)) continue;
+      if (!is_inside(dir, ws_.prefix()) || !is_folder(dir)) continue;
       const auto files = list_files(dir);
       if (std::none_of(files.begin(), files.end(), header_like)) continue;
       for (auto& c : commands_) c.push_back((msvc_style(c) ? "/I" : "-I") + fs::path(dir).lexically_normal().generic_string());
@@ -2358,7 +2374,7 @@ class Checker {
     check_documented_headers(ws_, commands_, report_);
     check_left_behind(ws_, commands_, report_);
     std::erase_if(installed, [&](const fs::path& p) {
-      return std::any_of(variables_.begin(), variables_.end(), [&](const auto& v) { return fs::is_directory(v.second) && is_inside(real_path(p), real_path(v.second)); });
+      return std::any_of(variables_.begin(), variables_.end(), [&](const auto& v) { return is_folder(v.second) && is_inside(real_path(p), real_path(v.second)); });
     });
     if (!broken_ && !unknown_targets()) check_unreachable_headers(ws_, commands_, installed, report_);
     if (opt_.headers) {
