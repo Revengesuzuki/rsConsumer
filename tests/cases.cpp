@@ -552,6 +552,21 @@ std::map<std::string, Case> cases() {
                                        {{"more.cmake", "string(APPEND CMAKE_INSTALL_PREFIX \"/../../../../../..${OUT}\")\n"}});
   c["script_includes_change"] = refused("install(CODE \"set(OUT \\\"${OUT}\\\")\")\ninstall(SCRIPT more.cmake)\n", "set(ENV{DESTDIR} ",
                                         {{"more.cmake", "include(\"${CMAKE_CURRENT_LIST_DIR}/inner.cmake\")\n"}, {"inner.cmake", "set(ENV{DESTDIR} \"${OUT}\")\n"}});
+  // Links are made while CMake configures. Another rule installs a file through one.
+  auto linked = [&](const std::string& make, const std::string& rule) {
+    return toy_with({{"CMakeLists.txt", kHead + "file(MAKE_DIRECTORY \"${CMAKE_BINARY_DIR}/tree/inner\")\n" + make + "install(DIRECTORY ${CMAKE_BINARY_DIR}/tree/ DESTINATION share)\n" + rule + rest}});
+  };
+  const std::string to_user = "file(CREATE_LINK \"${OUT}\" \"${CMAKE_BINARY_DIR}/tree/inner/away\" SYMBOLIC)\n";
+  auto stays_empty = [](const fs::path& src) { return !fs::exists(src.parent_path() / "precious/toy.cpp") && !fs::exists(src.parent_path() / "precious/more"); };
+  const std::vector<std::string> to_folder{"--", "-DOUT=@SOURCE@/../precious"};
+  Files one = linked(to_user, "install(FILES toy.cpp DESTINATION share/inner/away)\n"), two = linked(to_user, "install(DIRECTORY more DESTINATION share/inner/away)\n"),
+        three = linked(to_user + "file(CREATE_LINK inner/away \"${CMAKE_BINARY_DIR}/tree/short\" SYMBOLIC)\n", "install(FILES toy.cpp DESTINATION share/short)\n"), harmless = linked(to_user + "file(CREATE_LINK inner \"${CMAKE_BINARY_DIR}/tree/short\" SYMBOLIC)\n", "install(FILES toy.cpp DESTINATION share/short)\n");
+  for (Files* f : {&one, &two, &three, &harmless}) (*f)["../precious/file.txt"] = "keep me\n";
+  two["more/f.txt"] = "\n";
+  c["install_through_link"] = {one, 2, {"nothing was installed", "through a symbolic link to"}, {}, to_folder, stays_empty};
+  c["install_folder_through_link"] = {two, 2, {"nothing was installed", "through a symbolic link to"}, {}, to_folder, stays_empty};
+  c["install_through_two_links"] = {three, 2, {"nothing was installed", "through a symbolic link to"}, {}, to_folder, stays_empty};
+  c["healthy_link_in_prefix"] = {harmless, 0, {"Nothing found in 1 target."}, {"Findings"}, to_folder, stays_empty};
   }
   // Rules and scripts that stay in the prefix.
   c["healthy_rename_and_scripts"] = {
@@ -864,6 +879,11 @@ std::map<std::string, Case> cases() {
   notes["../out.json"] = "{\n  \"rsconsumer\": \"2.0.0\",\n  \"format\": 1\n}\n";
   c["json_of_an_earlier_run"] = {notes, 1, {"[missing-header]"}, {}, {"--json", "@SOURCE@/../out.json"},
                                  [](const fs::path& src) { return contains(read_file(src.parent_path() / "out.json"), "\"exit_code\": 1"); }};
+  c["closed_output"] = {c["missing_header"].files, 1, {}, {}, {}, [](const fs::path& src) {
+                          const std::string json = read_file(src.parent_path() / "out.json");
+                          return json.starts_with("{\n  \"rsconsumer\"") && json.ends_with("}\n") && contains(json, "missing-header");
+                        }};
+  c["prefix_pc_files"] = {toy(), 0, {}, {}, {}, {}};
   c["short_timeout"] = {toy_with({{"CMakeLists.txt", kHead + kStatic + kInstall + kInstallConfig +
                                                          "add_custom_target(slow ALL COMMAND ${CMAKE_COMMAND} -E sleep 60)\n"}}),
                         2, {"the library does not build: time limit reached"}, {}, {"--timeout", "15"}, {}};
@@ -890,6 +910,10 @@ std::map<std::string, Case> cases() {
     const fs::path packages = src.parent_path() / "home/.cmake/packages";
     return !fs::exists(packages / "toy") && read_file(packages / "other/1") == "/somewhere/else\n";
   }};
+  // The same on Windows, where the entry is in the registry of the system.
+  c["package_registry_windows"] = {toy_with({{"CMakeLists.txt", toy()["CMakeLists.txt"] + "cmake_policy(SET CMP0090 NEW)\nset(CMAKE_EXPORT_PACKAGE_REGISTRY ON)\nexport(PACKAGE rsconsumer_case)\n"
+                                  "execute_process(COMMAND reg query HKCU\\\\Software\\\\Kitware\\\\CMake\\\\Packages\\\\rsconsumer_case COMMAND_ERROR_IS_FATAL ANY)\n"}}), 0, {"Nothing found in 1 target."}, {}, {},
+                                   [](const fs::path& src) { return run({"reg", "query", "HKCU\\Software\\Kitware\\CMake\\Packages\\rsconsumer_case"}, src, 60).code == 1; }};
   // The temporary folder has a link to a folder of the user when it is removed.
   // The build also leaves a folder there that cannot be written to.
   Files link_outside = toy_with({{"../precious/file.txt", "keep me\n"}});
@@ -2008,6 +2032,9 @@ std::map<std::string, Case> cases() {
                                   {"Notes", "[lost-target] toy::part"}, {"Findings"}, since, {}};
   const std::string pc = "file(WRITE ${CMAKE_BINARY_DIR}/toy.pc \"Name: toy\\nDescription: toy\\nVersion: 1\\n\")\ninstall(FILES ${CMAKE_BINARY_DIR}/toy.pc DESTINATION lib/pkgconfig)\n";
   c["previous_pc_file"] = {compared(release("1.3.0", major), release("1.2.0", major, {}, "", pc)), 1, {"[lost-pc-file] toy.pc"}, {}, since, {}};
+  // The last package did not work before. The new major version counts for the file.
+  Files two_packages = release("1.2.0", major, {{"zoo-config.cmake", "message(FATAL_ERROR no)\n"}}, "", pc + "install(FILES zoo-config.cmake DESTINATION lib/cmake/zoo)\n");
+  c["previous_pc_file_new_major"] = {compared(release("2.0.0", major), two_packages), 0, {"[lost-pc-file] toy.pc", "[previous-version] find_package(zoo)"}, {"Findings"}, since, {}};
   c["previous_does_not_build"] = {compared(release("1.3.0", major), release("1.2.0", major, {{"toy.cpp", "int toy( {\n"}})), 2, {"No result: the previous version: the library does not build"}, {}, since, {}};
   c["previous_did_not_work"] = {compared(release("1.3.0", major), release("1.2.0", major, {{"toyConfig.cmake", "message(FATAL_ERROR \"no\")\n"}})), 2, {"[previous-version] find_package(toy)"}, {"Findings"}, since, {}};
   c["previous_not_a_folder"] = {toy(), 2, {"is not a folder"}, {}, since, {}};
@@ -2242,6 +2269,26 @@ static int run_case(int argc, char** argv) {
     if (r.code != 0 || !contains(r.output, "Nothing found in 1 target.") || !contains(r.output, "may belong to another package")) return fail("a header of the other package", r.output);
     r = run({tool, "check", "--prefix", p, "--package", "net", "--headers"}, dir, 200);
     if (r.code != 1 || !contains(r.output, "[header-not-standalone] #include <net/list.h>") || contains(r.output, "toy::toy (package")) return fail("a header of the package", r.output);
+  } else if (name == "prefix_pc_files") {
+    // Headers, folders and libraries whose names say nothing about the .pc file.
+    const fs::path p = fs::canonical(dir) / "installed", pc = p / "lib/pkgconfig/toy.pc";
+    if (auto r = install(p, "Release"); !r.ok()) return fail("the toy library does not install", r.output);
+    fs::rename(p / "include/toy", p / "include/play");
+    fs::rename(p / "include/play/toy.h", p / "include/play/play.h");
+    const std::string head = "prefix=" + p.generic_string() + "\nName: toy\nDescription: a toy\nVersion: 1.0\n", cflags = "Cflags: -I${prefix}/include\n", libs = "Libs: -L${prefix}/lib -ltoy\n";
+    const std::string no_header = "[headers] toy.pc", no_library = "[pc-library-not-found] toy.pc", no_folder = "[pc-wrong-path] toy.pc", other_name = "[pc-library-not-found] -lplay";
+    struct Try { std::string text; int code; std::vector<std::string> expect, reject; };
+    for (const Try& t : {Try{head + cflags + libs, 0, {no_header, "1 thing not checked"}, {no_library, no_folder}},
+                         Try{head + "Cflags: -I${prefix}/include/none\n" + libs, 0, {no_header, no_folder, "Notes"}, {no_library}},
+                         Try{head + cflags, 0, {no_library, "lack -ltoy"}, {"Findings"}},
+                         Try{head + cflags + "Libs: -L${prefix}/lib -lplay\n", 1, {other_name, "libtoy.a"}, {}}}) {
+      write_file(pc, t.text);
+      const RunResult r = run({tool, "check", "--prefix", p.string(), "--pkg-config-only"}, dir, 200);
+      bool good = r.code == t.code;
+      for (const auto& e : t.expect) good = good && contains(r.output, e);
+      for (const auto& e : t.reject) good = good && !contains(r.output, e);
+      if (!good) return fail("with this file:\n" + t.text, r.output);
+    }
   } else if (name == "prefix_inner_folder") {
     const fs::path p = fs::canonical(dir) / "installed";
     if (auto r = install(p, "Release"); !r.ok()) return fail("the toy library does not install", r.output);
@@ -2286,6 +2333,7 @@ static int run_case(int argc, char** argv) {
   } else {
     for (const auto& a : c.args) args.push_back(replace_all(a, "@SOURCE@", src.generic_string()));
     if (name == "closed_pipe") args = {"sh", "-c", "\"$0\" check \"$1\" 2>&1 | head -n 1", tool, src.string()};
+    if (name == "closed_output") args = {"sh", "-c", "\"$0\" check \"$1\" --json \"$2\" <&- >&- 2>&-", tool, src.string(), (dir / "out.json").string()};
     fs::path from = dir;
     if (name == "programs_in_current_folder") {
       from = src;

@@ -13,7 +13,10 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   list(APPEND some_systems wrong_config_name)
 endif()
 if(NOT WIN32)
-  list(APPEND some_systems closed_pipe source_with_a_pipe package_registry healthy_makefiles prefix_by_link)
+  list(APPEND some_systems closed_pipe source_with_a_pipe package_registry healthy_makefiles prefix_by_link prefix_pc_files closed_output
+    install_through_link install_folder_through_link install_through_two_links healthy_link_in_prefix)
+else()
+  list(APPEND some_systems package_registry_windows)
 endif()
 find_program(ninja ninja)
 if(ninja)
@@ -189,7 +192,7 @@ foreach(name IN ITEMS ${some_systems}
     previous_version_lower previous_new_major previous_new_major_nothing_lost previous_new_major_accepts
     previous_zero_version previous_package_renamed previous_package_breaks previous_component
     previous_component_kept previous_components_not_read previous_target_of_a_component previous_variable
-    previous_function previous_dependency previous_standard previous_private_target previous_pc_file
+    previous_function previous_dependency previous_standard previous_private_target previous_pc_file previous_pc_file_new_major
     previous_does_not_build previous_did_not_work previous_not_a_folder previous_nothing_there
     previous_only_alone previous_and_subproject previous_relative_dependency previous_variables previous_variables_gone previous_dependency_not_here previous_inside_the_source previous_installed
     options json_is_of_the_user json_of_the_user_meanwhile json_of_an_earlier_run c_compiler_missing short_timeout unknown_generator keep
