@@ -547,10 +547,22 @@ No line of the program was changed after the audit above, so its tests were not 
 
 The owner changed the rule for this release on 1 January 2027: long audits come after 3.0.0. Only harm to files or a computer, a security hole, or a wrong result of the main feature stops the release.
 
+## State on 1 January 2027, version 3.0.1
+
+Two ways out of the temporary folder were found in a review of what the program could harm, and are closed:
+
+- `outside_destinations()` read `DESTINATION` and not `RENAME`. CMake joins the two as they are, so the name can leave the folder again.
+- It did not look for commands that change `CMAKE_INSTALL_PREFIX` or `ENV{DESTDIR}`. They are refused wherever they are, not only before other rules, because that is simple and hardly any library does it. Scripts of `install(SCRIPT)` and files that they include are read for this too, but not for anything else they do.
+
+`--json` looks at the start of a file that is already there, once before the check and once before it writes.
+
+Nine new tests, and a new part of `unit`. Eight of these ten failed with the code of 3.0.0. The other two are about what has to stay possible. The install scripts of 33 well-known libraries were read with the new code, and none is refused. On Linux with GCC 13 all 496 tests pass, and `harmless.py` left everything as it was.
+
 ## Next
 
 3.1:
 
+- First: a rule that installs a folder with a symbolic link, and another rule whose `DESTINATION` goes through that link, write to where the link points. Tried on Linux, the file was outside of the temporary folder. The links would have to be looked for before the install, or the install done without them.
 - `--pkg-config --prefix`: if no header has the name of the `.pc` file in its path, say under "Not checked" that none was tried. Now the result is "Nothing found".
 - `--pkg-config --prefix`: a folder in `Cflags` that is inside of the prefix and not there is reported only if a header with that name is found. It should be at least a note.
 - `--pkg-config --prefix`: a `.pc` file without a library in `Libs`, although one with its name is installed, is not noticed.

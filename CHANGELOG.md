@@ -1,5 +1,18 @@
 # Changes
 
+## 3.0.1
+
+Fixed: in two cases the library's install step could write outside of the temporary folder, although the README said that such rules are refused. Every version before this one is affected, so please update.
+
+- `install(FILES ... RENAME ../../../name)` was not noticed, only a `DESTINATION` outside of the prefix.
+- `install(CODE)` or `install(SCRIPT)` can change `CMAKE_INSTALL_PREFIX` or set `ENV{DESTDIR}`. Then the rules after it install to that folder.
+
+Both are refused now before anything is installed, and the exit code is 2. A script that only reads these variables, or sets the prefix to the same folder, is fine.
+
+`--json FILE` no longer replaces a file that rsConsumer did not write. The exit code is 2 and the file stays as it is. An earlier result or an empty file is replaced as before.
+
+Known and not fixed: a rule can still write through a symbolic link that another rule has installed. See "Limits" in the README.
+
 ## 3.0.0
 
 This is not the code that was out as 3.0.0 for a few hours in December 2026. That one is 0.3.19.

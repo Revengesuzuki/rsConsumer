@@ -237,7 +237,7 @@ void Workspace::build_and_install() {
 
   if (auto bad = outside_destinations(build0_, prefix0_); !bad.empty())
     throw CheckStopped("nothing was installed, because an install rule writes outside the install prefix, or to a place "
-                       "that is only known while it runs:\n  " +
+                       "that is only known while it runs, or changes that prefix for the other rules:\n  " +
                        pretty(join(bad, "\n  ")));
 
   left_out_ = left_out_components(build0_);

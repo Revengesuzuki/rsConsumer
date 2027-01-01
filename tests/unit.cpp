@@ -44,6 +44,42 @@ static void doubled_variable() {
   remove_folder(build);
 }
 
+static void install_scripts() {
+  const fs::path build = make_temp_folder(fs::temp_directory_path());
+  auto refused = [&](const std::string& code) {
+    write_file(build / "cmake_install.cmake", "if(NOT DEFINED CMAKE_INSTALL_PREFIX)\n  set(CMAKE_INSTALL_PREFIX \"/old\")\nendif()\n"
+                                              "string(REGEX REPLACE \"/$\" \"\" CMAKE_INSTALL_PREFIX \"${CMAKE_INSTALL_PREFIX}\")\n" + code +
+                                              "\nfile(INSTALL DESTINATION \"${CMAKE_INSTALL_PREFIX}/lib\" TYPE FILE FILES x)\n");
+    return !outside_destinations(build, "/prefix").empty();
+  };
+  auto named = [&](const std::string& name) { return refused("file(INSTALL DESTINATION \"${CMAKE_INSTALL_PREFIX}/etc\" TYPE FILE RENAME \"" + name + "\" FILES \"/a/x.h\")"); };
+  CHECK(!refused(""));
+  CHECK(!named("y.h"));
+  CHECK(!named("../include/y.h"));
+  CHECK(!named("a\\$b.h"));
+  CHECK(named("../../y.h"));
+  CHECK(named("${somewhere}/y.h"));
+  CHECK(refused("set(CMAKE_INSTALL_PREFIX /other)"));
+  CHECK(refused("set(CMAKE_INSTALL_PREFIX \"${CMAKE_INSTALL_PREFIX}/../..\")"));
+  CHECK(refused("set(CMAKE_INSTALL_PREFIX)"));
+  CHECK(refused("unset(CMAKE_INSTALL_PREFIX)"));
+  CHECK(refused("string(APPEND CMAKE_INSTALL_PREFIX /../..)"));
+  CHECK(refused("get_filename_component(CMAKE_INSTALL_PREFIX \"${CMAKE_INSTALL_PREFIX}\" DIRECTORY)"));
+  CHECK(refused("file(READ where.txt CMAKE_INSTALL_PREFIX)"));
+  CHECK(refused("execute_process(COMMAND pwd OUTPUT_VARIABLE CMAKE_INSTALL_PREFIX)"));
+  CHECK(refused("cmake_path(SET CMAKE_INSTALL_PREFIX /other)"));
+  CHECK(refused("cmake_path(GET somewhere PARENT_PATH CMAKE_INSTALL_PREFIX)"));
+  CHECK(refused("set(ENV{DESTDIR} /other)"));
+  CHECK(refused("set(ENV{DESTDIR} \"${somewhere}\")"));
+  CHECK(!refused("set(CMAKE_INSTALL_PREFIX \"${CMAKE_INSTALL_PREFIX}\")"));
+  CHECK(!refused("file(TO_CMAKE_PATH \"${CMAKE_INSTALL_PREFIX}\" CMAKE_INSTALL_PREFIX)"));
+  CHECK(!refused("if(CMAKE_INSTALL_PREFIX STREQUAL /usr)\nendif()"));
+  CHECK(!refused("set(ENV{DESTDIR} \"$ENV{DESTDIR}\")"));
+  CHECK(!refused("unset(ENV{DESTDIR})"));
+  CHECK(!refused("execute_process(COMMAND tool -DCMAKE_INSTALL_PREFIX=${CMAKE_INSTALL_PREFIX})"));
+  remove_folder(build);
+}
+
 int main() {
   using V = std::vector<std::string>;
 
@@ -275,6 +311,7 @@ int main() {
 #endif
   long_output();
   doubled_variable();
+  install_scripts();
   CHECK(run({"no-such-program-here"}, fs::current_path(), 10).code == 127);
   CHECK(trim(run({"cmake", "-E", "echo", "a b", "c\"d\\"}, fs::current_path(), 20).output) == "a b c\"d\\");
   CHECK(run({"cmake", "-E", "false"}, fs::current_path(), 20).code == 1);
